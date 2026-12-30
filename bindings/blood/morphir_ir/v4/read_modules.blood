@@ -1,0 +1,227 @@
+/// The JSON reader for access, documentation, modules, packages and distributions.
+namespace morphir_ir.v4
+
+// Access and documentation --------------------------------------------------------------------
+
+priv fn access_of(r: morphir_ir.codec.Reader, text: str) -> morphir_ir.Access fails { morphir_ir.Refusal } {
+    match text {
+        "Public" | "public" | "pub" => .Public,
+        "Private" | "private" => .Private,
+        _ => fail r.refuse(.InvalidAccess, "unknown access ${std.text.fmt_quoted(text)}"),
+    }
+}
+
+priv fn read_access(r: morphir_ir.codec.Reader, n: std.json.DocNode) -> morphir_ir.Access fails { morphir_ir.Refusal } {
+    access_of(r, r.text(n)?)?
+}
+
+/// True when the only member that belongs to the current node is `value`.
+priv fn is_nested(n: std.json.DocNode, around: Around) -> bool {
+    own_members(n, around) == 1 && n.get("value") is .Some(_)
+}
+
+/// Reads content with access. The canonical form is `{"Public": content}`. The reader also
+/// accepts `{"access": "Public", "value": content}`, and the members of the content beside
+/// `access`. `read` gets the members around the content.
+priv fn controlled<T>(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, read: (mut morphir_ir.codec.Reader, std.json.DocNode, Around, morphir_ir.Access) -> T fails E) -> T fails { morphir_ir.Refusal, E } {
+    r.object(n)?
+    if n.get("access") is .Some(_) {
+        let around = Around { access: true }
+        let access = r.at(n, "access") { c, v => read_access(c, v)? }?
+        if own_members(n, around) == 0 { fail r.refuse(.MissingMember, "missing member \"value\"") }
+        if is_nested(n, around) && n.get("value") is .Some(content) {
+            let mark = r.enter("value")
+            let out = read(mut r, content, Around {}, access)?
+            r.leave(mark)
+            return out
+        }
+        return read(mut r, n, around, access)?
+    }
+    let .Some(f) = sole(n, Around {}) else { fail not_a_wrapper(r, n, Around {}) }
+    let key = f.key_str()
+    let access = access_of(r, key)?
+    let mark = r.enter(key)
+    let out = read(mut r, f.value, Around {}, access)?
+    r.leave(mark)
+    out
+}
+
+/// Reads content with documentation. The canonical form has `doc` beside the content. The reader
+/// also accepts `{"doc": ..., "value": content}`, an older spelling.
+priv fn documented<T>(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, around: Around, read: (mut morphir_ir.codec.Reader, std.json.DocNode, Around, Option<str>) -> T fails E) -> T fails { morphir_ir.Refusal, E } {
+    if n.get("doc") is .None && n.get("value") is .None { return read(mut r, n, around, .None)? }
+    let doc = optional_text(mut r, n, "doc")?
+    let inside = Around { doc: true, ..around }
+    if own_members(n, inside) == 0 { fail r.refuse(.MissingMember, "missing member \"value\"") }
+    if is_nested(n, inside) && n.get("value") is .Some(content) {
+        r.warn(.LegacySpelling, "{\"doc\": ..., \"value\": ...} is an older spelling; write \"doc\" beside the content")
+        let mark = r.enter("value")
+        let out = read(mut r, content, Around {}, doc)?
+        r.leave(mark)
+        return out
+    }
+    read(mut r, n, inside, doc)?
+}
+
+// Entries of a module -------------------------------------------------------------------------
+
+pub fn read_type_definition_entry(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, name: morphir_ir.Name) -> DefinitionEntry<TypeDefinition> fails { morphir_ir.Refusal } {
+    controlled(mut r, n) { c, v, around, access =>
+        documented(mut c, v, around) { d, x, inside, doc =>
+            DefinitionEntry { name: name.clone(), access, doc: doc.clone(), value: read_type_definition_in(mut d, x, inside)? }
+        }?
+    }?
+}
+
+pub fn read_value_definition_entry(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, name: morphir_ir.Name) -> DefinitionEntry<ValueDefinition> fails { morphir_ir.Refusal } {
+    controlled(mut r, n) { c, v, around, access =>
+        documented(mut c, v, around) { d, x, inside, doc =>
+            DefinitionEntry { name: name.clone(), access, doc: doc.clone(), value: read_value_definition_in(mut d, x, inside)? }
+        }?
+    }?
+}
+
+pub fn read_type_specification_entry(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, name: morphir_ir.Name) -> SpecificationEntry<TypeSpecification> fails { morphir_ir.Refusal } {
+    documented(mut r, n, Around {}) { c, v, around, doc =>
+        SpecificationEntry { name: name.clone(), doc: doc.clone(), value: read_type_specification_in(mut c, v, around)? }
+    }?
+}
+
+/// `doc` is a member of the specification. `{"doc": ..., "value": ...}` is an older spelling.
+pub fn read_value_specification_entry(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, name: morphir_ir.Name) -> SpecificationEntry<ValueSpecification> fails { morphir_ir.Refusal } {
+    if is_nested(n, Around { doc: true }) {
+        r.warn(.LegacySpelling, "{\"doc\": ..., \"value\": ...} is an older spelling; write \"doc\" beside \"output\"")
+        let doc = optional_text(mut r, n, "doc")?
+        return SpecificationEntry { name: name.clone(), doc, value: r.at(n, "value", read_value_specification)? }
+    }
+    let value = read_value_specification(mut r, n)?
+    SpecificationEntry { name: name.clone(), doc: optional_text(mut r, n, "doc")?, value }
+}
+
+// Modules -------------------------------------------------------------------------------------
+
+/// Reads the content of a module. Its access and its name are outside this object.
+pub fn read_module_definition(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, name: morphir_ir.Path, access: morphir_ir.Access) -> ModuleDefinition fails { morphir_ir.Refusal } {
+    r.members(n, [], ["types", "values", "doc"])?
+    read_module_members(mut r, n, name, access)?
+}
+
+priv fn read_module_entry(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, name: morphir_ir.Path) -> ModuleDefinition fails { morphir_ir.Refusal } {
+    controlled(mut r, n) { c, v, around, access =>
+        if !around.access { return read_module_definition(mut c, v, name, access)? }
+        c.members(v, [], ["access", "types", "values", "doc"])?
+        read_module_members(mut c, v, name, access)?
+    }?
+}
+
+priv fn read_module_members(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, name: morphir_ir.Path, access: morphir_ir.Access) -> ModuleDefinition fails { morphir_ir.Refusal } {
+    ModuleDefinition {
+        name: name.clone()
+        access
+        types: if n.get("types") is .None { [] } else { r.at(n, "types") { c, v => read_map(mut c, v) { d, key, x => read_type_definition_entry(mut d, x, key)? }? }? }
+        values: if n.get("values") is .None { [] } else { r.at(n, "values") { c, v => read_map(mut c, v) { d, key, x => read_value_definition_entry(mut d, x, key)? }? }? }
+        doc: optional_text(mut r, n, "doc")?
+    }
+}
+
+pub fn read_module_specification(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, name: morphir_ir.Path) -> ModuleSpecification fails { morphir_ir.Refusal } {
+    r.members(n, [], ["annotations", "types", "values", "doc"])?
+    ModuleSpecification {
+        name: name.clone()
+        annotations: optional_annotations(mut r, n)?
+        types: if n.get("types") is .None { [] } else { r.at(n, "types") { c, v => read_map(mut c, v) { d, key, x => read_type_specification_entry(mut d, x, key)? }? }? }
+        values: if n.get("values") is .None { [] } else { r.at(n, "values") { c, v => read_map(mut c, v) { d, key, x => read_value_specification_entry(mut d, x, key)? }? }? }
+        doc: optional_text(mut r, n, "doc")?
+    }
+}
+
+priv fn read_definitions(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Vec<ModuleDefinition> fails { morphir_ir.Refusal } {
+    r.members(n, [], ["modules"])?
+    if n.get("modules") is .None { return [] }
+    r.at(n, "modules") { c, v => read_path_map(mut c, v) { d, name, x => read_module_entry(mut d, x, name)? }? }?
+}
+
+priv fn read_specifications(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Vec<ModuleSpecification> fails { morphir_ir.Refusal } {
+    r.members(n, [], ["modules"])?
+    if n.get("modules") is .None { return [] }
+    r.at(n, "modules") { c, v => read_path_map(mut c, v) { d, name, x => read_module_specification(mut d, x, name)? }? }?
+}
+
+// Distributions -------------------------------------------------------------------------------
+
+priv fn read_dependencies(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Vec<Dependency> fails { morphir_ir.Refusal } {
+    if n.get("dependencies") is .None { return [] }
+    r.at(n, "dependencies") { c, v =>
+        read_path_map(mut c, v) { d, name, x => Dependency { name: name.clone(), modules: read_specifications(mut d, x)? } }?
+    }?
+}
+
+priv fn read_linked_packages(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Vec<LinkedPackage> fails { morphir_ir.Refusal } {
+    if n.get("dependencies") is .None { return [] }
+    r.at(n, "dependencies") { c, v =>
+        read_path_map(mut c, v) { d, name, x => LinkedPackage { name: name.clone(), modules: read_definitions(mut d, x)? } }?
+    }?
+}
+
+pub fn read_entry_points(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Vec<EntryPoint> fails { morphir_ir.Refusal } {
+    r.object(n)?
+    let out: Vec<EntryPoint> = []
+    let it = n.fields()
+    while it.next(n) is .Some(f) {
+        let name = f.key_str()
+        let mark = r.enter(name)
+        r.members(f.value, ["target", "kind"], ["doc"])?
+        let target = r.at(f.value, "target", read_fqname)?
+        let kind = r.at(f.value, "kind") { c, v => read_entry_point_kind(c, v)? }?
+        out.push(EntryPoint { name, target, kind, doc: optional_text(mut r, f.value, "doc")? })
+        r.leave(mark)
+    }
+    out
+}
+
+priv fn read_entry_point_kind(r: morphir_ir.codec.Reader, n: std.json.DocNode) -> EntryPointKind fails { morphir_ir.Refusal } {
+    let text = r.text(n)?
+    match text {
+        "main" => .Main,
+        "command" => .Command,
+        "handler" => .Handler,
+        "job" => .Job,
+        "policy" => .Policy,
+        _ => fail r.refuse(.InvalidType, "unknown kind of entry point ${std.text.fmt_quoted(text)}"),
+    }
+}
+
+pub fn read_distribution(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Distribution fails { morphir_ir.Refusal } {
+    if !n.is_object() { fail r.refuse(.InvalidDistributionShape, "expected an object, found ${morphir_ir.codec.describe(n)}") }
+    let .Some(f) = sole(n, Around {}) else { fail r.refuse(.InvalidDistributionShape, "expected an object with one member, found ${n.len()}") }
+    let key = f.key_str()
+    match key {
+        "Library" | "Specs" | "Application" => r.at(n, key) { c, v => read_contents(mut c, v, key)? }?,
+        _ => fail r.refuse(.InvalidDistributionShape, "unknown distribution ${std.text.fmt_quoted(key)}"),
+    }
+}
+
+priv fn read_contents(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, key: str) -> Distribution fails { morphir_ir.Refusal } {
+    match key {
+        "Library" => r.members(n, ["packageName"], ["dependencies", "def"])?,
+        "Specs" => r.members(n, ["packageName"], ["dependencies", "spec"])?,
+        _ => r.members(n, ["packageName", "entryPoints"], ["dependencies", "def"])?,
+    }
+    let package = r.at(n, "packageName", read_path)?
+    let contents: Contents = match key {
+        "Library" => .Library {
+            dependencies: read_dependencies(mut r, n)?
+            modules: if n.get("def") is .None { [] } else { r.at(n, "def", read_definitions)? }
+        },
+        "Specs" => .Specs {
+            dependencies: read_dependencies(mut r, n)?
+            modules: if n.get("spec") is .None { [] } else { r.at(n, "spec", read_specifications)? }
+        },
+        _ => .Application {
+            dependencies: read_linked_packages(mut r, n)?
+            modules: if n.get("def") is .None { [] } else { r.at(n, "def", read_definitions)? }
+            entry_points: r.at(n, "entryPoints", read_entry_points)?
+        },
+    }
+    Distribution { package, contents }
+}

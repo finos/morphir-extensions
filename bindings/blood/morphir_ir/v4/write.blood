@@ -1,0 +1,985 @@
+/// The JSON writer of version 4. It writes the canonical form of each node.
+///
+/// A node with attributes has the object form, with `attributes` first.
+namespace morphir_ir.v4
+
+priv fn unwritable(code: morphir_ir.Code, message: str) -> morphir_ir.Refusal {
+    morphir_ir.Refusal { code, path: "", message: message.clone() }
+}
+
+/// Starts `{"key": `.
+priv fn open(mut o: morphir_ir.codec.Out, key: str) {
+    o.open_object()
+    o.key(key)
+}
+
+/// Starts `{"key": {`.
+priv fn open_members(mut o: morphir_ir.codec.Out, key: str) {
+    open(mut o, key)
+    o.open_object()
+}
+
+priv fn close_members(mut o: morphir_ir.codec.Out) {
+    o.close_object()
+    o.close_object()
+}
+
+priv fn write_list<T>(mut o: morphir_ir.codec.Out, items: Vec<T>, write: (mut morphir_ir.codec.Out, T) -> () fails E) fails E {
+    o.open_array()
+    for x in items { write(mut o, x)? }
+    o.close_array()
+}
+
+pub fn write_name(mut o: morphir_ir.codec.Out, name: morphir_ir.Name) { o.str(name.text()) }
+pub fn write_path(mut o: morphir_ir.codec.Out, path: morphir_ir.Path) { o.str(path.text()) }
+pub fn write_fqname(mut o: morphir_ir.codec.Out, name: morphir_ir.FQName) { o.str(name.text()) }
+
+priv fn write_names(mut o: morphir_ir.codec.Out, names: Vec<morphir_ir.Name>) {
+    o.open_array()
+    for name in names { write_name(mut o, name) }
+    o.close_array()
+}
+
+priv fn write_doc(mut o: morphir_ir.codec.Out, doc: Option<str>) {
+    if doc is .Some(text) {
+        o.key("doc")
+        o.str(text)
+    }
+}
+
+// Attributes ----------------------------------------------------------------------------------
+
+/// Gives nothing for an empty object, which has no meaning. Refuses another kind of JSON.
+priv fn object_text(j: Option<morphir_ir.Json>) -> Option<str> fails { morphir_ir.Refusal } {
+    let .Some(json) = j else { return .None }
+    let text = json.text()
+    if !text.starts_with("{") { fail unwritable(.InvalidType, "constraints and extensions must be JSON objects") }
+    if text == "{}" { .None } else { .Some(text) }
+}
+
+priv fn write_source(mut o: morphir_ir.codec.Out, source: Option<SourceLocation>) {
+    if source is .Some(s) {
+        o.key("source")
+        o.open_object()
+        o.key("startLine")
+        o.raw("${s.start_line}")
+        o.key("startColumn")
+        o.raw("${s.start_column}")
+        o.key("endLine")
+        o.raw("${s.end_line}")
+        o.key("endColumn")
+        o.raw("${s.end_column}")
+        o.close_object()
+    }
+}
+
+/// Starts the payload `{"attributes": {...}, ` when the node has attributes. Gives false, and
+/// writes nothing, when it has none.
+priv fn open_type_attributes(mut o: morphir_ir.codec.Out, a: TypeAttributes) -> bool fails { morphir_ir.Refusal } {
+    let constraints = object_text(a.constraints)?
+    let extensions = object_text(a.extensions)?
+    if !o.writes_attributes() || (a.source is .None && constraints is .None && extensions is .None) { return false }
+    open_members(mut o, "attributes")
+    write_source(mut o, a.source)
+    if constraints is .Some(text) {
+        o.key("constraints")
+        o.raw(text)
+    }
+    if extensions is .Some(text) {
+        o.key("extensions")
+        o.raw(text)
+    }
+    o.close_object()
+    true
+}
+
+/// The same as [[open_type_attributes]] for a value or a pattern.
+priv fn open_value_attributes(mut o: morphir_ir.codec.Out, a: ValueAttributes) -> bool fails { morphir_ir.Refusal } {
+    let extensions = object_text(a.extensions)?
+    if !o.writes_attributes() || (a.source is .None && a.inferred_type is .None && extensions is .None) { return false }
+    open_members(mut o, "attributes")
+    write_source(mut o, a.source)
+    if a.inferred_type is .Some(t) {
+        o.key("inferredType")
+        write_type(mut o, t)?
+    }
+    if extensions is .Some(text) {
+        o.key("extensions")
+        o.raw(text)
+    }
+    o.close_object()
+    true
+}
+
+/// Starts a payload that is always an object.
+priv fn open_type_object(mut o: morphir_ir.codec.Out, key: str, a: TypeAttributes) fails { morphir_ir.Refusal } {
+    open(mut o, key)
+    if !open_type_attributes(mut o, a)? { o.open_object() }
+}
+
+priv fn open_value_object(mut o: morphir_ir.codec.Out, key: str, a: ValueAttributes) fails { morphir_ir.Refusal } {
+    open(mut o, key)
+    if !open_value_attributes(mut o, a)? { o.open_object() }
+}
+
+/// Starts a payload that is `x`, or `{"attributes": ..., "member": x}`. Gives true for the
+/// second form; give that to [[close_short]].
+priv fn open_short(mut o: morphir_ir.codec.Out, key: str, member: str, a: ValueAttributes) -> bool fails { morphir_ir.Refusal } {
+    open(mut o, key)
+    let long = open_value_attributes(mut o, a)?
+    if long { o.key(member) }
+    long
+}
+
+priv fn close_short(mut o: morphir_ir.codec.Out, long: bool) {
+    if long { o.close_object() }
+    o.close_object()
+}
+
+// Types ---------------------------------------------------------------------------------------
+
+pub fn write_type(mut o: morphir_ir.codec.Out, t: Type) fails { morphir_ir.Refusal } {
+    match t.node {
+        .Variable { name } => {
+            if t.attributes.is_empty(o)? { return write_name(mut o, name) }
+            open_type_object(mut o, "Variable", t.attributes)?
+            o.key("name")
+            write_name(mut o, name)
+        }
+        .Reference { name, args } => return write_type_reference(mut o, t.attributes, name, args)?,
+        .Tuple { elements } => return write_type_tuple(mut o, t.attributes, elements)?,
+        .Record { fields } => return write_type_record(mut o, t.attributes, fields)?,
+        .ExtensibleRecord { variable, fields } => return write_type_extensible_record(mut o, t.attributes, variable, fields)?,
+        .Function { parameter, result } => return write_type_function(mut o, t.attributes, parameter, result)?,
+        .Unit => open_type_object(mut o, "Unit", t.attributes)?,
+    }
+    close_members(mut o)
+}
+
+@inline(never)
+priv fn write_type_reference(mut o: morphir_ir.codec.Out, attributes: TypeAttributes, name: morphir_ir.FQName, args: Vec<Type>) fails { morphir_ir.Refusal } {
+    if attributes.is_empty(o)? {
+        if args.is_empty() { return write_fqname(mut o, name) }
+        open(mut o, "Reference")
+        o.open_array()
+        write_fqname(mut o, name)
+        for arg in args { write_type(mut o, arg)? }
+        o.close_array()
+        o.close_object()
+        return
+    }
+    open_type_object(mut o, "Reference", attributes)?
+    o.key("fqname")
+    write_fqname(mut o, name)
+    if !args.is_empty() {
+        o.key("args")
+        write_types(mut o, args)?
+    }
+    close_members(mut o)
+}
+
+@inline(never)
+priv fn write_type_tuple(mut o: morphir_ir.codec.Out, attributes: TypeAttributes, elements: Vec<Type>) fails { morphir_ir.Refusal } {
+    if attributes.is_empty(o)? {
+        open(mut o, "Tuple")
+        write_types(mut o, elements)?
+        o.close_object()
+        return
+    }
+    open_type_object(mut o, "Tuple", attributes)?
+    o.key("elements")
+    write_types(mut o, elements)?
+    close_members(mut o)
+}
+
+@inline(never)
+priv fn write_type_record(mut o: morphir_ir.codec.Out, attributes: TypeAttributes, fields: Vec<NamedType>) fails { morphir_ir.Refusal } {
+    open_type_object(mut o, "Record", attributes)?
+    o.key("fields")
+    write_fields(mut o, fields)?
+    close_members(mut o)
+}
+
+@inline(never)
+priv fn write_type_extensible_record(mut o: morphir_ir.codec.Out, attributes: TypeAttributes, variable: morphir_ir.Name, fields: Vec<NamedType>) fails { morphir_ir.Refusal } {
+    open_type_object(mut o, "ExtensibleRecord", attributes)?
+    o.key("variable")
+    write_name(mut o, variable)
+    o.key("fields")
+    write_fields(mut o, fields)?
+    close_members(mut o)
+}
+
+@inline(never)
+priv fn write_type_function(mut o: morphir_ir.codec.Out, attributes: TypeAttributes, parameter: Box<Type>, result: Box<Type>) fails { morphir_ir.Refusal } {
+    open_type_object(mut o, "Function", attributes)?
+    o.key("parameterType")
+    write_type(mut o, parameter.view())?
+    o.key("returnType")
+    write_type(mut o, result.view())?
+    close_members(mut o)
+}
+
+/// True when the writer has no attributes to write for this type.
+priv fn TypeAttributes.is_empty(a: TypeAttributes, o: morphir_ir.codec.Out) -> bool fails { morphir_ir.Refusal } {
+    !o.writes_attributes() || (a.source is .None && object_text(a.constraints)? is .None && object_text(a.extensions)? is .None)
+}
+
+priv fn write_types(mut o: morphir_ir.codec.Out, types: Vec<Type>) fails { morphir_ir.Refusal } {
+    o.open_array()
+    for t in types { write_type(mut o, t)? }
+    o.close_array()
+}
+
+/// `{name: type}`, for record fields and for inputs.
+priv fn write_fields(mut o: morphir_ir.codec.Out, fields: Vec<NamedType>) fails { morphir_ir.Refusal } {
+    morphir_ir.codec.distinct(fields) { f => f.name.text() }?
+    o.open_object()
+    for f in fields {
+        o.key(f.name.text())
+        write_type(mut o, f.tpe)?
+    }
+    o.close_object()
+}
+
+priv fn write_constructors(mut o: morphir_ir.codec.Out, items: Vec<Constructor>) fails { morphir_ir.Refusal } {
+    morphir_ir.codec.distinct(items) { k => k.name.text() }?
+    o.open_object()
+    for k in items {
+        o.key(k.name.text())
+        morphir_ir.codec.distinct(k.args) { arg => arg.name.text() }?
+        write_list(mut o, k.args) { c, arg =>
+            c.open_array()
+            write_name(mut c, arg.name)
+            write_type(mut c, arg.tpe)?
+            c.close_array()
+        }?
+    }
+    o.close_object()
+}
+
+// Literals and patterns -----------------------------------------------------------------------
+
+pub fn write_literal(mut o: morphir_ir.codec.Out, l: Literal) fails { morphir_ir.Refusal } {
+    match l {
+        .Bool { value } => {
+            open(mut o, "BoolLiteral")
+            o.bool(value)
+        }
+        .Char { value } => {
+            open(mut o, "CharLiteral")
+            o.str(std.text.from_scalar(value))
+        }
+        .Text { value } => {
+            open(mut o, "StringLiteral")
+            o.str(value)
+        }
+        .Integer { value } => {
+            open(mut o, "IntegerLiteral")
+            o.raw(value.text())
+        }
+        .Float { value } => {
+            if !value.is_finite() { fail unwritable(.InvalidLiteral, "JSON has no number for the float ${value}") }
+            open(mut o, "FloatLiteral")
+            o.raw(morphir_ir.codec.long_float(value))
+        }
+        .Decimal { value } => {
+            open(mut o, "DecimalLiteral")
+            o.str(value.text())
+        }
+        .Document { value } => {
+            open(mut o, "DocumentLiteral")
+            o.raw(value.text())
+        }
+    }
+    o.close_object()
+}
+
+pub fn write_pattern(mut o: morphir_ir.codec.Out, p: Pattern) fails { morphir_ir.Refusal } {
+    match p.node {
+        .Wildcard => open_value_object(mut o, "WildcardPattern", p.attributes)?,
+        .As { pattern, name } => return write_pattern_as(mut o, p.attributes, pattern, name)?,
+        .Tuple { elements } => return write_pattern_tuple(mut o, p.attributes, elements)?,
+        .Constructor { name, args } => return write_pattern_constructor(mut o, p.attributes, name, args)?,
+        .EmptyList => open_value_object(mut o, "EmptyListPattern", p.attributes)?,
+        .HeadTail { head, tail } => return write_pattern_head_tail(mut o, p.attributes, head, tail)?,
+        .Literal { literal } => {
+            if literal is .Document { .. } { fail unwritable(.InvalidLiteral, "a pattern cannot match a document") }
+            let long = open_short(mut o, "LiteralPattern", "literal", p.attributes)?
+            write_literal(mut o, literal)?
+            return close_short(mut o, long)
+        }
+        .Unit => open_value_object(mut o, "UnitPattern", p.attributes)?,
+    }
+    close_members(mut o)
+}
+
+@inline(never)
+priv fn write_pattern_as(mut o: morphir_ir.codec.Out, attributes: ValueAttributes, pattern: Box<Pattern>, name: morphir_ir.Name) fails { morphir_ir.Refusal } {
+    open_value_object(mut o, "AsPattern", attributes)?
+    o.key("pattern")
+    write_pattern(mut o, pattern.view())?
+    o.key("name")
+    write_name(mut o, name)
+    close_members(mut o)
+}
+
+@inline(never)
+priv fn write_pattern_tuple(mut o: morphir_ir.codec.Out, attributes: ValueAttributes, elements: Vec<Pattern>) fails { morphir_ir.Refusal } {
+    let long = open_short(mut o, "TuplePattern", "patterns", attributes)?
+    write_patterns(mut o, elements)?
+    close_short(mut o, long)
+}
+
+@inline(never)
+priv fn write_pattern_constructor(mut o: morphir_ir.codec.Out, attributes: ValueAttributes, name: morphir_ir.FQName, args: Vec<Pattern>) fails { morphir_ir.Refusal } {
+    open_value_object(mut o, "ConstructorPattern", attributes)?
+    o.key("fqname")
+    write_fqname(mut o, name)
+    o.key("patterns")
+    write_patterns(mut o, args)?
+    close_members(mut o)
+}
+
+@inline(never)
+priv fn write_pattern_head_tail(mut o: morphir_ir.codec.Out, attributes: ValueAttributes, head: Box<Pattern>, tail: Box<Pattern>) fails { morphir_ir.Refusal } {
+    open_value_object(mut o, "HeadTailPattern", attributes)?
+    o.key("head")
+    write_pattern(mut o, head.view())?
+    o.key("tail")
+    write_pattern(mut o, tail.view())?
+    close_members(mut o)
+}
+
+priv fn write_patterns(mut o: morphir_ir.codec.Out, patterns: Vec<Pattern>) fails { morphir_ir.Refusal } {
+    write_list(mut o, patterns) { c, p => write_pattern(mut c, p)? }?
+}
+
+// Values --------------------------------------------------------------------------------------
+
+/// Writes the member `key` with a value.
+priv fn write_child(mut o: morphir_ir.codec.Out, key: str, v: Value) fails { morphir_ir.Refusal } {
+    o.key(key)
+    write_value(mut o, v)?
+}
+
+pub fn write_value(mut o: morphir_ir.codec.Out, v: Value) fails { morphir_ir.Refusal } {
+    match v.node {
+        .Literal { literal } => {
+            let long = open_short(mut o, "Literal", "literal", v.attributes)?
+            write_literal(mut o, literal)?
+            return close_short(mut o, long)
+        }
+        .Constructor { name } => {
+            let long = open_short(mut o, "Constructor", "fqname", v.attributes)?
+            write_fqname(mut o, name)
+            return close_short(mut o, long)
+        }
+        .Tuple { elements } => return write_value_tuple(mut o, v.attributes, elements)?,
+        .List { items } => return write_value_list(mut o, v.attributes, items)?,
+        .Record { fields } => return write_value_record(mut o, v.attributes, fields)?,
+        .Variable { name } => {
+            let long = open_short(mut o, "Variable", "name", v.attributes)?
+            write_name(mut o, name)
+            return close_short(mut o, long)
+        }
+        .Reference { name } => {
+            let long = open_short(mut o, "Reference", "fqname", v.attributes)?
+            write_fqname(mut o, name)
+            return close_short(mut o, long)
+        }
+        .Field { target, name } => return write_value_field(mut o, v.attributes, target, name)?,
+        .FieldFunction { name } => {
+            let long = open_short(mut o, "FieldFunction", "name", v.attributes)?
+            write_name(mut o, name)
+            return close_short(mut o, long)
+        }
+        .Apply { function, argument } => return write_value_apply(mut o, v.attributes, function, argument)?,
+        .Lambda { pattern, body } => return write_value_lambda(mut o, v.attributes, pattern, body)?,
+        .LetDefinition { name, definition, body } => return write_value_let_definition(mut o, v.attributes, name, definition, body)?,
+        .LetRecursion { definitions, body } => return write_value_let_recursion(mut o, v.attributes, definitions, body)?,
+        .Destructure { pattern, value, body } => return write_value_destructure(mut o, v.attributes, pattern, value, body)?,
+        .IfThenElse { condition, then_branch, else_branch } => return write_value_if_then_else(mut o, v.attributes, condition, then_branch, else_branch)?,
+        .PatternMatch { value, cases } => return write_value_pattern_match(mut o, v.attributes, value, cases)?,
+        .UpdateRecord { target, fields } => return write_value_update_record(mut o, v.attributes, target, fields)?,
+        .Unit => open_value_object(mut o, "Unit", v.attributes)?,
+        .Hole { reason, expected } => return write_value_hole(mut o, v.attributes, reason, expected)?,
+    }
+    close_members(mut o)
+}
+
+@inline(never)
+priv fn write_value_tuple(mut o: morphir_ir.codec.Out, attributes: ValueAttributes, elements: Vec<Value>) fails { morphir_ir.Refusal } {
+    let long = open_short(mut o, "Tuple", "elements", attributes)?
+    write_values(mut o, elements)?
+    close_short(mut o, long)
+}
+
+@inline(never)
+priv fn write_value_list(mut o: morphir_ir.codec.Out, attributes: ValueAttributes, items: Vec<Value>) fails { morphir_ir.Refusal } {
+    let long = open_short(mut o, "List", "items", attributes)?
+    write_values(mut o, items)?
+    close_short(mut o, long)
+}
+
+@inline(never)
+priv fn write_value_record(mut o: morphir_ir.codec.Out, attributes: ValueAttributes, fields: Vec<NamedValue>) fails { morphir_ir.Refusal } {
+    open_value_object(mut o, "Record", attributes)?
+    o.key("fields")
+    write_field_values(mut o, fields)?
+    close_members(mut o)
+}
+
+@inline(never)
+priv fn write_value_field(mut o: morphir_ir.codec.Out, attributes: ValueAttributes, target: Box<Value>, name: morphir_ir.Name) fails { morphir_ir.Refusal } {
+    open_value_object(mut o, "Field", attributes)?
+    write_child(mut o, "target", target.view())?
+    o.key("name")
+    write_name(mut o, name)
+    close_members(mut o)
+}
+
+@inline(never)
+priv fn write_value_apply(mut o: morphir_ir.codec.Out, attributes: ValueAttributes, function: Box<Value>, argument: Box<Value>) fails { morphir_ir.Refusal } {
+    open_value_object(mut o, "Apply", attributes)?
+    write_child(mut o, "function", function.view())?
+    write_child(mut o, "argument", argument.view())?
+    close_members(mut o)
+}
+
+@inline(never)
+priv fn write_value_lambda(mut o: morphir_ir.codec.Out, attributes: ValueAttributes, pattern: Pattern, body: Box<Value>) fails { morphir_ir.Refusal } {
+    open_value_object(mut o, "Lambda", attributes)?
+    o.key("pattern")
+    write_pattern(mut o, pattern)?
+    write_child(mut o, "body", body.view())?
+    close_members(mut o)
+}
+
+@inline(never)
+priv fn write_value_let_definition(mut o: morphir_ir.codec.Out, attributes: ValueAttributes, name: morphir_ir.Name, definition: Box<ValueDefinition>, body: Box<Value>) fails { morphir_ir.Refusal } {
+    open_value_object(mut o, "LetDefinition", attributes)?
+    o.key("name")
+    write_name(mut o, name)
+    o.key("definition")
+    write_value_definition(mut o, definition.view())?
+    write_child(mut o, "in", body.view())?
+    close_members(mut o)
+}
+
+@inline(never)
+priv fn write_value_let_recursion(mut o: morphir_ir.codec.Out, attributes: ValueAttributes, definitions: Vec<NamedDefinition>, body: Box<Value>) fails { morphir_ir.Refusal } {
+    morphir_ir.codec.distinct(definitions) { d => d.name.text() }?
+    open_value_object(mut o, "LetRecursion", attributes)?
+    o.key("definitions")
+    o.open_object()
+    for d in definitions {
+        o.key(d.name.text())
+        write_value_definition(mut o, d.definition)?
+    }
+    o.close_object()
+    write_child(mut o, "in", body.view())?
+    close_members(mut o)
+}
+
+@inline(never)
+priv fn write_value_destructure(mut o: morphir_ir.codec.Out, attributes: ValueAttributes, pattern: Pattern, value: Box<Value>, body: Box<Value>) fails { morphir_ir.Refusal } {
+    open_value_object(mut o, "Destructure", attributes)?
+    o.key("pattern")
+    write_pattern(mut o, pattern)?
+    write_child(mut o, "value", value.view())?
+    write_child(mut o, "in", body.view())?
+    close_members(mut o)
+}
+
+@inline(never)
+priv fn write_value_if_then_else(mut o: morphir_ir.codec.Out, attributes: ValueAttributes, condition: Box<Value>, then_branch: Box<Value>, else_branch: Box<Value>) fails { morphir_ir.Refusal } {
+    open_value_object(mut o, "IfThenElse", attributes)?
+    write_child(mut o, "condition", condition.view())?
+    write_child(mut o, "then", then_branch.view())?
+    write_child(mut o, "else", else_branch.view())?
+    close_members(mut o)
+}
+
+@inline(never)
+priv fn write_value_pattern_match(mut o: morphir_ir.codec.Out, attributes: ValueAttributes, value: Box<Value>, cases: Vec<Case>) fails { morphir_ir.Refusal } {
+    open_value_object(mut o, "PatternMatch", attributes)?
+    write_child(mut o, "value", value.view())?
+    o.key("cases")
+    write_list(mut o, cases) { c, x =>
+        c.open_object()
+        c.key("pattern")
+        write_pattern(mut c, x.pattern)?
+        write_child(mut c, "body", x.body)?
+        c.close_object()
+    }?
+    close_members(mut o)
+}
+
+@inline(never)
+priv fn write_value_update_record(mut o: morphir_ir.codec.Out, attributes: ValueAttributes, target: Box<Value>, fields: Vec<NamedValue>) fails { morphir_ir.Refusal } {
+    open_value_object(mut o, "UpdateRecord", attributes)?
+    write_child(mut o, "target", target.view())?
+    o.key("fields")
+    write_field_values(mut o, fields)?
+    close_members(mut o)
+}
+
+@inline(never)
+priv fn write_value_hole(mut o: morphir_ir.codec.Out, attributes: ValueAttributes, reason: HoleReason, expected: Option<Box<Type>>) fails { morphir_ir.Refusal } {
+    open_value_object(mut o, "Hole", attributes)?
+    o.key("reason")
+    write_hole_reason(mut o, reason)
+    if expected is .Some(t) {
+        o.key("expectedType")
+        write_type(mut o, t.view())?
+    }
+    close_members(mut o)
+}
+
+priv fn write_values(mut o: morphir_ir.codec.Out, values: Vec<Value>) fails { morphir_ir.Refusal } {
+    write_list(mut o, values) { c, v => write_value(mut c, v)? }?
+}
+
+priv fn write_field_values(mut o: morphir_ir.codec.Out, fields: Vec<NamedValue>) fails { morphir_ir.Refusal } {
+    morphir_ir.codec.distinct(fields) { f => f.name.text() }?
+    o.open_object()
+    for f in fields { write_child(mut o, f.name.text(), f.value)? }
+    o.close_object()
+}
+
+pub fn write_hole_reason(mut o: morphir_ir.codec.Out, reason: HoleReason) {
+    match reason {
+        .UnresolvedReference { target } => {
+            open_members(mut o, "UnresolvedReference")
+            o.key("target")
+            write_fqname(mut o, target)
+        }
+        .DeletedDuringRefactor { transaction } => {
+            open_members(mut o, "DeletedDuringRefactor")
+            o.key("tx-id")
+            o.str(transaction)
+        }
+        .TypeMismatch { expected, found } => {
+            open_members(mut o, "TypeMismatch")
+            o.key("expected")
+            o.str(expected)
+            o.key("found")
+            o.str(found)
+        }
+    }
+    close_members(mut o)
+}
+
+pub fn write_incompleteness(mut o: morphir_ir.codec.Out, i: Incompleteness) fails { morphir_ir.Refusal } {
+    match i {
+        .Draft => open_members(mut o, "Draft"),
+        .Hole { reason, partial } => {
+            open_members(mut o, "Hole")
+            o.key("reason")
+            write_hole_reason(mut o, reason)
+            if partial is .Some(t) {
+                o.key("partialBody")
+                write_type(mut o, t)?
+            }
+        }
+    }
+    close_members(mut o)
+}
+
+// Definitions ---------------------------------------------------------------------------------
+
+pub fn write_value_definition(mut o: morphir_ir.codec.Out, d: ValueDefinition) fails { morphir_ir.Refusal } {
+    o.open_object()
+    write_definition_body(mut o, d)?
+    o.close_object()
+}
+
+/// Writes the member that names the kind of the definition.
+priv fn write_definition_body(mut o: morphir_ir.codec.Out, d: ValueDefinition) fails { morphir_ir.Refusal } {
+    o.key(match d.body {
+        .Expression { .. } => "ExpressionBody",
+        .Native { .. } => "NativeBody",
+        .External { .. } => "ExternalBody",
+        .Incomplete { .. } => "IncompleteBody",
+    })
+    o.open_object()
+    o.key("inputTypes")
+    write_fields(mut o, d.inputs)?
+    match d.body {
+        .Expression { output, body } => {
+            o.key("outputType")
+            write_type(mut o, output)?
+            write_child(mut o, "body", body)?
+        }
+        .Native { output, info } => {
+            o.key("outputType")
+            write_type(mut o, output)?
+            o.key("nativeInfo")
+            write_native_info(mut o, info)
+        }
+        .External { output, externals, fallback } => {
+            check_externals(externals)?
+            o.key("outputType")
+            write_type(mut o, output)?
+            o.key("externals")
+            o.open_array()
+            for x in externals {
+                o.open_object()
+                o.key("targetPlatform")
+                o.str(x.platform)
+                o.key("externalName")
+                o.str(x.name)
+                o.close_object()
+            }
+            o.close_array()
+            if fallback is .Some(v) { write_child(mut o, "body", v)? }
+        }
+        .Incomplete { output, incompleteness, partial } => {
+            if output is .Some(t) {
+                o.key("outputType")
+                write_type(mut o, t)?
+            }
+            o.key("incompleteness")
+            write_incompleteness(mut o, incompleteness)?
+            if partial is .Some(v) { write_child(mut o, "partialBody", v)? }
+        }
+    }
+    o.close_object()
+}
+
+priv fn check_externals(externals: Vec<External>) fails { morphir_ir.Refusal } {
+    if externals.is_empty() { fail unwritable(.InvalidType, "externals must have one or more items") }
+    let seen: Set<str> = Set.new()
+    for x in externals {
+        if !seen.insert(x.platform.clone()) { fail unwritable(.DuplicateMember, "the platform ${x.platform} is there two times") }
+    }
+}
+
+pub fn write_native_info(mut o: morphir_ir.codec.Out, info: NativeInfo) {
+    o.open_object()
+    o.key("hint")
+    match info.hint {
+        .Arithmetic => open_members(mut o, "Arithmetic"),
+        .Comparison => open_members(mut o, "Comparison"),
+        .StringOp => open_members(mut o, "StringOp"),
+        .CollectionOp => open_members(mut o, "CollectionOp"),
+        .PlatformSpecific { platform } => {
+            open_members(mut o, "PlatformSpecific")
+            o.key("platform")
+            o.str(platform)
+        }
+    }
+    close_members(mut o)
+    if info.description is .Some(text) {
+        o.key("description")
+        o.str(text)
+    }
+    o.close_object()
+}
+
+pub fn write_type_definition(mut o: morphir_ir.codec.Out, d: TypeDefinition) fails { morphir_ir.Refusal } {
+    o.open_object()
+    write_type_definition_body(mut o, d)?
+    o.close_object()
+}
+
+priv fn open_params(mut o: morphir_ir.codec.Out, key: str, params: Vec<morphir_ir.Name>) {
+    o.key(key)
+    o.open_object()
+    o.key("typeParams")
+    write_names(mut o, params)
+}
+
+priv fn write_type_definition_body(mut o: morphir_ir.codec.Out, d: TypeDefinition) fails { morphir_ir.Refusal } {
+    match d {
+        .Alias { params, tpe } => {
+            open_params(mut o, "TypeAliasDefinition", params)
+            o.key("typeExp")
+            write_type(mut o, tpe)?
+        }
+        .Custom { params, access, constructors } => {
+            open_params(mut o, "CustomTypeDefinition", params)
+            o.key("access")
+            o.str(access_text(access))
+            o.key("constructors")
+            write_constructors(mut o, constructors)?
+        }
+        .Incomplete { params, incompleteness, partial } => {
+            open_params(mut o, "IncompleteTypeDefinition", params)
+            o.key("incompleteness")
+            write_incompleteness(mut o, incompleteness)?
+            if partial is .Some(t) {
+                o.key("partialTypeExp")
+                write_type(mut o, t)?
+            }
+        }
+    }
+    o.close_object()
+}
+
+// Specifications ------------------------------------------------------------------------------
+
+priv fn write_annotations(mut o: morphir_ir.codec.Out, annotations: Vec<Annotation>) fails { morphir_ir.Refusal } {
+    if annotations.is_empty() { return }
+    o.key("annotations")
+    write_list(mut o, annotations) { c, a => write_annotation(mut c, a)? }?
+}
+
+pub fn write_annotation(mut o: morphir_ir.codec.Out, a: Annotation) fails { morphir_ir.Refusal } {
+    match a {
+        .Compact { name, text } => match text {
+            .Some(t) => o.str("${name.text()}:${t}"),
+            .None => write_fqname(mut o, name),
+        },
+        .Structured { name, args } => {
+            o.open_object()
+            o.key("name")
+            write_fqname(mut o, name)
+            if !args.is_empty() {
+                o.key("arguments")
+                write_list(mut o, args) { c, arg =>
+                    match arg.name {
+                        .None => write_value(mut c, arg.value)?,
+                        .Some(n) => {
+                            c.open_object()
+                            c.key("name")
+                            write_name(mut c, n)
+                            write_child(mut c, "value", arg.value)?
+                            c.close_object()
+                        }
+                    }
+                }?
+            }
+            o.close_object()
+        }
+    }
+}
+
+pub fn write_type_specification(mut o: morphir_ir.codec.Out, t: TypeSpecification) fails { morphir_ir.Refusal } {
+    o.open_object()
+    write_type_specification_body(mut o, t)?
+    o.close_object()
+}
+
+priv fn write_type_specification_body(mut o: morphir_ir.codec.Out, t: TypeSpecification) fails { morphir_ir.Refusal } {
+    o.key(match t.node {
+        .Opaque { .. } => "OpaqueTypeSpecification",
+        .Alias { .. } => "TypeAliasSpecification",
+        .Custom { .. } => "CustomTypeSpecification",
+        .Derived { .. } => "DerivedTypeSpecification",
+    })
+    o.open_object()
+    write_annotations(mut o, t.annotations)?
+    match t.node {
+        .Opaque { params } => {
+            if !params.is_empty() {
+                o.key("typeParams")
+                write_names(mut o, params)
+            }
+        }
+        .Alias { params, tpe } => {
+            o.key("typeParams")
+            write_names(mut o, params)
+            o.key("typeExp")
+            write_type(mut o, tpe)?
+        }
+        .Custom { params, constructors } => {
+            o.key("typeParams")
+            write_names(mut o, params)
+            o.key("constructors")
+            write_constructors(mut o, constructors)?
+        }
+        .Derived { params, base, from_base, to_base } => {
+            o.key("typeParams")
+            write_names(mut o, params)
+            o.key("baseType")
+            write_type(mut o, base)?
+            o.key("fromBaseType")
+            write_fqname(mut o, from_base)
+            o.key("toBaseType")
+            write_fqname(mut o, to_base)
+        }
+    }
+    o.close_object()
+}
+
+pub fn write_value_specification(mut o: morphir_ir.codec.Out, v: ValueSpecification) fails { morphir_ir.Refusal } {
+    o.open_object()
+    write_value_specification_members(mut o, v)?
+    o.close_object()
+}
+
+priv fn write_value_specification_members(mut o: morphir_ir.codec.Out, v: ValueSpecification) fails { morphir_ir.Refusal } {
+    write_annotations(mut o, v.annotations)?
+    if !v.inputs.is_empty() {
+        o.key("inputs")
+        write_fields(mut o, v.inputs)?
+    }
+    o.key("output")
+    write_type(mut o, v.output)?
+}
+
+// Modules and distributions -------------------------------------------------------------------
+
+priv fn access_text(access: morphir_ir.Access) -> str { match access { .Public => "Public", .Private => "Private" } }
+
+/// Writes the content of an entry, without its name.
+pub fn write_type_definition_entry(mut o: morphir_ir.codec.Out, e: DefinitionEntry<TypeDefinition>) fails { morphir_ir.Refusal } {
+    open_members(mut o, access_text(e.access))
+    write_doc(mut o, e.doc)
+    write_type_definition_body(mut o, e.value)?
+    close_members(mut o)
+}
+
+/// Writes the content of an entry, without its name.
+pub fn write_value_definition_entry(mut o: morphir_ir.codec.Out, e: DefinitionEntry<ValueDefinition>) fails { morphir_ir.Refusal } {
+    open_members(mut o, access_text(e.access))
+    write_doc(mut o, e.doc)
+    write_definition_body(mut o, e.value)?
+    close_members(mut o)
+}
+
+/// Writes the content of the module, without its name and its access.
+pub fn write_module_definition(mut o: morphir_ir.codec.Out, m: ModuleDefinition) fails { morphir_ir.Refusal } {
+    morphir_ir.codec.distinct(m.types) { e => e.name.text() }?
+    morphir_ir.codec.distinct(m.values) { e => e.name.text() }?
+    o.open_object()
+    o.key("types")
+    o.open_object()
+    for e in m.types {
+        o.key(e.name.text())
+        write_type_definition_entry(mut o, e)?
+    }
+    o.close_object()
+    o.key("values")
+    o.open_object()
+    for e in m.values {
+        o.key(e.name.text())
+        write_value_definition_entry(mut o, e)?
+    }
+    o.close_object()
+    write_doc(mut o, m.doc)
+    o.close_object()
+}
+
+/// Writes the module, without its name.
+pub fn write_module_specification(mut o: morphir_ir.codec.Out, m: ModuleSpecification) fails { morphir_ir.Refusal } {
+    morphir_ir.codec.distinct(m.types) { e => e.name.text() }?
+    morphir_ir.codec.distinct(m.values) { e => e.name.text() }?
+    o.open_object()
+    write_annotations(mut o, m.annotations)?
+    o.key("types")
+    o.open_object()
+    for e in m.types {
+        o.key(e.name.text())
+        o.open_object()
+        write_doc(mut o, e.doc)
+        write_type_specification_body(mut o, e.value)?
+        o.close_object()
+    }
+    o.close_object()
+    o.key("values")
+    o.open_object()
+    for e in m.values {
+        o.key(e.name.text())
+        o.open_object()
+        write_doc(mut o, e.doc)
+        write_value_specification_members(mut o, e.value)?
+        o.close_object()
+    }
+    o.close_object()
+    write_doc(mut o, m.doc)
+    o.close_object()
+}
+
+priv fn write_definitions(mut o: morphir_ir.codec.Out, modules: Vec<ModuleDefinition>) fails { morphir_ir.Refusal } {
+    morphir_ir.codec.distinct(modules) { m => m.name.text() }?
+    open_members(mut o, "modules")
+    for m in modules {
+        o.key(m.name.text())
+        open(mut o, access_text(m.access))
+        write_module_definition(mut o, m)?
+        o.close_object()
+    }
+    close_members(mut o)
+}
+
+priv fn write_specifications(mut o: morphir_ir.codec.Out, modules: Vec<ModuleSpecification>) fails { morphir_ir.Refusal } {
+    morphir_ir.codec.distinct(modules) { m => m.name.text() }?
+    open_members(mut o, "modules")
+    for m in modules {
+        o.key(m.name.text())
+        write_module_specification(mut o, m)?
+    }
+    close_members(mut o)
+}
+
+priv fn write_dependencies(mut o: morphir_ir.codec.Out, dependencies: Vec<Dependency>) fails { morphir_ir.Refusal } {
+    morphir_ir.codec.distinct(dependencies) { d => d.name.text() }?
+    o.key("dependencies")
+    o.open_object()
+    for d in dependencies {
+        o.key(d.name.text())
+        write_specifications(mut o, d.modules)?
+    }
+    o.close_object()
+}
+
+pub fn write_distribution(mut o: morphir_ir.codec.Out, d: Distribution) fails { morphir_ir.Refusal } {
+    if d.package_version is .Some(version) {
+        fail unwritable(.UnsupportedPackageVersion, "the JSON format has no member for the package version ${version}")
+    }
+    open_members(mut o, match d.contents {
+        .Library { .. } => "Library",
+        .Specs { .. } => "Specs",
+        .Application { .. } => "Application",
+    })
+    o.key("packageName")
+    write_path(mut o, d.package)
+    match d.contents {
+        .Library { dependencies, modules } => {
+            write_dependencies(mut o, dependencies)?
+            o.key("def")
+            write_definitions(mut o, modules)?
+        }
+        .Specs { dependencies, modules } => {
+            write_dependencies(mut o, dependencies)?
+            o.key("spec")
+            write_specifications(mut o, modules)?
+        }
+        .Application { dependencies, modules, entry_points } => {
+            morphir_ir.codec.distinct(dependencies) { p => p.name.text() }?
+            morphir_ir.codec.distinct(entry_points) { e => e.name.clone() }?
+            o.key("dependencies")
+            o.open_object()
+            for p in dependencies {
+                o.key(p.name.text())
+                write_definitions(mut o, p.modules)?
+            }
+            o.close_object()
+            o.key("def")
+            write_definitions(mut o, modules)?
+            o.key("entryPoints")
+            o.open_object()
+            for e in entry_points {
+                o.key(e.name)
+                o.open_object()
+                o.key("target")
+                write_fqname(mut o, e.target)
+                o.key("kind")
+                o.str(match e.kind {
+                    .Main => "main",
+                    .Command => "command",
+                    .Handler => "handler",
+                    .Job => "job",
+                    .Policy => "policy",
+                })
+                write_doc(mut o, e.doc)
+                o.close_object()
+            }
+            o.close_object()
+        }
+    }
+    close_members(mut o)
+}

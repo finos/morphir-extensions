@@ -1,0 +1,48 @@
+namespace morphir_ir
+
+priv fn integer_or_code(text: str) -> str { (Integer.parse(text) catch { r => { return r.code.text() } }).text() }
+priv fn decimal_or_code(text: str) -> str { (Decimal.parse(text) catch { r => { return r.code.text() } }).text() }
+
+test "integers keep each digit" {
+    assert integer_or_code("123456789012345678901234567890") == "123456789012345678901234567890"
+    assert integer_or_code("-0") == "0"
+    assert Integer.from_i64(0 - 12).text() == "-12"
+    for text in ["", "-", "01", "1.0", "1e3", "+1", "a"] { assert integer_or_code(text) == "invalid_literal" }
+}
+
+test "integers convert to i64 only when they fit" {
+    assert Integer.parse("9223372036854775807")?.to_i64() == Option<i64>.Some(9223372036854775807)
+    assert Integer.parse("-9223372036854775808")?.to_i64() == Option<i64>.Some(0 - 9223372036854775807 - 1)
+    assert Integer.parse("9223372036854775808")?.to_i64() == Option<i64>.None
+}
+
+test "decimals keep their text" {
+    for text in ["1.4500", "10.50", "1.", ".5", "+0.5", "1e-7", "-1.5E+3"] { assert decimal_or_code(text) == text }
+    for text in ["", ".", "e3", "1e", "1.2.3", "ten", " 1", "1 "] { assert decimal_or_code(text) == "invalid_literal" }
+    assert Decimal.parse("+0.5")?.to_f64() == Option<f64>.Some(0.5)
+    assert Decimal.parse("1e999")?.to_f64() == Option<f64>.None
+}
+
+test "JSON values keep order and digits" {
+    let j = Json.parse("{ \"b\" : [1.00, 1e2, \"x\\n\\u00e9\"], \"a\": { \"c\": null, \"d\": true } }")?
+    assert j.text() == "{\"b\":[1.00,1e2,\"x\\né\"],\"a\":{\"c\":null,\"d\":true}}"
+}
+
+test "refusals of JSON text have a pointer or a position" {
+    let e = Json.parse("{\"a/b\":[1,{\"m~n\":1,\"m~n\":2}]}") catch {
+        r => {
+            assert r.code == Code.DuplicateMember
+            assert r.path == "/a~1b/1/m~0n"
+            Json.parse("0")?
+        }
+    }
+    assert e.text() == "0"
+    let f = Json.parse("{\n  \"a\": }") catch {
+        r => {
+            assert r.code == Code.InvalidJson
+            assert r.position is .Some(_)
+            Json.parse("1")?
+        }
+    }
+    assert f.text() == "1"
+}

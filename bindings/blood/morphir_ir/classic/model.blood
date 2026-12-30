@@ -1,0 +1,225 @@
+/// The model of Morphir IR versions 1, 2, 3.0 and 3.1. These versions have the same nodes and
+/// differ only in their JSON spelling, so one model holds all of them.
+///
+/// A child in a `Box` is read with `.view()`. `.get()` copies the whole subtree.
+namespace morphir_ir.classic
+
+/// A classic version of the IR format.
+@derive(Copy, Eq, Ord, Show)
+pub enum Version {
+    V1
+    V2
+    V30
+    V31
+}
+
+/// The classic version that a release belongs to. A patch release belongs to its minor version.
+pub fn Version.of(release: morphir_ir.FormatVersion) -> Option<Version> {
+    match (release.major, release.minor) {
+        (1, 0) => .Some(.V1),
+        (2, 0) => .Some(.V2),
+        (3, 0) => .Some(.V30),
+        (3, 1) => .Some(.V31),
+        _ => .None,
+    }
+}
+
+/// The first release of a version.
+pub fn Version.release(v: Version) -> morphir_ir.FormatVersion {
+    match v {
+        .V1 => morphir_ir.FormatVersion { major: 1 },
+        .V2 => morphir_ir.FormatVersion { major: 2 },
+        .V30 => morphir_ir.FormatVersion { major: 3 },
+        .V31 => morphir_ir.FormatVersion { major: 3, minor: 1 },
+    }
+}
+
+/// A type expression.
+@derive(Eq, Show)
+pub enum Type {
+    Variable { name: morphir_ir.Name }
+    Reference { name: morphir_ir.FQName, args: Vec<Type> }
+    Tuple { elements: Vec<Type> }
+    Record { fields: Vec<NamedType> }
+    ExtensibleRecord { variable: morphir_ir.Name, fields: Vec<NamedType> }
+    Function { argument: Box<Type>, result: Box<Type> }
+    Unit
+}
+
+/// A name with its type: a record field, a constructor argument or an input of a specification.
+@derive(Eq, Show)
+pub struct NamedType {
+    pub name: morphir_ir.Name
+    pub tpe: Type
+}
+
+/// A constant in a value or a pattern.
+@derive(Eq, Show)
+pub enum Literal {
+    Bool { value: bool }
+    Char { value: std.text.Char }
+    Text { value: str }
+    WholeNumber { value: morphir_ir.Integer }
+    Float { value: f64 }
+    Decimal { value: morphir_ir.Decimal }
+}
+
+/// A pattern. `tpe` is the type that it matches. A pattern in a Library always has it.
+@derive(Eq, Show)
+pub struct Pattern {
+    pub tpe: Option<Type> = .None
+    pub node: PatternNode
+}
+
+@derive(Eq, Show)
+pub enum PatternNode {
+    Wildcard
+    As { pattern: Box<Pattern>, name: morphir_ir.Name }
+    Tuple { elements: Vec<Pattern> }
+    Constructor { name: morphir_ir.FQName, args: Vec<Pattern> }
+    EmptyList
+    HeadTail { head: Box<Pattern>, tail: Box<Pattern> }
+    Literal { literal: Literal }
+    Unit
+}
+
+/// A value expression. `tpe` is its type. A value in a Library always has it.
+@derive(Eq, Show)
+pub struct Value {
+    pub tpe: Option<Type> = .None
+    pub node: ValueNode
+}
+
+@derive(Eq, Show)
+pub enum ValueNode {
+    Literal { literal: Literal }
+    Constructor { name: morphir_ir.FQName }
+    Tuple { elements: Vec<Value> }
+    List { items: Vec<Value> }
+    Record { fields: Vec<NamedValue> }
+    Variable { name: morphir_ir.Name }
+    Reference { name: morphir_ir.FQName }
+    Field { record: Box<Value>, name: morphir_ir.Name }
+    FieldFunction { name: morphir_ir.Name }
+    Apply { function: Box<Value>, argument: Box<Value> }
+    Lambda { pattern: Pattern, body: Box<Value> }
+    LetDefinition { name: morphir_ir.Name, definition: Box<ValueDefinition>, body: Box<Value> }
+    LetRecursion { definitions: Vec<NamedDefinition>, body: Box<Value> }
+    Destructure { pattern: Pattern, value: Box<Value>, body: Box<Value> }
+    IfThenElse { condition: Box<Value>, then_branch: Box<Value>, else_branch: Box<Value> }
+    PatternMatch { value: Box<Value>, cases: Vec<Case> }
+    UpdateRecord { record: Box<Value>, fields: Vec<NamedValue> }
+    Unit
+}
+
+/// A field of a record value.
+@derive(Eq, Show)
+pub struct NamedValue {
+    pub name: morphir_ir.Name
+    pub value: Value
+}
+
+/// One definition of a recursive `let`.
+@derive(Eq, Show)
+pub struct NamedDefinition {
+    pub name: morphir_ir.Name
+    pub definition: ValueDefinition
+}
+
+/// One case of a pattern match.
+@derive(Eq, Show)
+pub struct Case {
+    pub pattern: Pattern
+    pub body: Value
+}
+
+/// An input of a value definition. `attribute` is the type in the attribute position, which
+/// morphir-elm writes next to the declared type `tpe`.
+@derive(Eq, Show)
+pub struct Input {
+    pub name: morphir_ir.Name
+    pub attribute: Option<Type> = .None
+    pub tpe: Type
+}
+
+@derive(Eq, Show)
+pub struct ValueDefinition {
+    pub inputs: Vec<Input>
+    pub output: Type
+    pub body: Value
+}
+
+@derive(Eq, Show)
+pub struct ValueSpecification {
+    pub inputs: Vec<NamedType>
+    pub output: Type
+}
+
+/// A constructor of a custom type.
+@derive(Eq, Show)
+pub struct Constructor {
+    pub name: morphir_ir.Name
+    pub args: Vec<NamedType>
+}
+
+@derive(Eq, Show)
+pub enum TypeSpecification {
+    Alias { params: Vec<morphir_ir.Name>, tpe: Type }
+    Opaque { params: Vec<morphir_ir.Name> }
+    Custom { params: Vec<morphir_ir.Name>, constructors: Vec<Constructor> }
+    Derived { params: Vec<morphir_ir.Name>, base: Type, from_base: morphir_ir.FQName, to_base: morphir_ir.FQName }
+}
+
+@derive(Eq, Show)
+pub enum TypeDefinition {
+    Alias { params: Vec<morphir_ir.Name>, tpe: Type }
+    Custom { params: Vec<morphir_ir.Name>, access: morphir_ir.Access, constructors: Vec<Constructor> }
+}
+
+/// A specification in a module. `doc` is empty when there is no documentation.
+@derive(Eq, Show)
+pub struct SpecificationEntry<T> {
+    pub name: morphir_ir.Name
+    pub doc: str = ""
+    pub value: T
+}
+
+/// A definition in a module. `doc` is empty when there is no documentation.
+@derive(Eq, Show)
+pub struct DefinitionEntry<T> {
+    pub name: morphir_ir.Name
+    pub access: morphir_ir.Access = .Public
+    pub doc: str = ""
+    pub value: T
+}
+
+@derive(Eq, Show)
+pub struct ModuleSpecification {
+    pub name: morphir_ir.Path
+    pub doc: Option<str> = .None
+    pub types: Vec<SpecificationEntry<TypeSpecification>>
+    pub values: Vec<SpecificationEntry<ValueSpecification>>
+}
+
+@derive(Eq, Show)
+pub struct ModuleDefinition {
+    pub name: morphir_ir.Path
+    pub access: morphir_ir.Access = .Public
+    pub doc: Option<str> = .None
+    pub types: Vec<DefinitionEntry<TypeDefinition>>
+    pub values: Vec<DefinitionEntry<ValueDefinition>>
+}
+
+/// The specification of a package that this distribution uses.
+@derive(Eq, Show)
+pub struct Dependency {
+    pub name: morphir_ir.Path
+    pub modules: Vec<ModuleSpecification>
+}
+
+/// The content of a file. `Specs` needs version 3.1.
+@derive(Eq, Show)
+pub enum Distribution {
+    Library { package: morphir_ir.Path, dependencies: Vec<Dependency>, modules: Vec<ModuleDefinition> }
+    Specs { package: morphir_ir.Path, dependencies: Vec<Dependency>, modules: Vec<ModuleSpecification> }
+}

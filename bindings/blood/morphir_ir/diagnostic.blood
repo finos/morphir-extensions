@@ -1,0 +1,100 @@
+/// The problems and notes that this library reports. A [[Refusal]] stops an operation. A
+/// [[Warning]] comes back beside the result.
+namespace morphir_ir
+
+/// A stable identifier of a problem. [[Code.text]] gives the spelling that other Morphir tools
+/// use. The codes come from the IR specification, the compatibility kit and the Python binding.
+@derive(Copy, Eq, Show)
+pub enum Code {
+    InvalidJson
+    NestingTooDeep
+    DuplicateMember
+    DuplicateName
+    InvalidType
+    MissingMember
+    UnknownMember
+    UnknownNode
+    InvalidName
+    InvalidPath
+    InvalidFqname
+    InvalidLiteral
+    InvalidAccess
+    InvalidDistributionShape
+    MissingFormatVersion
+    DuplicateFormatVersion
+    InvalidFormatVersionType
+    InvalidFormatVersionSyntax
+    FormatVersionOutOfRange
+    UnsupportedFormatVersionMajor
+    UnsupportedFormatVersionMinor
+    SpecsBefore31
+    UnsupportedV4Downgrade
+    UnsupportedAttributesDowngrade
+    UnsupportedDocumentationDowngrade
+    UnsupportedPackageVersion
+    MissingInferredType
+    LegacySpelling
+    FormatVersionNotFirst
+    InputAttributesDropped
+    PackageVersionDropped
+    SourceLocationDropped
+}
+
+/// The stable spelling of a code, for example `invalid_type`.
+pub fn Code.text(c: Code) -> str {
+    match c {
+        .InvalidJson => "invalid_json",
+        .NestingTooDeep => "nesting_too_deep",
+        .DuplicateMember => "duplicate_member",
+        .DuplicateName => "duplicate_name",
+        .InvalidType => "invalid_type",
+        .MissingMember => "missing_member",
+        .UnknownMember => "unknown_member",
+        .UnknownNode => "unknown_node",
+        .InvalidName => "invalid_name",
+        .InvalidPath => "invalid_path",
+        .InvalidFqname => "invalid_fqname",
+        .InvalidLiteral => "invalid_literal",
+        .InvalidAccess => "invalid_access",
+        .InvalidDistributionShape => "invalid_distribution_shape",
+        .MissingFormatVersion => "missing_format_version",
+        .DuplicateFormatVersion => "duplicate_format_version",
+        .InvalidFormatVersionType => "invalid_format_version_type",
+        .InvalidFormatVersionSyntax => "invalid_format_version_syntax",
+        .FormatVersionOutOfRange => "format_version_out_of_range",
+        .UnsupportedFormatVersionMajor => "unsupported_format_version_major",
+        .UnsupportedFormatVersionMinor => "unsupported_format_version_minor",
+        .SpecsBefore31 => "specs_before_3_1",
+        .UnsupportedV4Downgrade => "unsupported_v4_downgrade",
+        .UnsupportedAttributesDowngrade => "unsupported_attributes_downgrade",
+        .UnsupportedDocumentationDowngrade => "unsupported_documentation_downgrade",
+        .UnsupportedPackageVersion => "unsupported_package_version",
+        .MissingInferredType => "missing_inferred_type",
+        .LegacySpelling => "legacy_spelling",
+        .FormatVersionNotFirst => "format_version_not_first",
+        .InputAttributesDropped => "input_attributes_dropped",
+        .PackageVersionDropped => "package_version_dropped",
+        .SourceLocationDropped => "source_location_dropped",
+    }
+}
+
+/// Why an operation stopped.
+///
+/// `path` is an RFC 6901 JSON Pointer to the value with the problem; the empty text is the whole
+/// document. `position` is present only when the text is not acceptable JSON, because then there
+/// is no value to point to.
+@derive(Eq, Show)
+pub struct Refusal {
+    pub code: Code
+    pub path: str
+    pub message: str
+    pub position: Option<std.json.Location> = .None
+}
+
+/// Something that the caller must know about a successful operation, for example dropped data.
+@derive(Eq, Show)
+pub struct Warning {
+    pub code: Code
+    pub path: str
+    pub message: str
+}

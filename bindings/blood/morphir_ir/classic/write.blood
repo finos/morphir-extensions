@@ -1,0 +1,653 @@
+/// The JSON writer of the classic versions. It writes what morphir-elm writes, in compact JSON.
+namespace morphir_ir.classic
+
+/// Writes a list with one call for each item.
+priv fn list<T>(mut o: morphir_ir.codec.Out, items: Vec<T>, write: (mut morphir_ir.codec.Out, T) -> () fails E) fails E {
+    o.open_array()
+    for x in items { write(mut o, x)? }
+    o.close_array()
+}
+
+priv fn cannot_write(message: str) -> morphir_ir.Refusal {
+    morphir_ir.Refusal { code: .InvalidLiteral, path: "", message: message.clone() }
+}
+
+// Names ---------------------------------------------------------------------------------------
+
+pub fn write_name(mut o: morphir_ir.codec.Out, name: morphir_ir.Name) {
+    o.open_array()
+    for word in name.words() { o.str(word) }
+    o.close_array()
+}
+
+pub fn write_path(mut o: morphir_ir.codec.Out, path: morphir_ir.Path) {
+    o.open_array()
+    for name in path.names() { write_name(mut o, name) }
+    o.close_array()
+}
+
+pub fn write_fqname(mut o: morphir_ir.codec.Out, name: morphir_ir.FQName) {
+    o.open_array()
+    write_path(mut o, name.package)
+    write_path(mut o, name.module)
+    write_name(mut o, name.local)
+    o.close_array()
+}
+
+priv fn write_names(mut o: morphir_ir.codec.Out, names: Vec<morphir_ir.Name>) {
+    o.open_array()
+    for name in names { write_name(mut o, name) }
+    o.close_array()
+}
+
+// Types ---------------------------------------------------------------------------------------
+
+/// Starts a type node: the bracket, the tag and the empty attribute.
+priv fn open_type(s: Spelling, mut o: morphir_ir.codec.Out, tag: str) {
+    o.open_array()
+    o.str(snake_if(tag, s.snake_types))
+    o.empty_object()
+}
+
+pub fn write_type(s: Spelling, mut o: morphir_ir.codec.Out, t: Type) fails { morphir_ir.Refusal } {
+    match t {
+        .Variable { name } => {
+            open_type(s, mut o, "Variable")
+            write_name(mut o, name)
+        }
+        .Reference { name, args } => write_type_reference(s, mut o, name, args)?,
+        .Tuple { elements } => write_type_tuple(s, mut o, elements)?,
+        .Record { fields } => write_type_record(s, mut o, fields)?,
+        .ExtensibleRecord { variable, fields } => write_type_extensible_record(s, mut o, variable, fields)?,
+        .Function { argument, result } => write_type_function(s, mut o, argument, result)?,
+        .Unit => open_type(s, mut o, "Unit"),
+    }
+    o.close_array()
+}
+
+@inline(never)
+priv fn write_type_reference(s: Spelling, mut o: morphir_ir.codec.Out, name: morphir_ir.FQName, args: Vec<Type>) fails { morphir_ir.Refusal } {
+    open_type(s, mut o, "Reference")
+    write_fqname(mut o, name)
+    write_types(s, mut o, args)?
+}
+
+@inline(never)
+priv fn write_type_tuple(s: Spelling, mut o: morphir_ir.codec.Out, elements: Vec<Type>) fails { morphir_ir.Refusal } {
+    open_type(s, mut o, "Tuple")
+    write_types(s, mut o, elements)?
+}
+
+@inline(never)
+priv fn write_type_record(s: Spelling, mut o: morphir_ir.codec.Out, fields: Vec<NamedType>) fails { morphir_ir.Refusal } {
+    open_type(s, mut o, "Record")
+    write_fields(s, mut o, fields)?
+}
+
+@inline(never)
+priv fn write_type_extensible_record(s: Spelling, mut o: morphir_ir.codec.Out, variable: morphir_ir.Name, fields: Vec<NamedType>) fails { morphir_ir.Refusal } {
+    open_type(s, mut o, "ExtensibleRecord")
+    write_name(mut o, variable)
+    write_fields(s, mut o, fields)?
+}
+
+@inline(never)
+priv fn write_type_function(s: Spelling, mut o: morphir_ir.codec.Out, argument: Box<Type>, result: Box<Type>) fails { morphir_ir.Refusal } {
+    open_type(s, mut o, "Function")
+    write_type(s, mut o, argument.view())?
+    write_type(s, mut o, result.view())?
+}
+
+priv fn write_types(s: Spelling, mut o: morphir_ir.codec.Out, types: Vec<Type>) fails { morphir_ir.Refusal } {
+    o.open_array()
+    for t in types { write_type(s, mut o, t)? }
+    o.close_array()
+}
+
+priv fn write_fields(s: Spelling, mut o: morphir_ir.codec.Out, fields: Vec<NamedType>) fails { morphir_ir.Refusal } {
+    morphir_ir.codec.distinct(fields) { f => f.name.text() }?
+    if s.first_shapes { return write_named_types(s, mut o, fields)? }
+    o.open_array()
+    for f in fields {
+        o.open_object()
+        o.key("name")
+        write_name(mut o, f.name)
+        o.key("tpe")
+        write_type(s, mut o, f.tpe)?
+        o.close_object()
+    }
+    o.close_array()
+}
+
+priv fn write_named_types(s: Spelling, mut o: morphir_ir.codec.Out, items: Vec<NamedType>) fails { morphir_ir.Refusal } {
+    morphir_ir.codec.distinct(items) { t => t.name.text() }?
+    o.open_array()
+    for t in items {
+        o.open_array()
+        write_name(mut o, t.name)
+        write_type(s, mut o, t.tpe)?
+        o.close_array()
+    }
+    o.close_array()
+}
+
+priv fn write_constructors(s: Spelling, mut o: morphir_ir.codec.Out, items: Vec<Constructor>) fails { morphir_ir.Refusal } {
+    morphir_ir.codec.distinct(items) { k => k.name.text() }?
+    o.open_array()
+    for k in items {
+        o.open_array()
+        write_name(mut o, k.name)
+        write_named_types(s, mut o, k.args)?
+        o.close_array()
+    }
+    o.close_array()
+}
+
+priv fn open_tagged(s: Spelling, mut o: morphir_ir.codec.Out, tag: str, params: Vec<morphir_ir.Name>) {
+    o.open_array()
+    o.str(snake_if(tag, s.snake_types))
+    write_names(mut o, params)
+}
+
+pub fn write_type_specification(s: Spelling, mut o: morphir_ir.codec.Out, t: TypeSpecification) fails { morphir_ir.Refusal } {
+    match t {
+        .Alias { params, tpe } => {
+            open_tagged(s, mut o, "TypeAliasSpecification", params)
+            write_type(s, mut o, tpe)?
+        }
+        .Opaque { params } => open_tagged(s, mut o, "OpaqueTypeSpecification", params),
+        .Custom { params, constructors } => {
+            open_tagged(s, mut o, "CustomTypeSpecification", params)
+            write_constructors(s, mut o, constructors)?
+        }
+        .Derived { params, base, from_base, to_base } => {
+            // The tag has this spelling in all versions.
+            o.open_array()
+            o.str("DerivedTypeSpecification")
+            write_names(mut o, params)
+            o.open_object()
+            o.key("baseType")
+            write_type(s, mut o, base)?
+            o.key("fromBaseType")
+            write_fqname(mut o, from_base)
+            o.key("toBaseType")
+            write_fqname(mut o, to_base)
+            o.close_object()
+        }
+    }
+    o.close_array()
+}
+
+pub fn write_type_definition(s: Spelling, mut o: morphir_ir.codec.Out, t: TypeDefinition) fails { morphir_ir.Refusal } {
+    match t {
+        .Alias { params, tpe } => {
+            open_tagged(s, mut o, "TypeAliasDefinition", params)
+            write_type(s, mut o, tpe)?
+        }
+        .Custom { params, access, constructors } => {
+            open_tagged(s, mut o, "CustomTypeDefinition", params)
+            open_access(s, mut o, access)
+            write_constructors(s, mut o, constructors)?
+            close_access(s, mut o)
+        }
+    }
+    o.close_array()
+}
+
+// Access and documentation --------------------------------------------------------------------
+
+priv fn open_access(s: Spelling, mut o: morphir_ir.codec.Out, access: morphir_ir.Access) {
+    if s.first_shapes {
+        o.open_array()
+        o.str(match access { .Public => "public", .Private => "private" })
+    } else {
+        o.open_object()
+        o.key("access")
+        o.str(match access { .Public => "Public", .Private => "Private" })
+        o.key("value")
+    }
+}
+
+priv fn close_access(s: Spelling, mut o: morphir_ir.codec.Out) {
+    if s.first_shapes { o.close_array() } else { o.close_object() }
+}
+
+priv fn open_doc(s: Spelling, mut o: morphir_ir.codec.Out, doc: str) {
+    if s.first_shapes {
+        o.open_array()
+        o.str(doc)
+    } else {
+        o.open_object()
+        o.key("doc")
+        o.str(doc)
+        o.key("value")
+    }
+}
+
+priv fn close_doc(s: Spelling, mut o: morphir_ir.codec.Out) { close_access(s, mut o) }
+
+// Literals ------------------------------------------------------------------------------------
+
+pub fn write_literal(s: Spelling, mut o: morphir_ir.codec.Out, l: Literal) fails { morphir_ir.Refusal } {
+    o.open_array()
+    match l {
+        .Bool { value } => {
+            o.str(snake_if("BoolLiteral", s.snake_literals))
+            o.bool(value)
+        }
+        .Char { value } => {
+            o.str(snake_if("CharLiteral", s.snake_literals))
+            o.str(std.text.from_scalar(value))
+        }
+        .Text { value } => {
+            o.str(snake_if("StringLiteral", s.snake_literals))
+            o.str(value)
+        }
+        .WholeNumber { value } => {
+            o.str(if s.snake_literals { "int_literal" } else { "WholeNumberLiteral" })
+            o.raw(value.text())
+        }
+        .Float { value } => {
+            if !value.is_finite() { fail cannot_write("JSON has no number for the float ${value}") }
+            o.str(snake_if("FloatLiteral", s.snake_literals))
+            o.raw(morphir_ir.codec.short_float(value))
+        }
+        .Decimal { value } => {
+            o.str(snake_if("DecimalLiteral", s.snake_literals))
+            o.str(value.text())
+        }
+    }
+    o.close_array()
+}
+
+// Values and patterns -------------------------------------------------------------------------
+
+priv fn write_attribute(s: Spelling, mut o: morphir_ir.codec.Out, tpe: Option<Type>) fails { morphir_ir.Refusal } {
+    if !o.writes_attributes() { return o.empty_object() }
+    match tpe {
+        .Some(t) => write_type(s, mut o, t)?,
+        .None => {
+            if s.typed { fail morphir_ir.Refusal { code: .MissingInferredType, path: "", message: "a value in a Library must have its type" } }
+            o.empty_object()
+        }
+    }
+}
+
+priv fn open_value(s: Spelling, mut o: morphir_ir.codec.Out, tag: str, tpe: Option<Type>) fails { morphir_ir.Refusal } {
+    o.open_array()
+    o.str(snake_if(tag, s.snake_values))
+    write_attribute(s, mut o, tpe)?
+}
+
+pub fn write_pattern(s: Spelling, mut o: morphir_ir.codec.Out, p: Pattern) fails { morphir_ir.Refusal } {
+    match p.node {
+        .Wildcard => open_value(s, mut o, "WildcardPattern", p.tpe)?,
+        .As { pattern, name } => write_pattern_as(s, mut o, p.tpe, pattern, name)?,
+        .Tuple { elements } => write_pattern_tuple(s, mut o, p.tpe, elements)?,
+        .Constructor { name, args } => write_pattern_constructor(s, mut o, p.tpe, name, args)?,
+        .EmptyList => open_value(s, mut o, "EmptyListPattern", p.tpe)?,
+        .HeadTail { head, tail } => write_pattern_head_tail(s, mut o, p.tpe, head, tail)?,
+        .Literal { literal } => {
+            open_value(s, mut o, "LiteralPattern", p.tpe)?
+            write_literal(s, mut o, literal)?
+        }
+        .Unit => open_value(s, mut o, "UnitPattern", p.tpe)?,
+    }
+    o.close_array()
+}
+
+@inline(never)
+priv fn write_pattern_as(s: Spelling, mut o: morphir_ir.codec.Out, tpe: Option<Type>, pattern: Box<Pattern>, name: morphir_ir.Name) fails { morphir_ir.Refusal } {
+    open_value(s, mut o, "AsPattern", tpe)?
+    write_pattern(s, mut o, pattern.view())?
+    write_name(mut o, name)
+}
+
+@inline(never)
+priv fn write_pattern_tuple(s: Spelling, mut o: morphir_ir.codec.Out, tpe: Option<Type>, elements: Vec<Pattern>) fails { morphir_ir.Refusal } {
+    open_value(s, mut o, "TuplePattern", tpe)?
+    list(mut o, elements) { c, x => write_pattern(s, mut c, x)? }?
+}
+
+@inline(never)
+priv fn write_pattern_constructor(s: Spelling, mut o: morphir_ir.codec.Out, tpe: Option<Type>, name: morphir_ir.FQName, args: Vec<Pattern>) fails { morphir_ir.Refusal } {
+    open_value(s, mut o, "ConstructorPattern", tpe)?
+    write_fqname(mut o, name)
+    list(mut o, args) { c, x => write_pattern(s, mut c, x)? }?
+}
+
+@inline(never)
+priv fn write_pattern_head_tail(s: Spelling, mut o: morphir_ir.codec.Out, tpe: Option<Type>, head: Box<Pattern>, tail: Box<Pattern>) fails { morphir_ir.Refusal } {
+    open_value(s, mut o, "HeadTailPattern", tpe)?
+    write_pattern(s, mut o, head.view())?
+    write_pattern(s, mut o, tail.view())?
+}
+
+pub fn write_value(s: Spelling, mut o: morphir_ir.codec.Out, v: Value) fails { morphir_ir.Refusal } {
+    match v.node {
+        .Literal { literal } => {
+            open_value(s, mut o, "Literal", v.tpe)?
+            write_literal(s, mut o, literal)?
+        }
+        .Constructor { name } => {
+            open_value(s, mut o, "Constructor", v.tpe)?
+            write_fqname(mut o, name)
+        }
+        .Tuple { elements } => write_value_tuple(s, mut o, v.tpe, elements)?,
+        .List { items } => write_value_list(s, mut o, v.tpe, items)?,
+        .Record { fields } => write_value_record(s, mut o, v.tpe, fields)?,
+        .Variable { name } => {
+            open_value(s, mut o, "Variable", v.tpe)?
+            write_name(mut o, name)
+        }
+        .Reference { name } => {
+            open_value(s, mut o, "Reference", v.tpe)?
+            write_fqname(mut o, name)
+        }
+        .Field { record, name } => write_value_field(s, mut o, v.tpe, record, name)?,
+        .FieldFunction { name } => {
+            open_value(s, mut o, "FieldFunction", v.tpe)?
+            write_name(mut o, name)
+        }
+        .Apply { function, argument } => write_value_apply(s, mut o, v.tpe, function, argument)?,
+        .Lambda { pattern, body } => write_value_lambda(s, mut o, v.tpe, pattern, body)?,
+        .LetDefinition { name, definition, body } => write_value_let_definition(s, mut o, v.tpe, name, definition, body)?,
+        .LetRecursion { definitions, body } => write_value_let_recursion(s, mut o, v.tpe, definitions, body)?,
+        .Destructure { pattern, value, body } => write_value_destructure(s, mut o, v.tpe, pattern, value, body)?,
+        .IfThenElse { condition, then_branch, else_branch } => write_value_if_then_else(s, mut o, v.tpe, condition, then_branch, else_branch)?,
+        .PatternMatch { value, cases } => write_value_pattern_match(s, mut o, v.tpe, value, cases)?,
+        .UpdateRecord { record, fields } => write_value_update_record(s, mut o, v.tpe, record, fields)?,
+        .Unit => open_value(s, mut o, "Unit", v.tpe)?,
+    }
+    o.close_array()
+}
+
+@inline(never)
+priv fn write_value_tuple(s: Spelling, mut o: morphir_ir.codec.Out, tpe: Option<Type>, elements: Vec<Value>) fails { morphir_ir.Refusal } {
+    open_value(s, mut o, "Tuple", tpe)?
+    list(mut o, elements) { c, x => write_value(s, mut c, x)? }?
+}
+
+@inline(never)
+priv fn write_value_list(s: Spelling, mut o: morphir_ir.codec.Out, tpe: Option<Type>, items: Vec<Value>) fails { morphir_ir.Refusal } {
+    open_value(s, mut o, "List", tpe)?
+    list(mut o, items) { c, x => write_value(s, mut c, x)? }?
+}
+
+@inline(never)
+priv fn write_value_record(s: Spelling, mut o: morphir_ir.codec.Out, tpe: Option<Type>, fields: Vec<NamedValue>) fails { morphir_ir.Refusal } {
+    open_value(s, mut o, "Record", tpe)?
+    write_named_values(s, mut o, fields)?
+}
+
+@inline(never)
+priv fn write_value_field(s: Spelling, mut o: morphir_ir.codec.Out, tpe: Option<Type>, record: Box<Value>, name: morphir_ir.Name) fails { morphir_ir.Refusal } {
+    open_value(s, mut o, "Field", tpe)?
+    write_value(s, mut o, record.view())?
+    write_name(mut o, name)
+}
+
+@inline(never)
+priv fn write_value_apply(s: Spelling, mut o: morphir_ir.codec.Out, tpe: Option<Type>, function: Box<Value>, argument: Box<Value>) fails { morphir_ir.Refusal } {
+    open_value(s, mut o, "Apply", tpe)?
+    write_value(s, mut o, function.view())?
+    write_value(s, mut o, argument.view())?
+}
+
+@inline(never)
+priv fn write_value_lambda(s: Spelling, mut o: morphir_ir.codec.Out, tpe: Option<Type>, pattern: Pattern, body: Box<Value>) fails { morphir_ir.Refusal } {
+    open_value(s, mut o, "Lambda", tpe)?
+    write_pattern(s, mut o, pattern)?
+    write_value(s, mut o, body.view())?
+}
+
+@inline(never)
+priv fn write_value_let_definition(s: Spelling, mut o: morphir_ir.codec.Out, tpe: Option<Type>, name: morphir_ir.Name, definition: Box<ValueDefinition>, body: Box<Value>) fails { morphir_ir.Refusal } {
+    open_value(s, mut o, "LetDefinition", tpe)?
+    write_name(mut o, name)
+    write_value_definition(s, mut o, definition.view())?
+    write_value(s, mut o, body.view())?
+}
+
+@inline(never)
+priv fn write_value_let_recursion(s: Spelling, mut o: morphir_ir.codec.Out, tpe: Option<Type>, definitions: Vec<NamedDefinition>, body: Box<Value>) fails { morphir_ir.Refusal } {
+    morphir_ir.codec.distinct(definitions) { d => d.name.text() }?
+    open_value(s, mut o, "LetRecursion", tpe)?
+    list(mut o, definitions) { c, d =>
+        c.open_array()
+        write_name(mut c, d.name)
+        write_value_definition(s, mut c, d.definition)?
+        c.close_array()
+    }?
+    write_value(s, mut o, body.view())?
+}
+
+@inline(never)
+priv fn write_value_destructure(s: Spelling, mut o: morphir_ir.codec.Out, tpe: Option<Type>, pattern: Pattern, value: Box<Value>, body: Box<Value>) fails { morphir_ir.Refusal } {
+    open_value(s, mut o, "Destructure", tpe)?
+    write_pattern(s, mut o, pattern)?
+    write_value(s, mut o, value.view())?
+    write_value(s, mut o, body.view())?
+}
+
+@inline(never)
+priv fn write_value_if_then_else(s: Spelling, mut o: morphir_ir.codec.Out, tpe: Option<Type>, condition: Box<Value>, then_branch: Box<Value>, else_branch: Box<Value>) fails { morphir_ir.Refusal } {
+    open_value(s, mut o, "IfThenElse", tpe)?
+    write_value(s, mut o, condition.view())?
+    write_value(s, mut o, then_branch.view())?
+    write_value(s, mut o, else_branch.view())?
+}
+
+@inline(never)
+priv fn write_value_pattern_match(s: Spelling, mut o: morphir_ir.codec.Out, tpe: Option<Type>, value: Box<Value>, cases: Vec<Case>) fails { morphir_ir.Refusal } {
+    open_value(s, mut o, "PatternMatch", tpe)?
+    write_value(s, mut o, value.view())?
+    list(mut o, cases) { c, x =>
+        c.open_array()
+        write_pattern(s, mut c, x.pattern)?
+        write_value(s, mut c, x.body)?
+        c.close_array()
+    }?
+}
+
+@inline(never)
+priv fn write_value_update_record(s: Spelling, mut o: morphir_ir.codec.Out, tpe: Option<Type>, record: Box<Value>, fields: Vec<NamedValue>) fails { morphir_ir.Refusal } {
+    open_value(s, mut o, "UpdateRecord", tpe)?
+    write_value(s, mut o, record.view())?
+    write_named_values(s, mut o, fields)?
+}
+
+priv fn write_named_values(s: Spelling, mut o: morphir_ir.codec.Out, fields: Vec<NamedValue>) fails { morphir_ir.Refusal } {
+    morphir_ir.codec.distinct(fields) { f => f.name.text() }?
+    list(mut o, fields) { c, f =>
+        c.open_array()
+        write_name(mut c, f.name)
+        write_value(s, mut c, f.value)?
+        c.close_array()
+    }?
+}
+
+pub fn write_value_definition(s: Spelling, mut o: morphir_ir.codec.Out, d: ValueDefinition) fails { morphir_ir.Refusal } {
+    morphir_ir.codec.distinct(d.inputs) { i => i.name.text() }?
+    o.open_object()
+    o.key("inputTypes")
+    list(mut o, d.inputs) { c, i =>
+        c.open_array()
+        write_name(mut c, i.name)
+        write_attribute(s, mut c, i.attribute)?
+        write_type(s, mut c, i.tpe)?
+        c.close_array()
+    }?
+    o.key("outputType")
+    write_type(s, mut o, d.output)?
+    o.key("body")
+    write_value(s, mut o, d.body)?
+    o.close_object()
+}
+
+pub fn write_value_specification(s: Spelling, mut o: morphir_ir.codec.Out, v: ValueSpecification) fails { morphir_ir.Refusal } {
+    o.open_object()
+    o.key("inputs")
+    write_named_types(s, mut o, v.inputs)?
+    o.key("output")
+    write_type(s, mut o, v.output)?
+    o.close_object()
+}
+
+// Modules, packages and distributions ---------------------------------------------------------
+
+priv fn write_module_doc(s: Spelling, mut o: morphir_ir.codec.Out, doc: Option<str>) {
+    match doc {
+        .Some(text) => {
+            o.key("doc")
+            o.str(text)
+        }
+        .None => {
+            if !s.first_shapes {
+                o.key("doc")
+                o.null()
+            }
+        }
+    }
+}
+
+pub fn write_module_specification(s: Spelling, mut o: morphir_ir.codec.Out, m: ModuleSpecification) fails { morphir_ir.Refusal } {
+    morphir_ir.codec.distinct(m.types) { e => e.name.text() }?
+    morphir_ir.codec.distinct(m.values) { e => e.name.text() }?
+    o.open_object()
+    o.key("types")
+    o.open_array()
+    for e in m.types {
+        o.open_array()
+        write_name(mut o, e.name)
+        open_doc(s, mut o, e.doc)
+        write_type_specification(s, mut o, e.value)?
+        close_doc(s, mut o)
+        o.close_array()
+    }
+    o.close_array()
+    o.key("values")
+    o.open_array()
+    for e in m.values {
+        o.open_array()
+        write_name(mut o, e.name)
+        open_doc(s, mut o, e.doc)
+        write_value_specification(s, mut o, e.value)?
+        close_doc(s, mut o)
+        o.close_array()
+    }
+    o.close_array()
+    write_module_doc(s, mut o, m.doc)
+    o.close_object()
+}
+
+pub fn write_module_definition(s: Spelling, mut o: morphir_ir.codec.Out, m: ModuleDefinition) fails { morphir_ir.Refusal } {
+    morphir_ir.codec.distinct(m.types) { e => e.name.text() }?
+    morphir_ir.codec.distinct(m.values) { e => e.name.text() }?
+    o.open_object()
+    o.key("types")
+    o.open_array()
+    for e in m.types {
+        o.open_array()
+        write_name(mut o, e.name)
+        open_access(s, mut o, e.access)
+        open_doc(s, mut o, e.doc)
+        write_type_definition(s, mut o, e.value)?
+        close_doc(s, mut o)
+        close_access(s, mut o)
+        o.close_array()
+    }
+    o.close_array()
+    o.key("values")
+    list(mut o, m.values) { c, e =>
+        c.open_array()
+        write_name(mut c, e.name)
+        open_access(s, mut c, e.access)
+        open_doc(s, mut c, e.doc)
+        write_value_definition(s, mut c, e.value)?
+        close_doc(s, mut c)
+        close_access(s, mut c)
+        c.close_array()
+    }?
+    write_module_doc(s, mut o, m.doc)
+    o.close_object()
+}
+
+/// Starts a module: `[name, x`, or `{"name": n, "def": x` in version 1.
+priv fn open_module(s: Spelling, mut o: morphir_ir.codec.Out, name: morphir_ir.Path, content: str) {
+    if s.first_shapes {
+        o.open_object()
+        o.key("name")
+        write_path(mut o, name)
+        o.key(content)
+    } else {
+        o.open_array()
+        write_path(mut o, name)
+    }
+}
+
+priv fn close_module(s: Spelling, mut o: morphir_ir.codec.Out) {
+    if s.first_shapes { o.close_object() } else { o.close_array() }
+}
+
+priv fn write_specification_modules(s: Spelling, mut o: morphir_ir.codec.Out, modules: Vec<ModuleSpecification>) fails { morphir_ir.Refusal } {
+    morphir_ir.codec.distinct(modules) { m => m.name.text() }?
+    o.open_object()
+    o.key("modules")
+    o.open_array()
+    for m in modules {
+        open_module(s, mut o, m.name, "spec")
+        write_module_specification(s, mut o, m)?
+        close_module(s, mut o)
+    }
+    o.close_array()
+    o.close_object()
+}
+
+priv fn write_definition_modules(s: Spelling, mut o: morphir_ir.codec.Out, modules: Vec<ModuleDefinition>) fails { morphir_ir.Refusal } {
+    morphir_ir.codec.distinct(modules) { m => m.name.text() }?
+    o.open_object()
+    o.key("modules")
+    list(mut o, modules) { c, m =>
+        open_module(s, mut c, m.name, "def")
+        open_access(s, mut c, m.access)
+        write_module_definition(s, mut c, m)?
+        close_access(s, mut c)
+        close_module(s, mut c)
+    }?
+    o.close_object()
+}
+
+priv fn write_package(s: Spelling, mut o: morphir_ir.codec.Out, package: morphir_ir.Path, dependencies: Vec<Dependency>) fails { morphir_ir.Refusal } {
+    morphir_ir.codec.distinct(dependencies) { d => d.name.text() }?
+    write_path(mut o, package)
+    o.open_array()
+    for d in dependencies {
+        o.open_array()
+        write_path(mut o, d.name)
+        write_specification_modules(s, mut o, d.modules)?
+        o.close_array()
+    }
+    o.close_array()
+}
+
+pub fn write_distribution(spelling: Spelling, mut o: morphir_ir.codec.Out, d: Distribution) fails { morphir_ir.Refusal } {
+    let s = Spelling { typed: true, ..spelling }
+    o.open_array()
+    match d {
+        .Library { package, dependencies, modules } => {
+            o.str(snake_if("Library", s.snake_types))
+            write_package(s, mut o, package, dependencies)?
+            write_definition_modules(s, mut o, modules)?
+        }
+        .Specs { package, dependencies, modules } => {
+            if !s.specs {
+                fail morphir_ir.Refusal { code: .SpecsBefore31, path: "", message: "Specs needs format version 3.1.0" }
+            }
+            o.str("Specs")
+            write_package(s, mut o, package, dependencies)?
+            write_specification_modules(s, mut o, modules)?
+        }
+    }
+    o.close_array()
+}

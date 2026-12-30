@@ -1,0 +1,61 @@
+/// Changes the IR version of a file on request.
+///
+/// ```
+/// let result = morphir_ir.convert_to(file, morphir_ir.FormatVersion { major: 4 })?
+/// for w in result.warnings { log(w.message) }
+/// ```
+///
+/// The `path` of a refusal or a warning is a location in the model, not in the JSON text, because
+/// the JSON position is different for each version. It has the form of a JSON Pointer, for example
+/// `/modules/domain/values/is-active/body/function`.
+namespace morphir_ir
+
+/// What a conversion can drop.
+@derive(Copy, Eq, Show)
+pub struct ConvertOptions {
+    /// Permits a conversion from version 4 to drop the source locations. Each one gives the
+    /// warning `source_location_dropped`. Without this, a source location gives
+    /// `unsupported_attributes_downgrade`.
+    pub drop_source_locations: bool = false
+}
+
+/// A new file with the warnings of its conversion: one for each piece of data that it dropped.
+@derive(Eq, Show)
+pub struct ConvertResult {
+    pub file: File
+    pub warnings: Vec<Warning>
+}
+
+/// Converts a file to the version `to` and drops nothing without a warning. The original file
+/// does not change.
+pub fn convert_to(file: File, to: FormatVersion) -> ConvertResult fails { Refusal } { convert_with(file, to, ConvertOptions {})? }
+
+/// The same as [[convert_to]], with options.
+pub fn convert_with(file: File, to: FormatVersion, options: ConvertOptions) -> ConvertResult fails { Refusal } {
+    let table = SupportTable.all()
+    match table.check(to) {
+        .Supported => {}
+        .UnsupportedMajor => fail unconvertible(.UnsupportedFormatVersionMajor, unsupported(to, table)),
+        .UnsupportedMinor => fail unconvertible(.UnsupportedFormatVersionMinor, unsupported(to, table)),
+    }
+    let r = morphir_ir.codec.Reader.new()
+    let distribution: Distribution = match morphir_ir.classic.Version.of(to) {
+        .Some(target) => {
+            let body = match file.distribution {
+                .Classic { body } => body.clone(),
+                .V4 { body } => morphir_ir.convert.downgrade(mut r, body, options.drop_source_locations)?,
+            }
+            if body is .Specs { .. } && target != morphir_ir.classic.Version.V31 {
+                fail unconvertible(.SpecsBefore31, "a Specs distribution needs version 3.1 or later, not ${to.text()}")
+            }
+            .Classic { body }
+        }
+        .None => match file.distribution {
+            .Classic { body } => .V4 { body: morphir_ir.convert.upgrade(mut r, body) },
+            .V4 { body } => .V4 { body: body.clone() },
+        },
+    }
+    ConvertResult { file: File { version: to, distribution }, warnings: r.warnings.clone() }
+}
+
+priv fn unconvertible(code: Code, message: str) -> Refusal { Refusal { code, path: "", message: message.clone() } }

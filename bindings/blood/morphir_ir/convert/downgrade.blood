@@ -1,0 +1,514 @@
+/// The conversion from the version 4 model to the classic model.
+///
+/// It refuses the first node that the classic versions cannot hold. The
+/// [[morphir_ir.codec.Reader]] holds the location in the model and collects the warnings.
+namespace morphir_ir.convert
+
+/// The state of a downgrade.
+priv struct Down {
+    r: morphir_ir.codec.Reader
+    drop_source_locations: bool
+}
+
+pub fn downgrade(mut r: morphir_ir.codec.Reader, d: morphir_ir.v4.Distribution, drop_source_locations: bool) -> morphir_ir.classic.Distribution fails { morphir_ir.Refusal } {
+    let c = Down { r: morphir_ir.codec.Reader.new(), drop_source_locations }
+    let out = c.distribution(d)?
+    for w in c.r.warnings { r.warnings.push(w.clone()) }
+    out
+}
+
+priv fn Down.distribution(mut c: Down, d: morphir_ir.v4.Distribution) -> morphir_ir.classic.Distribution fails { morphir_ir.Refusal } {
+    if d.contents is .Application { .. } { fail c.only_v4("an Application") }
+    let package = c.path("package", d.package)?
+    if d.package_version is .Some(version) {
+        let mark = c.r.enter("package_version")
+        c.r.warn(.PackageVersionDropped, "the classic versions have no package version; ${version} is dropped")
+        c.r.leave(mark)
+    }
+    match d.contents {
+        .Library { dependencies, modules } => .Library { package, dependencies: c.dependencies(dependencies)?, modules: c.modules(modules)? },
+        .Specs { dependencies, modules } => .Specs { package, dependencies: c.dependencies(dependencies)?, modules: c.module_specifications(modules)? },
+        .Application { .. } => fail c.only_v4("an Application"),
+    }
+}
+
+priv fn Down.only_v4(c: Down, what: str) -> morphir_ir.Refusal {
+    c.r.refuse(.UnsupportedV4Downgrade, "the classic versions cannot hold ${what}")
+}
+
+// Names ---------------------------------------------------------------------------------------
+
+priv fn Down.name(c: Down, name: morphir_ir.Name) -> morphir_ir.Name fails { morphir_ir.Refusal } {
+    if !name.has_classic_form() { fail c.r.refuse(.InvalidName, "the name ${name.text()} has no classic form") }
+    name.clone()
+}
+
+priv fn Down.names(c: Down, names: Vec<morphir_ir.Name>) -> Vec<morphir_ir.Name> fails { morphir_ir.Refusal } {
+    for name in names { c.name(name)? }
+    names.clone()
+}
+
+priv fn Down.path(mut c: Down, key: str, path: morphir_ir.Path) -> morphir_ir.Path fails { morphir_ir.Refusal } {
+    let mark = c.r.enter(key)
+    if !path.has_classic_form() { fail c.r.refuse(.InvalidName, "the path ${path.text()} has no classic form") }
+    c.r.leave(mark)
+    path.clone()
+}
+
+priv fn Down.fqname(c: Down, name: morphir_ir.FQName) -> morphir_ir.FQName fails { morphir_ir.Refusal } {
+    if !name.has_classic_form() { fail c.r.refuse(.InvalidName, "the name ${name.text()} has no classic form") }
+    name.clone()
+}
+
+// Attributes ----------------------------------------------------------------------------------
+
+/// True for an object with one or more members. An empty object has no meaning.
+priv fn has_members(j: Option<morphir_ir.Json>) -> bool {
+    match j {
+        .Some(json) => json.text() != "{}",
+        .None => false,
+    }
+}
+
+priv fn Down.source(mut c: Down, source: Option<morphir_ir.v4.SourceLocation>) fails { morphir_ir.Refusal } {
+    if source is .None { return }
+    if !c.drop_source_locations {
+        fail c.r.refuse(.UnsupportedAttributesDowngrade, "the classic versions cannot hold a source location; permit its loss to continue")
+    }
+    c.r.warn(.SourceLocationDropped, "the source location is dropped")
+}
+
+priv fn Down.no_extra(c: Down, json: Option<morphir_ir.Json>, what: str) fails { morphir_ir.Refusal } {
+    if has_members(json) { fail c.r.refuse(.UnsupportedAttributesDowngrade, "the classic versions cannot hold ${what}") }
+}
+
+/// The type of a value or a pattern, which each classic node in a distribution must have.
+priv fn Down.attributes(mut c: Down, a: morphir_ir.v4.ValueAttributes) -> Option<morphir_ir.classic.Type> fails { morphir_ir.Refusal } {
+    c.no_extra(a.extensions, "extensions")?
+    c.source(a.source)?
+    match a.inferred_type {
+        .Some(t) => .Some(c.tpe("inferred_type", t)?),
+        .None => fail c.r.refuse(.MissingInferredType, "the node has no inferred type, and a classic value must have a type"),
+    }
+}
+
+priv fn Down.no_annotations(mut c: Down, items: Vec<morphir_ir.v4.Annotation>) fails { morphir_ir.Refusal } {
+    if items.is_empty() { return }
+    let _ = c.r.enter("annotations")
+    fail c.only_v4("annotations")
+}
+
+/// The documentation of an entry, which each classic entry must have.
+priv fn Down.doc(c: Down, doc: Option<str>) -> str fails { morphir_ir.Refusal } {
+    match doc {
+        .Some(text) => text.clone(),
+        .None => fail c.r.refuse(.UnsupportedDocumentationDowngrade, "the entry has no documentation, and a classic entry must have it; an empty text is sufficient"),
+    }
+}
+
+// Types ---------------------------------------------------------------------------------------
+
+/// Converts a type at the member `key`.
+priv fn Down.tpe(mut c: Down, key: str, t: morphir_ir.v4.Type) -> morphir_ir.classic.Type fails { morphir_ir.Refusal } {
+    let mark = c.r.enter(key)
+    let out = c.type_here(t)?
+    c.r.leave(mark)
+    out
+}
+
+priv fn Down.type_here(mut c: Down, t: morphir_ir.v4.Type) -> morphir_ir.classic.Type fails { morphir_ir.Refusal } {
+    c.no_extra(t.attributes.constraints, "constraints")?
+    c.no_extra(t.attributes.extensions, "extensions")?
+    c.source(t.attributes.source)?
+    match t.node {
+        .Variable { name } => .Variable { name: c.name(name)? },
+        .Reference { name, args } => .Reference { name: c.fqname(name)?, args: c.types("args", args)? },
+        .Tuple { elements } => .Tuple { elements: c.types("elements", elements)? },
+        .Record { fields } => .Record { fields: c.named_types("fields", fields)? },
+        .ExtensibleRecord { variable, fields } => .ExtensibleRecord { variable: c.name(variable)?, fields: c.named_types("fields", fields)? },
+        .Function { parameter, result } => .Function {
+            argument: Box.new(c.tpe("parameter", parameter.view())?)
+            result: Box.new(c.tpe("result", result.view())?)
+        },
+        .Unit => .Unit,
+    }
+}
+
+priv fn Down.types(mut c: Down, key: str, items: Vec<morphir_ir.v4.Type>) -> Vec<morphir_ir.classic.Type> fails { morphir_ir.Refusal } {
+    let out: Vec<morphir_ir.classic.Type> = []
+    let mark = c.r.enter(key)
+    for i in 0..items.len() {
+        let item = c.r.enter_item(i)
+        out.push(c.type_here(items[i])?)
+        c.r.leave(item)
+    }
+    c.r.leave(mark)
+    out
+}
+
+priv fn Down.named_types(mut c: Down, key: str, items: Vec<morphir_ir.v4.NamedType>) -> Vec<morphir_ir.classic.NamedType> fails { morphir_ir.Refusal } {
+    let out: Vec<morphir_ir.classic.NamedType> = []
+    let mark = c.r.enter(key)
+    for t in items {
+        let item = c.r.enter(t.name.text())
+        out.push(morphir_ir.classic.NamedType { name: c.name(t.name)?, tpe: c.type_here(t.tpe)? })
+        c.r.leave(item)
+    }
+    c.r.leave(mark)
+    out
+}
+
+priv fn Down.constructors(mut c: Down, items: Vec<morphir_ir.v4.Constructor>) -> Vec<morphir_ir.classic.Constructor> fails { morphir_ir.Refusal } {
+    let out: Vec<morphir_ir.classic.Constructor> = []
+    let mark = c.r.enter("constructors")
+    for k in items {
+        let item = c.r.enter(k.name.text())
+        out.push(morphir_ir.classic.Constructor { name: c.name(k.name)?, args: c.named_types("args", k.args)? })
+        c.r.leave(item)
+    }
+    c.r.leave(mark)
+    out
+}
+
+priv fn Down.type_specification(mut c: Down, s: morphir_ir.v4.TypeSpecification) -> morphir_ir.classic.TypeSpecification fails { morphir_ir.Refusal } {
+    c.no_annotations(s.annotations)?
+    match s.node {
+        .Alias { params, tpe } => .Alias { params: c.names(params)?, tpe: c.tpe("tpe", tpe)? },
+        .Opaque { params } => .Opaque { params: c.names(params)? },
+        .Custom { params, constructors } => .Custom { params: c.names(params)?, constructors: c.constructors(constructors)? },
+        .Derived { params, base, from_base, to_base } => .Derived {
+            params: c.names(params)?
+            base: c.tpe("base", base)?
+            from_base: c.fqname(from_base)?
+            to_base: c.fqname(to_base)?
+        },
+    }
+}
+
+priv fn Down.type_definition(mut c: Down, d: morphir_ir.v4.TypeDefinition) -> morphir_ir.classic.TypeDefinition fails { morphir_ir.Refusal } {
+    match d {
+        .Alias { params, tpe } => .Alias { params: c.names(params)?, tpe: c.tpe("tpe", tpe)? },
+        .Custom { params, access, constructors } => .Custom { params: c.names(params)?, access: access, constructors: c.constructors(constructors)? },
+        .Incomplete { .. } => fail c.only_v4("an incomplete type"),
+    }
+}
+
+// Patterns and values -------------------------------------------------------------------------
+
+priv fn Down.literal(c: Down, l: morphir_ir.v4.Literal) -> morphir_ir.classic.Literal fails { morphir_ir.Refusal } {
+    match l {
+        .Bool { value } => .Bool { value: value },
+        .Char { value } => .Char { value: value },
+        .Text { value } => .Text { value: value.clone() },
+        .Integer { value } => .WholeNumber { value: value.clone() },
+        .Float { value } => .Float { value: value },
+        .Decimal { value } => .Decimal { value: value.clone() },
+        .Document { .. } => fail c.only_v4("a document literal"),
+    }
+}
+
+priv fn Down.pattern(mut c: Down, key: str, p: morphir_ir.v4.Pattern) -> morphir_ir.classic.Pattern fails { morphir_ir.Refusal } {
+    let mark = c.r.enter(key)
+    let out = c.pattern_here(p)?
+    c.r.leave(mark)
+    out
+}
+
+priv fn Down.pattern_here(mut c: Down, p: morphir_ir.v4.Pattern) -> morphir_ir.classic.Pattern fails { morphir_ir.Refusal } {
+    let tpe = c.attributes(p.attributes)?
+    let node: morphir_ir.classic.PatternNode = match p.node {
+        .Wildcard => .Wildcard,
+        .As { pattern, name } => .As { pattern: Box.new(c.pattern("pattern", pattern.view())?), name: c.name(name)? },
+        .Tuple { elements } => .Tuple { elements: c.patterns("elements", elements)? },
+        .Constructor { name, args } => .Constructor { name: c.fqname(name)?, args: c.patterns("args", args)? },
+        .EmptyList => .EmptyList,
+        .HeadTail { head, tail } => .HeadTail {
+            head: Box.new(c.pattern("head", head.view())?)
+            tail: Box.new(c.pattern("tail", tail.view())?)
+        },
+        .Literal { literal } => .Literal { literal: c.literal(literal)? },
+        .Unit => .Unit,
+    }
+    morphir_ir.classic.Pattern { tpe, node }
+}
+
+priv fn Down.patterns(mut c: Down, key: str, items: Vec<morphir_ir.v4.Pattern>) -> Vec<morphir_ir.classic.Pattern> fails { morphir_ir.Refusal } {
+    let out: Vec<morphir_ir.classic.Pattern> = []
+    let mark = c.r.enter(key)
+    for i in 0..items.len() {
+        let item = c.r.enter_item(i)
+        out.push(c.pattern_here(items[i])?)
+        c.r.leave(item)
+    }
+    c.r.leave(mark)
+    out
+}
+
+// A value can be nested in many levels, so the functions between two levels must have small stack
+// frames. Each kind of node with children has its own function, and a value moves in a `Box`.
+priv fn Down.value(mut c: Down, v: morphir_ir.v4.Value) -> Box<morphir_ir.classic.Value> fails { morphir_ir.Refusal } {
+    // A hole often has no type. The hole is the problem to report, not the type.
+    if v.node is .Hole { .. } { fail c.only_v4("a hole") }
+    let tpe = c.attributes(v.attributes)?
+    let node: morphir_ir.classic.ValueNode = match v.node {
+        .Literal { literal } => .Literal { literal: c.literal(literal)? },
+        .Constructor { name } => .Constructor { name: c.fqname(name)? },
+        .Tuple { elements } => return c.value_tuple(move tpe, elements)?,
+        .List { items } => return c.value_list(move tpe, items)?,
+        .Record { fields } => return c.value_record(move tpe, fields)?,
+        .Variable { name } => .Variable { name: c.name(name)? },
+        .Reference { name } => .Reference { name: c.fqname(name)? },
+        .Field { target, name } => return c.value_field(move tpe, target, name)?,
+        .FieldFunction { name } => .FieldFunction { name: c.name(name)? },
+        .Apply { function, argument } => return c.value_apply(move tpe, function, argument)?,
+        .Lambda { pattern, body } => return c.value_lambda(move tpe, pattern, body)?,
+        .LetDefinition { name, definition, body } => return c.value_let_definition(move tpe, name, definition, body)?,
+        .LetRecursion { definitions, body } => return c.value_let_recursion(move tpe, definitions, body)?,
+        .Destructure { pattern, value, body } => return c.value_destructure(move tpe, pattern, value, body)?,
+        .IfThenElse { condition, then_branch, else_branch } => return c.value_if_then_else(move tpe, condition, then_branch, else_branch)?,
+        .PatternMatch { value, cases } => return c.value_pattern_match(move tpe, value, cases)?,
+        .UpdateRecord { target, fields } => return c.value_update_record(move tpe, target, fields)?,
+        .Unit => .Unit,
+        .Hole { .. } => fail c.only_v4("a hole"),
+    }
+    Box.new(morphir_ir.classic.Value { tpe, node })
+}
+
+@inline(never)
+priv fn Down.value_tuple(mut c: Down, move tpe: Option<morphir_ir.classic.Type>, elements: Vec<morphir_ir.v4.Value>) -> Box<morphir_ir.classic.Value> fails { morphir_ir.Refusal } {
+    let node: morphir_ir.classic.ValueNode = .Tuple { elements: c.values("elements", elements)? }
+    Box.new(morphir_ir.classic.Value { tpe, node })
+}
+
+@inline(never)
+priv fn Down.value_list(mut c: Down, move tpe: Option<morphir_ir.classic.Type>, items: Vec<morphir_ir.v4.Value>) -> Box<morphir_ir.classic.Value> fails { morphir_ir.Refusal } {
+    let node: morphir_ir.classic.ValueNode = .List { items: c.values("items", items)? }
+    Box.new(morphir_ir.classic.Value { tpe, node })
+}
+
+@inline(never)
+priv fn Down.value_record(mut c: Down, move tpe: Option<morphir_ir.classic.Type>, fields: Vec<morphir_ir.v4.NamedValue>) -> Box<morphir_ir.classic.Value> fails { morphir_ir.Refusal } {
+    let node: morphir_ir.classic.ValueNode = .Record { fields: c.fields(fields)? }
+    Box.new(morphir_ir.classic.Value { tpe, node })
+}
+
+@inline(never)
+priv fn Down.value_field(mut c: Down, move tpe: Option<morphir_ir.classic.Type>, target: Box<morphir_ir.v4.Value>, name: morphir_ir.Name) -> Box<morphir_ir.classic.Value> fails { morphir_ir.Refusal } {
+    let node: morphir_ir.classic.ValueNode = .Field { record: c.child("target", target.view())?, name: c.name(name)? }
+    Box.new(morphir_ir.classic.Value { tpe, node })
+}
+
+@inline(never)
+priv fn Down.value_apply(mut c: Down, move tpe: Option<morphir_ir.classic.Type>, function: Box<morphir_ir.v4.Value>, argument: Box<morphir_ir.v4.Value>) -> Box<morphir_ir.classic.Value> fails { morphir_ir.Refusal } {
+    let node: morphir_ir.classic.ValueNode = .Apply {
+        function: c.child("function", function.view())?
+        argument: c.child("argument", argument.view())?
+    }
+    Box.new(morphir_ir.classic.Value { tpe, node })
+}
+
+@inline(never)
+priv fn Down.value_lambda(mut c: Down, move tpe: Option<morphir_ir.classic.Type>, pattern: morphir_ir.v4.Pattern, body: Box<morphir_ir.v4.Value>) -> Box<morphir_ir.classic.Value> fails { morphir_ir.Refusal } {
+    let node: morphir_ir.classic.ValueNode = .Lambda { pattern: c.pattern("pattern", pattern)?, body: c.child("body", body.view())? }
+    Box.new(morphir_ir.classic.Value { tpe, node })
+}
+
+@inline(never)
+priv fn Down.value_let_definition(mut c: Down, move tpe: Option<morphir_ir.classic.Type>, name: morphir_ir.Name, definition: Box<morphir_ir.v4.ValueDefinition>, body: Box<morphir_ir.v4.Value>) -> Box<morphir_ir.classic.Value> fails { morphir_ir.Refusal } {
+    let own_name = c.name(name)?
+    let mark = c.r.enter("definition")
+    let converted = c.value_definition(definition.view())?
+    c.r.leave(mark)
+    let node: morphir_ir.classic.ValueNode = .LetDefinition { name: own_name, definition: Box.new(converted), body: c.child("body", body.view())? }
+    Box.new(morphir_ir.classic.Value { tpe, node })
+}
+
+@inline(never)
+priv fn Down.value_let_recursion(mut c: Down, move tpe: Option<morphir_ir.classic.Type>, definitions: Vec<morphir_ir.v4.NamedDefinition>, body: Box<morphir_ir.v4.Value>) -> Box<morphir_ir.classic.Value> fails { morphir_ir.Refusal } {
+    let converted: Vec<morphir_ir.classic.NamedDefinition> = []
+    let mark = c.r.enter("definitions")
+    for d in definitions {
+        let item = c.r.enter(d.name.text())
+        converted.push(morphir_ir.classic.NamedDefinition { name: c.name(d.name)?, definition: c.value_definition(d.definition)? })
+        c.r.leave(item)
+    }
+    c.r.leave(mark)
+    let node: morphir_ir.classic.ValueNode = .LetRecursion { definitions: converted, body: c.child("body", body.view())? }
+    Box.new(morphir_ir.classic.Value { tpe, node })
+}
+
+@inline(never)
+priv fn Down.value_destructure(mut c: Down, move tpe: Option<morphir_ir.classic.Type>, pattern: morphir_ir.v4.Pattern, value: Box<morphir_ir.v4.Value>, body: Box<morphir_ir.v4.Value>) -> Box<morphir_ir.classic.Value> fails { morphir_ir.Refusal } {
+    let node: morphir_ir.classic.ValueNode = .Destructure {
+        pattern: c.pattern("pattern", pattern)?
+        value: c.child("value", value.view())?
+        body: c.child("body", body.view())?
+    }
+    Box.new(morphir_ir.classic.Value { tpe, node })
+}
+
+@inline(never)
+priv fn Down.value_if_then_else(mut c: Down, move tpe: Option<morphir_ir.classic.Type>, condition: Box<morphir_ir.v4.Value>, then_branch: Box<morphir_ir.v4.Value>, else_branch: Box<morphir_ir.v4.Value>) -> Box<morphir_ir.classic.Value> fails { morphir_ir.Refusal } {
+    let node: morphir_ir.classic.ValueNode = .IfThenElse {
+        condition: c.child("condition", condition.view())?
+        then_branch: c.child("then_branch", then_branch.view())?
+        else_branch: c.child("else_branch", else_branch.view())?
+    }
+    Box.new(morphir_ir.classic.Value { tpe, node })
+}
+
+@inline(never)
+priv fn Down.value_pattern_match(mut c: Down, move tpe: Option<morphir_ir.classic.Type>, value: Box<morphir_ir.v4.Value>, cases: Vec<morphir_ir.v4.Case>) -> Box<morphir_ir.classic.Value> fails { morphir_ir.Refusal } {
+    let subject = c.child("value", value.view())?
+    let converted: Vec<morphir_ir.classic.Case> = []
+    let mark = c.r.enter("cases")
+    for i in 0..cases.len() {
+        let item = c.r.enter_item(i)
+        let pattern = c.pattern("pattern", cases[i].pattern)?
+        let body = c.child("body", cases[i].body)?
+        converted.push(morphir_ir.classic.Case { pattern, body: body.into_inner() })
+        c.r.leave(item)
+    }
+    c.r.leave(mark)
+    let node: morphir_ir.classic.ValueNode = .PatternMatch { value: subject, cases: converted }
+    Box.new(morphir_ir.classic.Value { tpe, node })
+}
+
+@inline(never)
+priv fn Down.value_update_record(mut c: Down, move tpe: Option<morphir_ir.classic.Type>, target: Box<morphir_ir.v4.Value>, fields: Vec<morphir_ir.v4.NamedValue>) -> Box<morphir_ir.classic.Value> fails { morphir_ir.Refusal } {
+    let node: morphir_ir.classic.ValueNode = .UpdateRecord { record: c.child("target", target.view())?, fields: c.fields(fields)? }
+    Box.new(morphir_ir.classic.Value { tpe, node })
+}
+
+priv fn Down.child(mut c: Down, key: str, v: morphir_ir.v4.Value) -> Box<morphir_ir.classic.Value> fails { morphir_ir.Refusal } {
+    let mark = c.r.enter(key)
+    let out = c.value(v)?
+    c.r.leave(mark)
+    out
+}
+
+priv fn Down.values(mut c: Down, key: str, items: Vec<morphir_ir.v4.Value>) -> Vec<morphir_ir.classic.Value> fails { morphir_ir.Refusal } {
+    let out: Vec<morphir_ir.classic.Value> = []
+    let mark = c.r.enter(key)
+    for i in 0..items.len() {
+        let item = c.r.enter_item(i)
+        out.push(c.value(items[i])?.into_inner())
+        c.r.leave(item)
+    }
+    c.r.leave(mark)
+    out
+}
+
+priv fn Down.fields(mut c: Down, fields: Vec<morphir_ir.v4.NamedValue>) -> Vec<morphir_ir.classic.NamedValue> fails { morphir_ir.Refusal } {
+    let out: Vec<morphir_ir.classic.NamedValue> = []
+    let mark = c.r.enter("fields")
+    for f in fields {
+        let item = c.r.enter(f.name.text())
+        out.push(morphir_ir.classic.NamedValue { name: c.name(f.name)?, value: c.value(f.value)?.into_inner() })
+        c.r.leave(item)
+    }
+    c.r.leave(mark)
+    out
+}
+
+/// The attribute of each classic input becomes its declared type, as morphir-elm writes it.
+priv fn Down.value_definition(mut c: Down, d: morphir_ir.v4.ValueDefinition) -> morphir_ir.classic.ValueDefinition fails { morphir_ir.Refusal } {
+    match d.body {
+        .Expression { output, body } => {
+            let inputs: Vec<morphir_ir.classic.Input> = []
+            for t in c.named_types("inputs", d.inputs)? {
+                inputs.push(morphir_ir.classic.Input { name: t.name.clone(), attribute: .Some(t.tpe.clone()), tpe: t.tpe.clone() })
+            }
+            let result = c.tpe("output", output)?
+            let converted = c.child("body", body)?
+            morphir_ir.classic.ValueDefinition { inputs, output: result, body: converted.into_inner() }
+        }
+        .Native { .. } => fail c.only_v4("a native body"),
+        .External { .. } => fail c.only_v4("an external body"),
+        .Incomplete { .. } => fail c.only_v4("an incomplete body"),
+    }
+}
+
+// Modules and packages ------------------------------------------------------------------------
+
+priv fn Down.module_specification(mut c: Down, m: morphir_ir.v4.ModuleSpecification) -> morphir_ir.classic.ModuleSpecification fails { morphir_ir.Refusal } {
+    c.no_annotations(m.annotations)?
+    let types: Vec<morphir_ir.classic.SpecificationEntry<morphir_ir.classic.TypeSpecification>> = []
+    let in_types = c.r.enter("types")
+    for e in m.types {
+        let item = c.r.enter(e.name.text())
+        types.push(morphir_ir.classic.SpecificationEntry { name: c.name(e.name)?, doc: c.doc(e.doc)?, value: c.type_specification(e.value)? })
+        c.r.leave(item)
+    }
+    c.r.leave(in_types)
+    let values: Vec<morphir_ir.classic.SpecificationEntry<morphir_ir.classic.ValueSpecification>> = []
+    let in_values = c.r.enter("values")
+    for e in m.values {
+        let item = c.r.enter(e.name.text())
+        c.no_annotations(e.value.annotations)?
+        let value = morphir_ir.classic.ValueSpecification { inputs: c.named_types("inputs", e.value.inputs)?, output: c.tpe("output", e.value.output)? }
+        values.push(morphir_ir.classic.SpecificationEntry { name: c.name(e.name)?, doc: c.doc(e.doc)?, value })
+        c.r.leave(item)
+    }
+    c.r.leave(in_values)
+    morphir_ir.classic.ModuleSpecification { name: m.name.clone(), doc: m.doc.clone(), types, values }
+}
+
+priv fn Down.module_specifications(mut c: Down, modules: Vec<morphir_ir.v4.ModuleSpecification>) -> Vec<morphir_ir.classic.ModuleSpecification> fails { morphir_ir.Refusal } {
+    let out: Vec<morphir_ir.classic.ModuleSpecification> = []
+    let mark = c.r.enter("modules")
+    for m in modules {
+        c.path(m.name.text(), m.name)?
+        let item = c.r.enter(m.name.text())
+        out.push(c.module_specification(m)?)
+        c.r.leave(item)
+    }
+    c.r.leave(mark)
+    out
+}
+
+priv fn Down.dependencies(mut c: Down, items: Vec<morphir_ir.v4.Dependency>) -> Vec<morphir_ir.classic.Dependency> fails { morphir_ir.Refusal } {
+    let out: Vec<morphir_ir.classic.Dependency> = []
+    let mark = c.r.enter("dependencies")
+    for d in items {
+        let name = c.path(d.name.text(), d.name)?
+        let item = c.r.enter(d.name.text())
+        out.push(morphir_ir.classic.Dependency { name, modules: c.module_specifications(d.modules)? })
+        c.r.leave(item)
+    }
+    c.r.leave(mark)
+    out
+}
+
+priv fn Down.modules(mut c: Down, modules: Vec<morphir_ir.v4.ModuleDefinition>) -> Vec<morphir_ir.classic.ModuleDefinition> fails { morphir_ir.Refusal } {
+    let out: Vec<morphir_ir.classic.ModuleDefinition> = []
+    let mark = c.r.enter("modules")
+    for m in modules {
+        c.path(m.name.text(), m.name)?
+        let item = c.r.enter(m.name.text())
+        out.push(c.module(m)?)
+        c.r.leave(item)
+    }
+    c.r.leave(mark)
+    out
+}
+
+priv fn Down.module(mut c: Down, m: morphir_ir.v4.ModuleDefinition) -> morphir_ir.classic.ModuleDefinition fails { morphir_ir.Refusal } {
+    let types: Vec<morphir_ir.classic.DefinitionEntry<morphir_ir.classic.TypeDefinition>> = []
+    let in_types = c.r.enter("types")
+    for e in m.types {
+        let item = c.r.enter(e.name.text())
+        types.push(morphir_ir.classic.DefinitionEntry { name: c.name(e.name)?, access: e.access, doc: c.doc(e.doc)?, value: c.type_definition(e.value)? })
+        c.r.leave(item)
+    }
+    c.r.leave(in_types)
+    let values: Vec<morphir_ir.classic.DefinitionEntry<morphir_ir.classic.ValueDefinition>> = []
+    let in_values = c.r.enter("values")
+    for e in m.values {
+        let item = c.r.enter(e.name.text())
+        values.push(morphir_ir.classic.DefinitionEntry { name: c.name(e.name)?, access: e.access, doc: c.doc(e.doc)?, value: c.value_definition(e.value)? })
+        c.r.leave(item)
+    }
+    c.r.leave(in_values)
+    morphir_ir.classic.ModuleDefinition { name: m.name.clone(), access: m.access, doc: m.doc.clone(), types, values }
+}

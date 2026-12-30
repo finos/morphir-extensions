@@ -1,0 +1,11 @@
+/// `morphir_mck_adapter`: answers the IR suite of the Morphir Compatibility Kit. It is only for
+/// tests and is not a part of the library.
+Package {
+    name: "morphir_mck_adapter"
+    src: "."
+    entry: "morphir_mck_adapter.main"
+    caps: [.Stdio]
+    deps: [
+        Dep { name: "morphir_ir" }
+    ]
+}

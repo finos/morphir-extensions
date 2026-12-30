@@ -1,0 +1,61 @@
+/// Decodes one version 3 node.
+namespace morphir_mck_adapter
+
+priv fn decode_classic(input: str, node: str, strip: bool) -> Decoded fails { morphir_ir.Refusal } {
+    let doc = morphir_ir.codec.open(input, 1000)?
+    let n = doc.root()
+    let r = morphir_ir.codec.Reader.new()
+    r.unique_members(n)?
+    let o = if strip { morphir_ir.codec.Out.without_attributes() } else { morphir_ir.codec.Out.new() }
+    let kind = copy_classic(mut r, n, mut o, node)?
+    Decoded { kind, json: o.finish(), warnings: r.warnings.clone() }
+}
+
+/// Reads the node and writes it. Gives the kind that the kit compares.
+priv fn copy_classic(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, mut o: morphir_ir.codec.Out, node: str) -> str fails { morphir_ir.Refusal } {
+    let s = morphir_ir.classic.Spelling.of(.V31)
+    let path = morphir_ir.Path.parse("module")?
+    match node {
+        "Name" => morphir_ir.classic.write_name(mut o, morphir_ir.classic.read_name(mut r, n)?),
+        "Path" => morphir_ir.classic.write_path(mut o, morphir_ir.classic.read_path(mut r, n)?),
+        "FQName" => morphir_ir.classic.write_fqname(mut o, morphir_ir.classic.read_fqname(mut r, n)?),
+        "ValueSpecification" => morphir_ir.classic.write_value_specification(s, mut o, morphir_ir.classic.read_value_specification(s, mut r, n)?)?,
+        "ModuleDefinition" => morphir_ir.classic.write_module_definition(s, mut o, morphir_ir.classic.read_module_definition(s, mut r, n, path, .Public)?)?,
+        "ModuleSpecification" => morphir_ir.classic.write_module_specification(s, mut o, morphir_ir.classic.read_module_specification(s, mut r, n, path)?)?,
+        "Type" => {
+            morphir_ir.classic.write_type(s, mut o, morphir_ir.classic.read_type(s, mut r, n)?)?
+            return tag(n)
+        }
+        "Literal" => {
+            morphir_ir.classic.write_literal(s, mut o, morphir_ir.classic.read_literal(s, mut r, n)?)?
+            return tag(n)
+        }
+        "Pattern" => {
+            morphir_ir.classic.write_pattern(s, mut o, morphir_ir.classic.read_pattern(s, mut r, n)?)?
+            return tag(n)
+        }
+        "Value" => {
+            morphir_ir.classic.write_value(s, mut o, morphir_ir.classic.read_value(s, mut r, n)?)?
+            return tag(n)
+        }
+        "TypeSpecification" => {
+            morphir_ir.classic.write_type_specification(s, mut o, morphir_ir.classic.read_type_specification(s, mut r, n)?)?
+            return tag(n)
+        }
+        "TypeDefinition" => {
+            morphir_ir.classic.write_type_definition(s, mut o, morphir_ir.classic.read_type_definition(s, mut r, n)?)?
+            return tag(n)
+        }
+        "ValueDefinition" => morphir_ir.classic.write_value_definition(s, mut o, morphir_ir.classic.read_value_definition(s, mut r, n)?)?,
+        _ => fail r.refuse(.UnknownNode, "no version 3 node with the name ${node}"),
+    }
+    node.clone()
+}
+
+/// The tag of a node that the library accepted. In version 3 it is the name of the kind.
+priv fn tag(n: std.json.DocNode) -> str {
+    match n.at(0) {
+        .Some(t) => t.as_str() ?? "",
+        .None => "",
+    }
+}

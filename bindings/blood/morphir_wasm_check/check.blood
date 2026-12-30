@@ -1,0 +1,85 @@
+/// The self-test of the library in WebAssembly: files at the depth limit, through each step.
+namespace morphir_wasm_check
+
+const UNIT: str = "[\"Unit\",{}]"
+
+/// `count` nodes in each other, each one between `before` and `after`.
+priv fn nested(count: u64, before: str, innermost: str, after: str) -> str {
+    let out: str = ""
+    for _ in 0..count { out.push(before) }
+    out.push(innermost)
+    for _ in 0..count { out.push(after) }
+    out
+}
+
+/// A version 3 Library with one value.
+priv fn version_3(body: str) -> str {
+    "{\"formatVersion\":3,\"distribution\":[\"Library\",[[\"p\"]],[],{\"modules\":[[[[\"m\"]],{\"access\":\"Public\",\"value\":{\"types\":[],\"values\":[[[\"f\"],{\"access\":\"Public\",\"value\":{\"doc\":\"\",\"value\":{\"inputTypes\":[],\"outputType\":${UNIT},\"body\":${body}}}}]],\"doc\":null}}]]}]}"
+}
+
+/// A version 4 Library with one value.
+priv fn version_4(body: str) -> str {
+    "{\"formatVersion\":4,\"distribution\":{\"Library\":{\"packageName\":\"p\",\"dependencies\":{},\"def\":{\"modules\":{\"m\":{\"Public\":{\"types\":{},\"values\":{\"f\":{\"Public\":{\"ExpressionBody\":{\"inputTypes\":{},\"outputType\":{\"Unit\":{}},\"body\":${body}}}}}}}}}}}}"
+}
+
+/// Version 3 calls in calls: one level for each node, so the file has exactly `levels` levels.
+/// The other 15 levels are around the value and in the innermost value with its type.
+pub fn calls(levels: u64) -> str {
+    let unit = "[\"Unit\",${UNIT}]"
+    version_3(nested(levels - 15, "[\"Apply\",${UNIT},", unit, ",${unit}]"))
+}
+
+/// Version 3 definitions in definitions: two levels for each node.
+pub fn definitions(levels: u64) -> str {
+    let unit = "[\"Unit\",${UNIT}]"
+    let before = "[\"LetDefinition\",${UNIT},[\"x\"],{\"inputTypes\":[],\"outputType\":${UNIT},\"body\":"
+    version_3(nested((levels - 15) / 2, before, unit, "},${unit}]"))
+}
+
+/// Version 4 definitions in definitions: four levels for each node. This shape needs the most
+/// stack for each level.
+pub fn definitions_4(levels: u64) -> str {
+    let unit = "{\"Unit\":{}}"
+    let before = "{\"LetDefinition\":{\"name\":\"x\",\"definition\":{\"ExpressionBody\":{\"inputTypes\":{},\"outputType\":${unit},\"body\":"
+    version_4(nested((levels - 13) / 4, before, unit, "}},\"in\":${unit}}}"))
+}
+
+/// Reads the text and writes it again. Converts a version 3 file to version 4 and back. Gives
+/// `ok`, or what is wrong.
+pub fn outcome(text: str) -> str { through(text) catch { r => r.code.text() } }
+
+priv fn through(text: str) -> str fails { morphir_ir.Refusal } {
+    let read = morphir_ir.read(text)?.file
+    if morphir_ir.write(read)? != text { return "the text is different" }
+    if read.version().major == 4 { return "ok" }
+    // The version 4 text of this model has more levels, so the reader does not see it here.
+    let upgraded = morphir_ir.convert_to(read, morphir_ir.FormatVersion { major: 4 })?.file
+    if morphir_ir.write(upgraded)?.is_empty() { return "no version 4 text" }
+    if morphir_ir.convert_to(upgraded, read.version())?.file != read { return "the file is different" }
+    "ok"
+}
+
+/// The export for the host. `shape` is 0 for [[calls]], 1 for [[definitions]] and 2 for
+/// [[definitions_4]]. The result is 0 for `ok`, 1 for `nesting_too_deep` and 2 for all others.
+@export("check_depth")
+pub fn check_depth(levels: u32, shape: u32) -> u32 {
+    let text = match shape {
+        0 => calls(levels.to_u64()),
+        1 => definitions(levels.to_u64()),
+        _ => definitions_4(levels.to_u64()),
+    }
+    match outcome(text) {
+        "ok" => 0,
+        "nesting_too_deep" => 1,
+        _ => 2,
+    }
+}
+
+test "the depth limit in a native program" {
+    assert outcome(calls(1000)) == "ok"
+    assert outcome(calls(1001)) == "nesting_too_deep"
+    assert outcome(definitions(1000)) == "ok"
+    assert outcome(definitions(1002)) == "nesting_too_deep"
+    assert outcome(definitions_4(1000)) == "ok"
+    assert outcome(definitions_4(1004)) == "nesting_too_deep"
+}

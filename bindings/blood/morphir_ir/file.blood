@@ -1,0 +1,157 @@
+/// Reads and writes complete IR files.
+///
+/// ```
+/// let result = morphir_ir.read(text)?
+/// let again = morphir_ir.write(result.file)?
+/// ```
+namespace morphir_ir
+
+/// The content of a file, by model family.
+@derive(Eq, Show)
+pub enum Distribution {
+    Classic { body: morphir_ir.classic.Distribution }
+    V4 { body: morphir_ir.v4.Distribution }
+}
+
+/// An IR file: the release that it declares and a distribution of the same family.
+@derive(Eq, Show)
+pub struct File {
+    priv version: FormatVersion
+    priv distribution: Distribution
+}
+
+/// The limits of a read.
+@derive(Eq, Show)
+pub struct ReadOptions {
+    /// The number of nested objects and arrays that the reader accepts. A deeper document gives
+    /// `nesting_too_deep`. The stack of the program must be sufficient for this number.
+    pub max_depth: u64 = 1000
+    pub supported: SupportTable = SupportTable.all()
+}
+
+/// A file with the warnings of its reader.
+@derive(Eq, Show)
+pub struct ReadResult {
+    pub file: File
+    pub warnings: Vec<Warning>
+}
+
+/// Makes a version 1, 2, 3.0 or 3.1 file.
+pub fn File.classic(version: morphir_ir.classic.Version, move body: morphir_ir.classic.Distribution) -> File {
+    File { version: version.release(), distribution: .Classic { body } }
+}
+
+/// Makes a version 4.0 file.
+pub fn File.v4(move body: morphir_ir.v4.Distribution) -> File {
+    File { version: FormatVersion { major: 4 }, distribution: .V4 { body } }
+}
+
+/// The release that the file declares.
+pub fn File.version(f: File) -> FormatVersion { f.version }
+
+pub fn File.distribution(f: File) -> view Distribution { f.distribution }
+
+/// Reads JSON text with the default options.
+pub fn read(text: str) -> ReadResult fails { Refusal } { read_with(text, ReadOptions {})? }
+
+/// Reads JSON bytes. Bytes that are not UTF-8 give `invalid_json`.
+pub fn read_with(text: [u8], options: ReadOptions) -> ReadResult fails { Refusal } {
+    let doc = morphir_ir.codec.open(text, options.max_depth)?
+    let root = doc.root()
+    let r = morphir_ir.codec.Reader.new()
+    r.object(root)?
+    let version = read_version(mut r, root)?
+    match options.supported.check(version) {
+        .Supported => {}
+        .UnsupportedMajor => fail r.refuse_member("formatVersion", .UnsupportedFormatVersionMajor, unsupported(version, options.supported)),
+        .UnsupportedMinor => fail r.refuse_member("formatVersion", .UnsupportedFormatVersionMinor, unsupported(version, options.supported)),
+    }
+    r.unique_members(root)?
+    r.members(root, ["formatVersion", "distribution"], [])?
+    let distribution: Distribution = match morphir_ir.classic.Version.of(version) {
+        .Some(v) => .Classic {
+            body: r.at(root, "distribution") { c, n =>
+                morphir_ir.classic.read_distribution(morphir_ir.classic.Spelling.of(v), mut c, n)?
+            }?
+        },
+        .None => {
+            // A caller can make a support table that is larger than this library.
+            if SupportTable.all().check(version) != Support.Supported {
+                fail r.refuse_member("formatVersion", .UnsupportedFormatVersionMajor, "this library has no model for version ${version.text()}")
+            }
+            .V4 { body: r.at(root, "distribution", morphir_ir.v4.read_distribution)? }
+        }
+    }
+    ReadResult { file: File { version, distribution }, warnings: r.warnings.clone() }
+}
+
+priv fn unsupported(version: FormatVersion, table: SupportTable) -> str {
+    "format version ${version.text()} is not in ${table.text()}"
+}
+
+/// Finds and recognizes `formatVersion`. It can be at any place in the root object, but must be
+/// there one time.
+priv fn read_version(mut r: morphir_ir.codec.Reader, root: std.json.DocNode) -> FormatVersion fails { Refusal } {
+    let count: u64 = 0
+    let first = true
+    let it = root.fields()
+    while it.next(root) is .Some(f) {
+        if f.key_str() == "formatVersion" {
+            if count > 0 { fail r.refuse_member("formatVersion", .DuplicateFormatVersion, "formatVersion is in the file two times") }
+            count += 1
+        } else if count == 0 {
+            first = false
+        }
+    }
+    if count == 0 { fail r.refuse(.MissingFormatVersion, "the file has no formatVersion") }
+    let version = r.at(root, "formatVersion") { c, n => read_format_version(c, n)? }?
+    if !first {
+        let mark = r.enter("formatVersion")
+        r.warn(.FormatVersionNotFirst, "formatVersion is not the first member")
+        r.leave(mark)
+    }
+    version
+}
+
+/// Recognizes the number form and the release form. It does not check that the version is
+/// supported.
+pub fn read_format_version(r: morphir_ir.codec.Reader, n: std.json.DocNode) -> FormatVersion fails { Refusal } {
+    recognized(n) catch { Refusal { code, message, .. } => { fail r.refuse(code, message) } }
+}
+
+priv fn recognized(n: std.json.DocNode) -> FormatVersion fails { Refusal } {
+    if n.is_number() { return FormatVersion.from_number(morphir_ir.codec.number_text(n))? }
+    match n.as_str() {
+        .Some(text) => FormatVersion.from_release(text)?,
+        .None => fail Refusal {
+            code: .InvalidFormatVersionType
+            path: ""
+            message: "formatVersion must be a number or text, found ${morphir_ir.codec.describe(n)}"
+        },
+    }
+}
+
+/// Writes canonical, compact JSON with `formatVersion` first.
+pub fn write(file: File) -> str fails { Refusal } { write_to(morphir_ir.codec.Out.new(), file)? }
+
+/// Writes a file without the attributes of its nodes, to compare files that differ only in
+/// attributes. In a classic file these are the types of the values, so [[read]] refuses the text.
+pub fn write_without_attributes(file: File) -> str fails { Refusal } { write_to(morphir_ir.codec.Out.without_attributes(), file)? }
+
+priv fn write_to(move out: morphir_ir.codec.Out, file: File) -> str fails { Refusal } {
+    let o = move out
+    o.open_object()
+    o.key("formatVersion")
+    o.raw(file.version.to_json())
+    o.key("distribution")
+    match file.distribution {
+        .Classic { body } => {
+            // A File always has a classic version when it has a classic distribution.
+            let v = morphir_ir.classic.Version.of(file.version) ?? .V31
+            morphir_ir.classic.write_distribution(morphir_ir.classic.Spelling.of(v), mut o, body)?
+        }
+        .V4 { body } => morphir_ir.v4.write_distribution(mut o, body)?,
+    }
+    o.close_object()
+    o.finish()
+}

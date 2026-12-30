@@ -1,0 +1,211 @@
+/// Names, paths and fully qualified names, shared by the two model families.
+///
+/// The library keeps a name in the canonical version 4 text: words in lowercase and initialisms
+/// in uppercase, joined with `-`, for example `value-in-USD`. The classic versions spell the same
+/// name as the words `value`, `in`, `u`, `s`, `d`.
+namespace morphir_ir
+
+/// A name that is not empty and has a valid spelling.
+@derive(Eq, Ord, Hash, Show)
+pub struct Name { priv text: str }
+
+/// One or more names, for a package or a module.
+@derive(Eq, Ord, Hash, Show)
+pub struct Path { priv text: str }
+
+/// A name together with its module and its package.
+@derive(Eq, Ord, Hash, Show)
+pub struct FQName {
+    pub package: Path
+    pub module: Path
+    pub local: Name
+}
+
+priv fn name_refusal(code: Code, what: str, text: str) -> Refusal {
+    Refusal { code, path: "", message: "not a valid ${what}: ${std.text.fmt_quoted(text)}" }
+}
+
+priv fn is_lower_or_digit(b: u8) -> bool { std.text.is_ascii_lower(b) || std.text.is_ascii_digit(b) }
+priv fn is_upper_or_digit(b: u8) -> bool { std.text.is_ascii_upper(b) || std.text.is_ascii_digit(b) }
+
+/// True for `[a-z0-9]+`, the only words of the classic versions.
+priv fn is_word(text: str) -> bool {
+    let bytes: [u8] = text
+    for b in bytes {
+        if !is_lower_or_digit(b) { return false }
+    }
+    bytes.len() > 0
+}
+
+/// True for the canonical spelling: each segment is `[a-z0-9]+` or `[A-Z0-9]+`.
+priv fn is_canonical(text: str) -> bool {
+    let bytes: [u8] = text
+    let lower = false
+    let upper = false
+    let length: u64 = 0
+    for b in bytes {
+        if b == '-' {
+            if length == 0 { return false }
+            lower = false
+            upper = false
+            length = 0
+        } else {
+            if std.text.is_ascii_lower(b) { lower = true }
+            else if std.text.is_ascii_upper(b) { upper = true }
+            else if !std.text.is_ascii_digit(b) { return false }
+            if lower && upper { return false }
+            length += 1
+        }
+    }
+    length > 0
+}
+
+/// Reads the second style, in which `--` comes before an initialism: `value-in--usd`.
+priv fn from_doubled_hyphens(text: str) -> Option<str> {
+    let bytes: [u8] = text
+    let out: str = ""
+    let at: u64 = 0
+    while at < bytes.len() {
+        let hyphens: u64 = 0
+        while at < bytes.len() && bytes[at] == '-' {
+            hyphens += 1
+            at += 1
+        }
+        let first = out.is_empty()
+        if hyphens > 2 || (first && hyphens == 1) || (!first && hyphens == 0) { return .None }
+        let from = at
+        while at < bytes.len() && is_lower_or_digit(bytes[at]) { at += 1 }
+        if at == from { return .None }
+        if !first { out.push("-") }
+        let segment: str = text[from..at].clone()
+        if hyphens == 2 { out.push(std.text.ascii_upper_str(segment)) } else { out.push(segment) }
+    }
+    if out.is_empty() { .None } else { .Some(out) }
+}
+
+/// Reads a name in the canonical style (`value-in-USD`) or in the style with doubled hyphens
+/// (`value-in--usd`). Fails with `invalid_name`.
+pub fn Name.parse(text: str) -> Name fails { Refusal } {
+    if is_canonical(text) { return Name { text: text.clone() } }
+    match from_doubled_hyphens(text) {
+        .Some(t) => Name { text: t.clone() },
+        .None => fail name_refusal(.InvalidName, "name", text),
+    }
+}
+
+/// Makes a name from the words of a classic version. Two or more single letters in a row are one
+/// initialism, so `s`, `d`, `k` gives `SDK`. Fails with `invalid_name`.
+pub fn Name.from_words(words: Vec<str>) -> Name fails { Refusal } {
+    if words.len() == 0 { fail name_refusal(.InvalidName, "name", "") }
+    let out: str = ""
+    let i: u64 = 0
+    while i < words.len() {
+        let j = i
+        while j < words.len() && words[j].len() == 1 && std.text.is_ascii_lower(words[j].byte(0)) { j += 1 }
+        if i > 0 { out.push("-") }
+        if j - i >= 2 {
+            while i < j {
+                out.push(std.text.ascii_upper_str(words[i]))
+                i += 1
+            }
+        } else {
+            if !is_word(words[i]) { fail name_refusal(.InvalidName, "name", std.text.join(words, " ")) }
+            out.push(words[i])
+            i += 1
+        }
+    }
+    Name { text: out }
+}
+
+/// The canonical version 4 text, for example `value-in-USD`.
+pub fn Name.text(n: Name) -> str { n.text.clone() }
+
+/// The words of the classic versions, for example `value`, `in`, `u`, `s`, `d`.
+pub fn Name.words(n: Name) -> Vec<str> {
+    let out: Vec<str> = []
+    for segment in n.text.split("-") {
+        if is_word(segment) {
+            out.push(segment.clone())
+        } else {
+            let letters = std.text.ascii_lower_str(segment)
+            for i in 0..letters.len() { out.push(letters[i..i + 1].clone()) }
+        }
+    }
+    out
+}
+
+/// True when the classic words give the same name again. It is false for an initialism of one
+/// letter or with a digit, such as `S3`: its words `s`, `3` are a different name.
+pub fn Name.has_classic_form(n: Name) -> bool {
+    let back: Option<Name> = try Name.from_words(n.words())
+    match back {
+        .Some(b) => b == n,
+        .None => false,
+    }
+}
+
+/// Reads a path in canonical text, with `/` between the names. Fails with `invalid_path`.
+pub fn Path.parse(text: str) -> Path fails { Refusal } {
+    let names: Vec<Name> = []
+    for part in text.split("/") {
+        names.push(Name.parse(part) catch { _ => { fail name_refusal(.InvalidPath, "path", text) } })
+    }
+    Path.from_names(names)?
+}
+
+/// Makes a path from names. Fails with `invalid_path` when there is no name.
+pub fn Path.from_names(names: Vec<Name>) -> Path fails { Refusal } {
+    if names.len() == 0 { fail name_refusal(.InvalidPath, "path", "") }
+    let out: str = ""
+    for i in 0..names.len() {
+        if i > 0 { out.push("/") }
+        out.push(names[i].text)
+    }
+    Path { text: out }
+}
+
+/// The canonical version 4 text, for example `morphir/SDK`.
+pub fn Path.text(p: Path) -> str { p.text.clone() }
+
+/// The names of the path, in order.
+pub fn Path.names(p: Path) -> Vec<Name> {
+    let out: Vec<Name> = []
+    for part in p.text.split("/") { out.push(Name { text: part.clone() }) }
+    out
+}
+
+/// True when each name of the path has a classic form. See [[Name.has_classic_form]].
+pub fn Path.has_classic_form(p: Path) -> bool {
+    for n in p.names() {
+        if !n.has_classic_form() { return false }
+    }
+    true
+}
+
+priv fn fqname_of_parts(package: str, module: str, local: str) -> FQName fails { Refusal } {
+    FQName { package: Path.parse(package)?, module: Path.parse(module)?, local: Name.parse(local)? }
+}
+
+/// Reads `package:module#local`. Fails with `invalid_fqname`.
+pub fn FQName.parse(text: str) -> FQName fails { Refusal } {
+    let bytes: [u8] = text
+    let colon: u64 = 0
+    while colon < bytes.len() && bytes[colon] != ':' { colon += 1 }
+    let hash = bytes.len()
+    while hash > 0 && bytes[hash - 1] != '#' { hash -= 1 }
+    if hash == 0 || colon + 1 >= hash { fail name_refusal(.InvalidFqname, "fully qualified name", text) }
+    let parts: Option<FQName> = try fqname_of_parts(text[..colon].clone(), text[colon + 1..hash - 1].clone(), text[hash..].clone())
+    match parts {
+        .Some(f) => f.clone(),
+        .None => fail name_refusal(.InvalidFqname, "fully qualified name", text),
+    }
+}
+
+
+/// The canonical version 4 text, for example `morphir/SDK:basics#int`.
+pub fn FQName.text(f: FQName) -> str { "${f.package.text}:${f.module.text}#${f.local.text}" }
+
+/// True when each part has a classic form. See [[Name.has_classic_form]].
+pub fn FQName.has_classic_form(f: FQName) -> bool {
+    f.package.has_classic_form() && f.module.has_classic_form() && f.local.has_classic_form()
+}

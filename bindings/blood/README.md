@@ -1,0 +1,32 @@
+# Morphir for Blood
+
+`morphir_ir` is a [Blood](https://github.com/anomalyco/blood) library that reads, builds,
+converts and writes [Morphir](https://morphir.finos.org) IR files of all versions: 1, 2, 3.0,
+3.1 and 4.0. It is pure Blood: it needs no permissions and contains no C code, so it also runs
+in WebAssembly.
+
+| Folder | Content |
+| --- | --- |
+| [`morphir_ir/`](morphir_ir/README.md) | The library |
+| `morphir_mck_adapter/` | The adapter for the Morphir Compatibility Kit. For tests only |
+| `morphir_wasm_check/` | A WebAssembly module that tests the library at the depth limit. For tests only |
+
+## Development
+
+The tools have their own [mise](https://mise.jdx.dev) environment, `blood`. Run these commands
+from the root of the repository:
+
+```sh
+MISE_ENV=blood mise install
+MISE_ENV=blood mise run blood:check   # types, ownership and lint
+MISE_ENV=blood mise run blood:test    # unit tests
+MISE_ENV=blood mise run blood:mck     # Morphir Compatibility Kit
+MISE_ENV=blood mise run blood:wasm    # WebAssembly build, import check and depth limit
+```
+
+`blood:wasm` also needs `clang` and `wasm-ld` of the same LLVM version, 18 or later:
+`brew install llvm@22 lld@22` on macOS, or `apt-get install clang-18 lld-18` on Ubuntu. For
+another location, set `BLOOD_CC` and `BLOOD_WASM_LD`.
+
+`workspace.blood` and `.config/mise/config.blood.toml` pin the same Blood version. Change both
+together.

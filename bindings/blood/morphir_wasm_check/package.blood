@@ -1,0 +1,10 @@
+/// `morphir_wasm_check`: a WebAssembly module with only the library and one exported self-test.
+/// `mise run blood:wasm` builds it and runs it at the depth limit.
+Package {
+    name: "morphir_wasm_check"
+    src: "."
+    caps: []
+    // For the export only. This package contains and calls no C code.
+    ffi: Ffi { symbols: ["check_depth"] }
+    deps: [ Dep { name: "morphir_ir" } ]
+}

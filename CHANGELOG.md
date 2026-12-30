@@ -7,6 +7,15 @@ Each extension has its own version and release tag `extension/<short-id>/v<versi
 
 ## [Unreleased]
 
+### Added
+
+- `bindings/blood/morphir_ir`, a Blood library that reads, builds, writes and converts
+  Morphir IR versions 1, 2, 3.0, 3.1 and 4.0 as single JSON files. It passes each case
+  that it claims in the Morphir Compatibility Kit of finos/morphir CLI 0.4.0-beta.12 (IR
+  3.0, 3.1 and 4.0, JSON). YAML and document trees are not supported yet. There is no
+  release; use a Git dependency with a full commit (OpenSpec change
+  `add-blood-ir-binding`).
+
 ### Changed
 
 - OpenSpec moves from 1.14.3 to 2.2.0, and `mission-control-tools` from 0.1.0 to

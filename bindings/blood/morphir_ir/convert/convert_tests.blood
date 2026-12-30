@@ -1,0 +1,239 @@
+namespace morphir_ir.convert
+
+priv fn fixture(path: str) -> morphir_ir.File needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, morphir_ir.Refusal } {
+    let text = std.sys.Fs.read_text("morphir_ir/fixtures/${path}.json")?
+    morphir_ir.read(text)?.file
+}
+
+const V1: morphir_ir.FormatVersion = morphir_ir.FormatVersion { major: 1 }
+const V2: morphir_ir.FormatVersion = morphir_ir.FormatVersion { major: 2 }
+const V3: morphir_ir.FormatVersion = morphir_ir.FormatVersion { major: 3 }
+const V31: morphir_ir.FormatVersion = morphir_ir.FormatVersion { major: 3, minor: 1 }
+const V4: morphir_ir.FormatVersion = morphir_ir.FormatVersion { major: 4 }
+
+/// Converts without a loss.
+priv fn lossless(file: morphir_ir.File, to: morphir_ir.FormatVersion) -> morphir_ir.File fails { morphir_ir.Refusal } {
+    let result = morphir_ir.convert_to(file, to)?
+    if !result.warnings.is_empty() {
+        fail morphir_ir.Refusal { code: result.warnings[0].code, path: result.warnings[0].path.clone(), message: "a warning" }
+    }
+    result.file
+}
+
+test "a read keeps the version, and a conversion does not change the original" {
+    provide { std.sys.Host } {
+        let file = fixture("v1/rentals")?
+        let before = morphir_ir.write(file)?
+        assert file.version() == V1
+        let upgraded = morphir_ir.convert_to(file, V4)?.file
+        assert upgraded.version() == V4
+        assert upgraded.distribution() is .V4 { .. }
+        assert file.version() == V1
+        assert morphir_ir.write(file)? == before
+    }
+}
+
+test "classic versions convert into each other" {
+    provide { std.sys.Host } {
+        assert lossless(fixture("v1/rentals")?, V3)? == lossless(fixture("v2/rentals")?, V3)?
+        for name in ["every-node", "example-project", "example-project-tests-passing"] {
+            let file = fixture("v3/${name}")?
+            for version in [V1, V2, V31] {
+                let there = lossless(file, version)?
+                assert there.version() == version
+                // Through the text too, so that the target can really hold the content.
+                let read_again = morphir_ir.read(morphir_ir.write(there)?)?.file
+                assert lossless(read_again, V3)? == file
+            }
+        }
+    }
+}
+
+test "classic to version 4 and back" {
+    provide { std.sys.Host } {
+        for name in ["v1/rentals", "v2/rentals", "v3/every-node", "v3/example-project", "v3/example-project-tests-passing"] {
+            let file = fixture(name)?
+            let upgraded = lossless(file, V4)?
+            let read_again = morphir_ir.read(morphir_ir.write(upgraded)?)?.file
+            assert read_again == upgraded
+            assert lossless(read_again, file.version())? == file
+        }
+    }
+}
+
+// Small files ---------------------------------------------------------------------------------
+
+const INT: str = "[\"Reference\",{},[[[\"morphir\"],[\"s\",\"d\",\"k\"]],[[\"basics\"]],[\"int\"]],[]]"
+
+/// A version 3 file with the function `f`, whose input has the type `attribute` as its attribute.
+priv fn with_input(attribute: str) -> str {
+    "{\"formatVersion\":3,\"distribution\":[\"Library\",[[\"p\"]],[],{\"modules\":[[[[\"m\"]],{\"access\":\"Public\",\"value\":{\"types\":[],\"values\":[[[\"f\"],{\"access\":\"Public\",\"value\":{\"doc\":\"\",\"value\":{\"inputTypes\":[[[\"x\"],${attribute},${INT}]],\"outputType\":${INT},\"body\":[\"Literal\",${INT},[\"WholeNumberLiteral\",5]]}}}]],\"doc\":null}}]]}]}"
+}
+
+test "the upgrade gives a value its inferred type and an integer literal" {
+    let file = morphir_ir.read(with_input(INT))?.file
+    let int = "morphir/SDK:basics#int"
+    let text = morphir_ir.write(lossless(file, V4)?)?
+    assert text.contains("{\"Literal\":{\"attributes\":{\"inferredType\":\"${int}\"},\"literal\":{\"IntegerLiteral\":5}}}")
+    assert text.contains("\"inputTypes\":{\"x\":\"${int}\"}")
+}
+
+test "the upgrade reports an input attribute that is not the declared type" {
+    let file = morphir_ir.read(with_input("[\"Unit\",{}]"))?.file
+    let result = morphir_ir.convert_to(file, V4)?
+    assert result.warnings.len() == 1
+    assert result.warnings[0].code == morphir_ir.Code.InputAttributesDropped
+    assert result.warnings[0].path == "/modules/m/values/f/inputs/x"
+    assert result.file == lossless(morphir_ir.read(with_input(INT))?.file, V4)?
+}
+
+/// A version 4 Library with one module `m`.
+priv fn library(types: str, values: str) -> str {
+    "{\"formatVersion\":4,\"distribution\":{\"Library\":{\"packageName\":\"p\",\"dependencies\":{},\"def\":{\"modules\":{\"m\":{\"access\":\"Public\",\"value\":{\"types\":{${types}},\"values\":{${values}}}}}}}}}"
+}
+
+/// The value `f` with a body.
+priv fn function(body: str) -> str {
+    library("", "\"f\":{\"access\":\"Public\",\"doc\":\"\",\"ExpressionBody\":{\"inputTypes\":{},\"outputType\":{\"Unit\":{}},\"body\":${body}}}")
+}
+
+/// Attributes with an inferred type and more members.
+priv fn attributes(more: str) -> str { "\"attributes\":{${more}\"inferredType\":{\"Unit\":{}}}" }
+
+/// The type alias `t` for a type.
+priv fn alias(tpe: str) -> str {
+    library("\"t\":{\"access\":\"Public\",\"doc\":\"\",\"TypeAliasDefinition\":{\"typeParams\":[],\"typeExp\":${tpe}}}", "")
+}
+
+/// A Specs file with one module `m`.
+priv fn specs(module: str) -> str {
+    "{\"formatVersion\":4,\"distribution\":{\"Specs\":{\"packageName\":\"p\",\"dependencies\":{},\"spec\":{\"modules\":{\"m\":${module}}}}}}"
+}
+
+/// The warnings of a downgrade to version 3.1, or its refusal.
+priv fn down(text: str, options: morphir_ir.ConvertOptions) -> str {
+    let read = morphir_ir.read(text) catch { r => { return "read: ${r.code.text()} ${r.path} ${r.message}" } }
+    let result = morphir_ir.convert_with(read.file, V31, options) catch { r => { return "${r.code.text()} ${r.path}" } }
+    let written = morphir_ir.write(result.file) catch { r => { return "write: ${r.code.text()}" } }
+    let _ = morphir_ir.read(written) catch { r => { return "read again: ${r.code.text()} ${r.path}" } }
+    std.text.join(result.warnings.map { w => "warning ${w.code.text()} ${w.path}" }, "\n")
+}
+
+priv fn strict(text: str) -> str { down(text, morphir_ir.ConvertOptions {}) }
+
+const SOURCE: str = "\"source\":{\"startLine\":1,\"startColumn\":2,\"endLine\":3,\"endColumn\":4},"
+
+test "the downgrade keeps content that fits" {
+    assert strict(library("", "")) == ""
+    assert strict(function("{\"Unit\":{${attributes("")}}}")) == ""
+    assert strict(alias("\"a\"")) == ""
+    assert strict(alias("{\"Unit\":{\"attributes\":{\"extensions\":{}}}}")) == ""
+    assert strict(specs("{\"types\":{},\"values\":{}}")) == ""
+}
+
+test "the downgrade refuses nodes that only version 4 has" {
+    let hole = "{\"Hole\":{\"reason\":{\"UnresolvedReference\":{\"target\":\"p:m#x\"}}}}"
+    assert strict(function(hole)) == "unsupported_v4_downgrade /modules/m/values/f/body"
+    assert strict(function("{\"List\":{${attributes("")},\"items\":[${hole}]}}")) == "unsupported_v4_downgrade /modules/m/values/f/body/items/0"
+    assert strict(function("{\"Literal\":{${attributes("")},\"literal\":{\"DocumentLiteral\":{\"a\":1}}}}")) == "unsupported_v4_downgrade /modules/m/values/f/body"
+    let native = "\"f\":{\"access\":\"Public\",\"doc\":\"\",\"NativeBody\":{\"inputTypes\":{},\"outputType\":{\"Unit\":{}},\"nativeInfo\":{\"hint\":{\"Arithmetic\":{}}}}}"
+    assert strict(library("", native)) == "unsupported_v4_downgrade /modules/m/values/f"
+    let external = "\"f\":{\"access\":\"Public\",\"doc\":\"\",\"ExternalBody\":{\"inputTypes\":{},\"outputType\":{\"Unit\":{}},\"externals\":[{\"targetPlatform\":\"js\",\"externalName\":\"f\"}]}}"
+    assert strict(library("", external)) == "unsupported_v4_downgrade /modules/m/values/f"
+    let incomplete = "\"f\":{\"access\":\"Public\",\"doc\":\"\",\"IncompleteBody\":{\"inputTypes\":{},\"incompleteness\":{\"Draft\":{}}}}"
+    assert strict(library("", incomplete)) == "unsupported_v4_downgrade /modules/m/values/f"
+    let incomplete_type = "\"t\":{\"access\":\"Public\",\"doc\":\"\",\"IncompleteTypeDefinition\":{\"typeParams\":[],\"incompleteness\":{\"Draft\":{}}}}"
+    assert strict(library(incomplete_type, "")) == "unsupported_v4_downgrade /modules/m/types/t"
+    let application = "{\"formatVersion\":4,\"distribution\":{\"Application\":{\"packageName\":\"p\",\"dependencies\":{},\"def\":{\"modules\":{}},\"entryPoints\":{}}}}"
+    assert strict(application) == "unsupported_v4_downgrade "
+}
+
+test "the downgrade refuses annotations" {
+    let note = "\"annotations\":[\"p:m#note\"]"
+    assert strict(specs("{${note},\"types\":{},\"values\":{}}")) == "unsupported_v4_downgrade /modules/m/annotations"
+    assert strict(specs("{\"types\":{\"t\":{\"doc\":\"\",\"OpaqueTypeSpecification\":{${note}}}},\"values\":{}}")) == "unsupported_v4_downgrade /modules/m/types/t/annotations"
+    assert strict(specs("{\"types\":{},\"values\":{\"f\":{\"doc\":\"\",${note},\"inputs\":{},\"output\":{\"Unit\":{}}}}}")) == "unsupported_v4_downgrade /modules/m/values/f/annotations"
+}
+
+test "the downgrade needs types and documentation" {
+    assert strict(function("{\"Unit\":{}}")) == "missing_inferred_type /modules/m/values/f/body"
+    let lambda = "{\"Lambda\":{${attributes("")},\"pattern\":{\"WildcardPattern\":{}},\"body\":{\"Unit\":{${attributes("")}}}}}"
+    assert strict(function(lambda)) == "missing_inferred_type /modules/m/values/f/body/pattern"
+    let undocumented = function("{\"Unit\":{${attributes("")}}}").replace("\"doc\":\"\",", "")
+    assert strict(undocumented) == "unsupported_documentation_downgrade /modules/m/values/f"
+    assert strict(alias("\"a\"").replace("\"doc\":\"\",", "")) == "unsupported_documentation_downgrade /modules/m/types/t"
+}
+
+test "the downgrade refuses attributes and names without a classic form" {
+    assert strict(alias("{\"Unit\":{\"attributes\":{\"constraints\":{\"a\":1}}}}")) == "unsupported_attributes_downgrade /modules/m/types/t/tpe"
+    assert strict(alias("{\"Unit\":{\"attributes\":{\"extensions\":{\"a\":1}}}}")) == "unsupported_attributes_downgrade /modules/m/types/t/tpe"
+    assert strict(function("{\"Unit\":{\"attributes\":{\"inferredType\":{\"Unit\":{}},\"extensions\":{\"a\":1}}}}")) == "unsupported_attributes_downgrade /modules/m/values/f/body"
+    assert strict(alias("\"S3\"")) == "invalid_name /modules/m/types/t/tpe"
+    assert strict(library("", "").replace("\"p\"", "\"S3\"")) == "invalid_name /package"
+}
+
+test "the caller permits the loss of source locations" {
+    let permitted = morphir_ir.ConvertOptions { drop_source_locations: true }
+    let value = function("{\"Unit\":{${attributes(SOURCE)}}}")
+    assert strict(value) == "unsupported_attributes_downgrade /modules/m/values/f/body"
+    assert down(value, permitted) == "warning source_location_dropped /modules/m/values/f/body"
+    let tpe = alias("{\"Unit\":{\"attributes\":{${SOURCE}\"extensions\":{}}}}")
+    assert strict(tpe) == "unsupported_attributes_downgrade /modules/m/types/t/tpe"
+    assert down(tpe, permitted) == "warning source_location_dropped /modules/m/types/t/tpe"
+}
+
+test "the downgrade drops the package version with a warning" {
+    let body = morphir_ir.v4.Distribution {
+        package: morphir_ir.Path.parse("p")?
+        package_version: .Some("1.2.0")
+        contents: .Library { dependencies: [], modules: [] }
+    }
+    let result = morphir_ir.convert_to(morphir_ir.File.v4(body), V3)?
+    assert result.warnings.len() == 1
+    assert result.warnings[0].code == morphir_ir.Code.PackageVersionDropped
+    assert result.warnings[0].path == "/package_version"
+}
+
+/// The code of the refusal of a conversion.
+priv fn refusal(file: morphir_ir.File, to: morphir_ir.FormatVersion) -> str {
+    let _ = morphir_ir.convert_to(file, to) catch { r => { return r.code.text() } }
+    "converted"
+}
+
+test "the target version" {
+    let file = morphir_ir.read(specs("{\"types\":{},\"values\":{}}"))?.file
+    let classic = lossless(file, V31)?
+    for version in [V1, V2, V3] {
+        assert refusal(file, version) == "specs_before_3_1"
+        assert refusal(classic, version) == "specs_before_3_1"
+    }
+    assert lossless(classic, V4)? == file
+    assert refusal(file, morphir_ir.FormatVersion { major: 5 }) == "unsupported_format_version_major"
+    assert refusal(file, morphir_ir.FormatVersion { major: 3, minor: 2 }) == "unsupported_format_version_minor"
+    assert lossless(file, morphir_ir.FormatVersion { major: 4, patch: 1 })?.version().text() == "4.0.1"
+}
+
+// The examples of README.md. Change both together.
+test "the examples of the README" {
+    let text = with_input(INT)
+    let paths: Vec<str> = []
+
+    let result = morphir_ir.read(text)?
+    for w in result.warnings { paths.push(w.path.clone()) }
+    let family: str = match result.file.distribution() {
+        .Classic { .. } => "classic",
+        .V4 { .. } => "v4",
+    }
+    let again = morphir_ir.write(result.file)?
+    assert family == "classic"
+    assert again == text
+
+    let file = result.file.clone()
+    let v4 = morphir_ir.convert_to(file, morphir_ir.FormatVersion { major: 4 })?
+    for w in v4.warnings { paths.push(w.path.clone()) }
+
+    let options = morphir_ir.ConvertOptions { drop_source_locations: true }
+    let v3 = morphir_ir.convert_with(v4.file, morphir_ir.FormatVersion { major: 3 }, options)?
+    assert v3.file == file
+    assert paths.is_empty()
+}

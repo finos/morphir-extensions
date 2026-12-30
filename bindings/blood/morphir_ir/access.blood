@@ -1,0 +1,8 @@
+/// Who can use a module, a type, a value or the constructors of a type.
+namespace morphir_ir
+
+@derive(Copy, Eq, Show)
+pub enum Access {
+    Public
+    Private
+}
