@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>add-blood-ir-binding: design</title>
+<meta name="color-scheme" content="light dark">
+<style>
+:root { color-scheme: light dark; --bg: #fafafa; --fg: #18212f; --muted: #526071;
+  --line: #cbd5e1; --panel: #eef2f6; --link: #075caa; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #111827; --fg: #e5e7eb; --muted: #b0bdce;
+    --line: #475569; --panel: #1e293b; --link: #8cc8ff; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg);
+  font: 1rem/1.6 system-ui, sans-serif; }
+main { max-width: 70rem; margin: auto; padding: clamp(1rem, 4vw, 3rem); }
+h1, h2, h3 { line-height: 1.25; overflow-wrap: anywhere; }
+h2 { margin-top: 2rem; border-bottom: 1px solid var(--line); padding-bottom: .4rem; }
+a { color: var(--link); }
+a:focus-visible { outline: 3px solid var(--link); outline-offset: 3px; }
+.meta { color: var(--muted); }
+.toc, pre, details { background: var(--panel); border: 1px solid var(--line);
+  border-radius: .4rem; padding: 1rem; }
+code { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+pre { overflow-x: auto; } pre code { overflow-wrap: normal; }
+table { border-collapse: collapse; width: 100%; }
+th, td { border: 1px solid var(--line); padding: .6rem; text-align: left;
+  overflow-wrap: anywhere; }
+svg { max-width: 100%; height: auto; }
+@media print { main { max-width: none; padding: 0; } pre, tr { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<main>
+<h1>add-blood-ir-binding: design</h1>
+<p class="meta">OpenSpec change | 2026-12-30 | approved by the maintainer</p>
+
+<nav class="toc" aria-label="Contents">
+<ul>
+<li><a href="#context">Context</a></li>
+<li><a href="#goals">Goals and non-goals</a></li>
+<li><a href="#decisions">Decisions</a>
+<ul>
+<li><a href="#ir-1">IR-1. Two model families</a></li>
+<li><a href="#ir-2">IR-2. One data record for each classic version</a></li>
+<li><a href="#ir-3">IR-3. Boxed trees with a depth limit</a></li>
+<li><a href="#ir-4">IR-4. Attributes, numbers and documentation</a></li>
+<li><a href="#json-1">JSON-1. Handwritten reader and writer</a></li>
+<li><a href="#json-2">JSON-2. morphir-elm decides the version 1 and 2 spelling</a></li>
+<li><a href="#conv-1">CONV-1. One conversion for all classic versions</a></li>
+<li><a href="#pkg-1">PKG-1. One workspace, a pure library</a></li>
+<li><a href="#mck-1">MCK-1. The adapter claims only what works</a></li>
+<li><a href="#ci-1">CI-1. One path-scoped Linux job</a></li>
+</ul></li>
+<li><a href="#risks">Risks and trade-offs</a></li>
+<li><a href="#migration">Migration plan</a></li>
+<li><a href="#open-questions">Open questions</a></li>
+</ul>
+</nav>
+
+<h2 id="context">Context</h2>
+<p>See <a href="proposal.md">proposal.md</a> for the reason. The requirements are in
+<a href="specs/blood-ir-binding/spec.md">blood-ir-binding</a> and
+<a href="specs/blood-ir-conversion/spec.md">blood-ir-conversion</a>.</p>
+<p>This page follows one file: the rentals example that morphir-elm wrote in version 1.
+A program reads it, writes it back, and then converts it to version 4.</p>
+<p>These facts limit the design. Each one was observed on 2026-12-30:</p>
+<ul>
+<li>The five versions have two shapes. Versions 1 to 3.1 have the same nodes and differ
+only in spelling (3.1 adds <code>Specs</code>). Version 4 has new nodes, for example
+holes, native bodies and Applications, and different attributes.</li>
+<li>Blood is at 0.0.27. It has no package registry. A package comes from a Git tag or a
+full commit, with an optional folder.</li>
+<li>The JSON parser of Blood (<code>std.json.Doc</code>) gives all members of an object in
+source order, duplicates included, and the original text of each number. Its default
+depth limit is 128.</li>
+<li>Real files are not deep. A 3.5 MB version 3 file in finos/morphir has 68 levels.</li>
+<li>The conformance kit in finos/morphir has cases for versions 3 and 4 only.</li>
+</ul>
+
+<h2 id="goals">Goals and non-goals</h2>
+<p><strong>Goals:</strong> one library for all five versions, output that other Morphir
+tools accept, clear refusals, and code that runs natively and in WebAssembly.</p>
+<p><strong>Non-goals:</strong> YAML, Ion, document trees, type checking, evaluation, code
+generation, the extension and the CLI. The design leaves space for them but adds no code
+for them.</p>
+
+<h2 id="decisions">Decisions</h2>
+<svg viewBox="0 0 860 250" role="img" aria-labelledby="flow-title" xmlns="http://www.w3.org/2000/svg">
+<title id="flow-title">JSON text goes through the version check to the classic or the version 4 reader. Conversion between the two families is a separate step.</title>
+<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="currentColor"/></marker></defs>
+<g fill="none" stroke="currentColor" stroke-width="1.5">
+<rect x="10" y="95" width="130" height="56" rx="6"/>
+<rect x="200" y="95" width="160" height="56" rx="6"/>
+<rect x="440" y="20" width="190" height="66" rx="6"/>
+<rect x="440" y="164" width="190" height="66" rx="6"/>
+<rect x="700" y="95" width="150" height="56" rx="6"/>
+<path d="M140 123 H196" marker-end="url(#arr)"/>
+<path d="M360 112 L436 62" marker-end="url(#arr)"/>
+<path d="M360 134 L436 188" marker-end="url(#arr)"/>
+<path d="M630 58 L698 106" marker-end="url(#arr)"/>
+<path d="M630 192 L698 140" marker-end="url(#arr)"/>
+<path d="M535 90 V160" stroke-dasharray="5 4" marker-start="url(#arr)" marker-end="url(#arr)"/>
+</g>
+<g fill="currentColor" font-family="system-ui, sans-serif" font-size="14" text-anchor="middle">
+<text x="75" y="128">JSON text</text>
+<text x="280" y="120">Version check</text><text x="280" y="138" font-size="12">before the content</text>
+<text x="535" y="48">Classic family</text><text x="535" y="68" font-size="12">1, 2, 3.0, 3.1</text>
+<text x="535" y="192">Version 4 family</text><text x="535" y="212" font-size="12">4.0</text>
+<text x="775" y="120">JSON text</text><text x="775" y="138" font-size="12">declared version</text>
+<text x="545" y="129" font-size="12" text-anchor="start">convert, on request</text>
+</g>
+</svg>
+
+<h3 id="ir-1">IR-1. Two model families</h3>
+<p>The maintainer approved this decision. The library has a classic model and a version 4
+model. A file value holds one of them and the version that the file declared. The code
+below shows the proposed shape, not final names:</p>
+<pre><code class="language-blood">pub enum Distribution {
+    Classic { version: ClassicVersion, body: classic.Distribution },
+    V4 { body: v4.Distribution },
+}</code></pre>
+<p>The rentals file becomes <code>Classic</code> with version 1. A plain write gives version 1
+again. Nothing changes the version silently.</p>
+<table>
+<thead><tr><th>Alternative</th><th>Used by</th><th>Why not here</th></tr></thead>
+<tbody>
+<tr><td>One model with the version 4 shape</td><td>morphir-scala</td><td>Each read of an
+older file is a conversion. The file cannot always go back out as it came in.</td></tr>
+<tr><td>One model for each version</td><td>morphir-moonbit</td><td>Three copies of almost
+the same classic types and functions.</td></tr>
+<tr><td>Two families</td><td>morphir-dotnet</td><td>Selected. It keeps the file and needs
+one classic implementation.</td></tr>
+</tbody>
+</table>
+<p>Later tools, such as generators, accept version 4 only. A caller converts first. So the
+second family stays in the reader, the writer and the converter.</p>
+
+<h3 id="ir-2">IR-2. One data record for each classic version</h3>
+<p>There is one classic reader and one classic writer. A constant record for each version
+gives them the spelling. No other code tests the version number.</p>
+<table>
+<thead><tr><th>Property</th><th>1</th><th>2</th><th>3.0</th><th>3.1</th></tr></thead>
+<tbody>
+<tr><td>Library tag</td><td><code>library</code></td><td><code>Library</code></td><td><code>Library</code></td><td><code>Library</code></td></tr>
+<tr><td>Specs</td><td>no</td><td>no</td><td>no</td><td>yes</td></tr>
+<tr><td>Type tags</td><td><code>type_alias_definition</code></td><td><code>TypeAliasDefinition</code></td><td>as 2</td><td>as 2</td></tr>
+<tr><td>Value and pattern tags</td><td><code>if_then_else</code></td><td><code>if_then_else</code></td><td><code>IfThenElse</code></td><td>as 3.0</td></tr>
+<tr><td>Literal tags</td><td><code>int_literal</code></td><td><code>WholeNumberLiteral</code></td><td>as 2</td><td>as 2</td></tr>
+<tr><td>Access</td><td><code>["public", x]</code></td><td><code>{"access": "Public", "value": x}</code></td><td>as 2</td><td>as 2</td></tr>
+<tr><td>Module entry</td><td><code>{"name": n, "def": d}</code></td><td><code>[n, d]</code></td><td>as 2</td><td>as 2</td></tr>
+<tr><td>Entry documentation</td><td><code>["text", x]</code></td><td><code>{"doc": "text", "value": x}</code></td><td>as 2</td><td>as 2</td></tr>
+<tr><td>Missing module documentation</td><td>member omitted</td><td><code>"doc": null</code></td><td>as 2</td><td>as 2</td></tr>
+</tbody>
+</table>
+<p>One point is a trap. A version 1 entry can also come without documentation, and then
+<code>["opaque_type_specification", [["a"]]]</code> looks like a documentation pair. The
+reader first tries the pair. If the second item is not a valid entry, it reads the whole
+array as the entry. morphir-elm does the same.</p>
+<p>The alternative was a separate reader for each version. That repeats each correction
+three times.</p>
+
+<h3 id="ir-3">IR-3. Boxed trees with a depth limit</h3>
+<p>Types, patterns and values contain themselves. A child is a <code>std.Box&lt;T&gt;</code>
+or an item of a <code>Vec</code>. Code reads a child with <code>.view()</code>. It does not
+use <code>.get()</code>, because that function copies the subtree.</p>
+<p>A small test program read and wrote nested <code>Apply</code> nodes:</p>
+<table>
+<thead><tr><th>Run</th><th>Passed</th><th>Failed</th></tr></thead>
+<tbody>
+<tr><td>Native</td><td>10,000 levels</td><td>not reached</td></tr>
+<tr><td>WebAssembly, default 1 MiB stack</td><td>1,000 levels</td><td>3,000 levels</td></tr>
+<tr><td>WebAssembly, 8 MiB stack</td><td>10,000 levels</td><td>30,000 levels</td></tr>
+</tbody>
+</table>
+<p>A WebAssembly failure here is a memory trap, not an error that a program can handle.
+So the reader has a limit of 1,000 levels, about 15 times the depth of the large example
+file. It refuses a deeper file with <code>nesting_too_deep</code>. The README tells
+WebAssembly users to build with
+<code>--wasm-stack-size 8388608</code>.</p>
+<p>The first complete reader failed this limit: a native development build used all of an
+8 MiB stack at 380 nested calls. One large function handled every node kind, so each level
+paid for all of them. Now each node kind with children has its own function that is not
+inlined. Task 5.3 measured the result with 19 nested shapes on macOS arm64. The table gives
+the worst shape:</p>
+<table>
+<thead><tr><th>Run</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td>Native, development build, 8 MiB stack</td><td>passes at 1,372 levels</td></tr>
+<tr><td>Native, release build, 8 MiB stack</td><td>passes at 2,560 levels</td></tr>
+<tr><td>WebAssembly, 1,000 levels</td><td>passes with 3 MiB, stops with 2 MiB</td></tr>
+</tbody>
+</table>
+<p>The version 4 text of a classic file has more levels, about double for a very deep file.
+A reader with the default limit can refuse such a file after a conversion. The caller then
+sets a higher limit.</p>
+<p>The alternative was a flat list of nodes with number references. It has no depth
+problem, but each caller must hold the list and can mix the numbers of two trees. The
+measurements do not justify that.</p>
+
+<h3 id="ir-4">IR-4. Attributes, numbers and documentation</h3>
+<ul>
+<li><strong>Classic attributes.</strong> A value or a pattern has an optional type. A type
+node has no attribute, because each known writer puts <code>{}</code> there. The reader
+refuses other data in that position. In a Library each value must have its type; a
+single value that is read alone can have <code>{}</code>.</li>
+<li><strong>Numbers.</strong> Integer and decimal literals keep their digits as text. The
+library gives helper functions that convert to a Blood number and can refuse. Float
+literals are <code>f64</code>.</li>
+<li><strong>Classic documentation.</strong> Entry documentation is text, and empty text
+when it is absent, as in morphir-elm.</li>
+<li><strong>Order.</strong> The writer keeps the order of the input for all lists. It
+refuses a duplicate name in modules, types and values.</li>
+</ul>
+
+<h3 id="json-1">JSON-1. Handwritten reader and writer</h3>
+<p>Blood can derive a JSON codec from a type, but the IR uses tagged arrays, short forms
+and different spellings for one type. The library therefore walks
+<code>std.json.Doc</code> with its own code.</p>
+<ol>
+<li>Parse the text. Refuse input that is not UTF-8, not JSON or too deep.</li>
+<li>Find <code>formatVersion</code> in the root object and check it.</li>
+<li>Select the classic record or the version 4 reader, and read the distribution.</li>
+</ol>
+<p>The first problem stops the read. It gives a code, a JSON Pointer and a message:</p>
+<pre><code class="language-json">{ "code": "invalid_type",
+  "path": "/distribution/3/modules/0/def/1/values/0/1/1/body",
+  "message": "unknown value tag \"loop\" for version 1" }</code></pre>
+<p>Warnings come back with the result. An object with a duplicate member is always refused;
+the general JSON type of Blood would keep only one.</p>
+<p><em>Decided by agents, pending Damian review:</em></p>
+<ul>
+<li>Two codes are new, because the IR specification names none for these problems:
+<code>duplicate_name</code> for two equal names in one list, and
+<code>unsupported_package_version</code> when version 4 output has a package version that
+its JSON form cannot hold.</li>
+<li>Both writers also refuse duplicate names, because a program can build them in
+memory.</li>
+<li>The writer gives compact JSON without line breaks.</li>
+</ul>
+
+<h3 id="json-2">JSON-2. morphir-elm decides the version 1 and 2 spelling</h3>
+<p>The sources disagree about literals in the old versions:</p>
+<table>
+<thead><tr><th>Source</th><th>Version 1 integer</th><th>Version 2 integer</th></tr></thead>
+<tbody>
+<tr><td>morphir-elm (commit <code>02aa36af</code>)</td><td><code>int_literal</code></td><td><code>WholeNumberLiteral</code></td></tr>
+<tr><td>Published JSON Schemas</td><td><code>whole_number_literal</code> or <code>WholeNumberLiteral</code></td><td>the same two</td></tr>
+<tr><td>morphir-dotnet documents</td><td><code>whole_number_literal</code></td><td><code>whole_number_literal</code></td></tr>
+</tbody>
+</table>
+<p>Existing files came from morphir-elm, so its spelling is the output. The rentals
+version 2 file confirms it: it has <code>literal</code> with <code>StringLiteral</code>
+inside. The reader also accepts the schema spellings, but only in versions 1 and 2. In
+the same way it accepts <code>derived_type_specification</code> and writes
+<code>DerivedTypeSpecification</code> in version 1, as morphir-elm does.</p>
+
+<h3 id="conv-1">CONV-1. One conversion for all classic versions</h3>
+<p>A classic conversion changes only the declared version, after a check that the target
+can hold the content. A conversion to version 4 starts from the classic model, so all
+classic versions use the same function. The rentals file goes from version 1 to version 4
+in one call.</p>
+<p>The rules and codes are those of the Python binding, which has the most complete
+written rules for this. There is one difference. In Python the caller must permit the loss
+of input attributes on each upgrade. Here the library compares the attribute with the
+declared type of the input. If they are equal, nothing is lost and there is no warning.
+The downgrade can then restore the attribute. If they differ, there is a warning.</p>
+<p>Some refusals look strict. A version 4 entry without documentation gives
+<code>unsupported_documentation_downgrade</code>, because a classic entry must have text.
+The library refuses and lets the caller add the text.</p>
+<p><em>Decided by agents, pending Damian review:</em></p>
+<ul>
+<li>The path of a conversion problem is a location in the model, for example
+<code>/modules/domain/values/is-active/body</code>. A JSON position would be different in
+each version, and a file built in memory has none.</li>
+<li>Permission to drop source locations also covers those on type nodes. Python always
+refuses them there.</li>
+<li>Each dropped source location gives its own warning. Python gives one summary.</li>
+</ul>
+
+<h3 id="pkg-1">PKG-1. One workspace, a pure library</h3>
+<pre><code>bindings/blood/
+  workspace.blood        # members, Blood 0.0.27
+  README.md
+  morphir_ir/            # the library: no permissions, no C code
+    package.blood
+    names.blood  version.blood  diagnostic.blood
+    classic/  v4/  convert/
+    fixtures/
+  morphir_mck_adapter/   # the kit adapter: standard input and output only
+  morphir_wasm_check/    # the WebAssembly self-test (IR-3)</code></pre>
+<p>The namespace is <code>morphir_ir</code>, not <code>morphir.ir</code>. Blood permits a
+fetched package to declare only namespaces that start with the name of the package.</p>
+<p><code>morphir_wasm_check</code> is a separate package because it exports a C symbol. That
+declaration must not be in the library.</p>
+<p>Another project uses the library as a Git dependency with the folder
+<code>bindings/blood/morphir_ir</code> and a full commit. This change creates no tag. A
+first release needs maintainer approval and a tag format of its own.</p>
+<p>AGENTS.md says that an extension of one language lives in the repository of that
+language. Blood has no Morphir repository, and the maintainer selected this location. The
+task list adds that exception to AGENTS.md.</p>
+<p>The Extism plug-in kit is a separate repository,
+<a href="https://github.com/Eleven19/extism-blood-pdk">Eleven19/extism-blood-pdk</a>. The
+library does not use it. It contains C code, and its users must set
+<code>allow_ffi</code>.</p>
+
+<h3 id="mck-1">MCK-1. The adapter claims only what works</h3>
+<p>The adapter reads one JSON request for each line and writes one JSON answer. It claims
+<code>[3.0.0,3.2.0),[4.0.0,4.1.0)</code>, the <code>json</code> profile, the
+<code>single</code> layout, and each node kind that the library reads.</p>
+<p>The kit uses a reader that knows versions 3 and 4. For such a reader, versions 1 and 2
+are unsupported. The adapter therefore gives the library the claimed version table, and
+the library refuses 1 and 2 there. The default table of the library permits them.</p>
+<ul>
+<li>Runner: the finos/morphir CLI <code>0.4.0-beta.12</code>, pinned in mise. A trial
+install worked on macOS arm64.</li>
+<li>Kit: the one inside that CLI (finos/morphir <code>d3154e9b</code>, 191 cases). Its
+corpus hash is equal to that of commit
+<code>1364e658cfbd237e7d47eb1f7f7a7c943d609e87</code>, which this design named first, so the
+task fetches nothing. <em>Decided by agents, pending Damian review.</em></li>
+<li>Result: 688 checks pass, none fails and 462 are skipped. The skips are YAML, Ion,
+document trees and 4 checks that the kit marks as pending.</li>
+<li>The adapter does not send the warning <code>format_version_not_first</code>, because the
+IR specification gives that check to a linter. It answers <code>version_mismatch</code> when
+a file has a different major version than the kit asked for.</li>
+<li>Baseline: <code>allowed-failing.json</code> starts empty and stays empty.</li>
+</ul>
+<p>The kit is test data, not a library dependency, so the rule for published crates does
+not apply. Versions 1 and 2 use the two rentals files of morphir-elm, copied with their
+origin, and small handwritten files for the nodes that rentals does not contain.</p>
+
+<h3 id="ci-1">CI-1. One path-scoped Linux job</h3>
+<p>The <code>changes</code> job in <code>ci.yml</code> gets a <code>blood</code> output.
+It is true for changes in <code>bindings/blood/</code>, the Blood mise files and the
+workflows. One <code>blood</code> job runs the check and lint, tests, the WebAssembly check
+and the kit. <code>ci-ok</code> needs it.</p>
+<ul>
+<li>One job is enough: the steps use the same tools and the same build.</li>
+<li>Linux only: the library has no platform code. macOS and Windows runners are scarce,
+and Blood has no build for Intel macOS.</li>
+<li>Tools come from <code>MISE_ENV=blood</code>, so other jobs do not download them. The
+Blood archive is 145 MB; the mise cache holds it.</li>
+<li>The WebAssembly step needs <code>clang</code> and <code>wasm-ld</code> of one LLVM
+major version. A mismatch gave <code>Invalid summary version 14</code> in a local test.
+The runner image has version 18 of both.</li>
+<li>There is no format check. Blood 0.0.27 has no format command.</li>
+<li>Time: in an Ubuntu 24.04 arm64 container with cold Blood caches, the tool install took
+12 seconds and the four steps 18 seconds. The time on a GitHub runner is not measured
+yet.</li>
+</ul>
+<p>The build-master review kept this plan. The job covers a risk that no other job covers,
+runs only for changes that can break the binding, and does not add a scarce runner.</p>
+
+<h2 id="risks">Risks and trade-offs</h2>
+<table>
+<thead><tr><th>Risk</th><th>Mitigation</th></tr></thead>
+<tbody>
+<tr><td>Blood changes its language before 1.0.</td><td>Pin 0.0.27 in the workspace and in
+mise. Move the pin in a separate pull request. Use few language features.</td></tr>
+<tr><td>Blood stops, or an important defect stays open.</td><td>The binding is in its own
+folder and no other code uses it. Remove the folder and the CI job.</td></tr>
+<tr><td>No other tool writes versions 1 and 2 today, so their evidence is
+thin.</td><td>Compare with golden files of morphir-elm and with its source at a fixed
+commit. State this limit in the README.</td></tr>
+<tr><td>A deep file stops a WebAssembly module.</td><td>Depth limit, documented stack size
+and a test at the limit (<a href="#ir-3">IR-3</a>).</td></tr>
+<tr><td>The kit changes in finos/morphir.</td><td>The pinned CLI contains the kit. Move the
+pin on purpose and record the result.</td></tr>
+<tr><td>The version 4 reader follows a draft that can change.</td><td>Read
+<code>4.0.0</code> as the pinned kit defines it. Refuse later minor versions.</td></tr>
+</tbody>
+</table>
+
+<h2 id="migration">Migration plan</h2>
+<p>The change only adds files. It lands in one or more pull requests in the order of
+<a href="tasks.md">tasks.md</a>; each one leaves <code>main</code> green. To go back,
+remove <code>bindings/blood/</code>, the Blood mise files and the CI job. No released
+extension depends on them.</p>
+
+<h2 id="open-questions">Open questions</h2>
+<ul>
+<li>Which tag format does a first library release use? This change creates no release.</li>
+<li>Does the version 3 format include <code>Bundle</code>? The kit marks that case as
+pending. The library refuses the tag until finos/morphir decides.</li>
+</ul>
+
+</main>
+</body>
+</html>
