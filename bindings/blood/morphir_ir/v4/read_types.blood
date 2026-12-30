@@ -1,0 +1,362 @@
+/// The JSON reader for types, type specifications, type definitions and annotations.
+///
+/// Each node has one canonical form. The reader also accepts the short forms and the older
+/// spellings of the IR specification; an older spelling gives the warning `legacy_spelling`.
+namespace morphir_ir.v4
+
+// Types, patterns and values can be nested in 1,000 levels, so the functions between two levels must
+// have small stack frames. Each kind of node with children has its own function, and a child moves
+// in a `Box`. One function with all kinds needs five times the stack. `blood:wasm` checks the depth.
+
+pub fn read_type(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Type fails { morphir_ir.Refusal } {
+    if n.is_array() { return Type { node: .Tuple { elements: read_types(mut r, n)? } } }
+    if !n.is_object() { return read_short_type(r, n)? }
+    let .Some(f) = sole(n, Around {}) else { fail not_a_wrapper(r, n, Around {}) }
+    if !is_type_key(f.key_str()) { fail unknown(r, "type", f.key_str()) }
+    let mark = r.enter(f.key_str())
+    let out = read_wrapped_type(mut r, f.value, f.key_str())?
+    r.leave(mark)
+    out
+}
+
+@inline(never)
+priv fn read_short_type(r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Type fails { morphir_ir.Refusal } {
+    let .Some(text) = n.as_str() else { fail r.refuse(.InvalidType, "expected a type, found ${morphir_ir.codec.describe(n)}") }
+    if is_fqname(text) { return Type { node: .Reference { name: fqname_of(r, text)?, args: [] } } }
+    Type { node: .Variable { name: name_of(r, text)? } }
+}
+
+priv fn is_type_key(key: str) -> bool {
+    match key {
+        "Variable" | "Reference" | "Tuple" | "Record" | "ExtensibleRecord" | "Function" | "Unit" => true,
+        _ => false,
+    }
+}
+
+/// Reads the payload of the wrapper `key`, for which [[is_type_key]] is true.
+priv fn read_wrapped_type(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, key: str) -> Type fails { morphir_ir.Refusal } {
+    match key {
+        "Reference" => read_reference(mut r, n)?,
+        "Tuple" => read_tuple_type(mut r, n)?,
+        "Record" => read_record_type(mut r, n)?,
+        "ExtensibleRecord" => read_extensible_record(mut r, n)?,
+        "Function" => read_function(mut r, n)?,
+        _ => read_leaf_type(mut r, n, key)?,
+    }
+}
+
+@inline(never)
+priv fn read_leaf_type(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, key: str) -> Type fails { morphir_ir.Refusal } {
+    if key == "Unit" {
+        payload(mut r, n, [], [])?
+        return Type { attributes: type_attributes(mut r, n)?, node: .Unit }
+    }
+    if !n.is_object() { return Type { node: .Variable { name: read_name(mut r, n)? } } }
+    payload(mut r, n, ["name"], [])?
+    Type { attributes: type_attributes(mut r, n)?, node: .Variable { name: r.at(n, "name", read_name)? } }
+}
+
+@inline(never)
+priv fn read_tuple_type(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Type fails { morphir_ir.Refusal } {
+    if !n.is_object() { return Type { node: .Tuple { elements: read_types(mut r, n)? } } }
+    payload(mut r, n, ["elements"], [])?
+    let attributes = type_attributes(mut r, n)?
+    let elements = r.at(n, "elements", read_types)?
+    Type { attributes, node: .Tuple { elements } }
+}
+
+@inline(never)
+priv fn read_record_type(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Type fails { morphir_ir.Refusal } {
+    r.object(n)?
+    if !has_fields_member(n) {
+        r.warn(.LegacySpelling, "fields directly in \"Record\" are an older spelling; write {\"fields\": {...}}")
+        return Type { node: .Record { fields: read_fields(mut r, n)? } }
+    }
+    payload(mut r, n, ["fields"], [])?
+    let attributes = type_attributes(mut r, n)?
+    let fields = r.at(n, "fields", read_fields)?
+    Type { attributes, node: .Record { fields } }
+}
+
+@inline(never)
+priv fn read_extensible_record(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Type fails { morphir_ir.Refusal } {
+    payload(mut r, n, ["variable", "fields"], [])?
+    let attributes = type_attributes(mut r, n)?
+    let variable = r.at(n, "variable", read_name)?
+    let fields = r.at(n, "fields", read_fields)?
+    Type { attributes, node: .ExtensibleRecord { variable, fields } }
+}
+
+/// Reads the type in the member `key`.
+priv fn child_type(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, key: str) -> Box<Type> fails { morphir_ir.Refusal } {
+    let .Some(v) = n.get(key) else { fail r.refuse(.MissingMember, "missing member \"${key}\"") }
+    let mark = r.enter(key)
+    let out = Box.new(read_type(mut r, v)?)
+    r.leave(mark)
+    out
+}
+
+/// True for `{"fields": ...}` with or without attributes. Other members are the fields of the
+/// older spelling, where a field can have the name `fields`.
+priv fn has_fields_member(n: std.json.DocNode) -> bool {
+    if n.get("fields") is .None { return false }
+    n.len() == 1 || (n.len() == 2 && (n.get("attributes") is .Some(_) || n.get("attrs") is .Some(_)))
+}
+
+@inline(never)
+priv fn read_reference(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Type fails { morphir_ir.Refusal } {
+    if n.is_array() {
+        if n.len() == 0 { fail r.refuse(.MissingMember, "a Reference array starts with a fully qualified name") }
+        let name = r.nth(n, 0, read_fqname)?
+        let args: Vec<Type> = []
+        for i in 1..n.len() { args.push(r.nth(n, i, read_type)?) }
+        return Type { node: .Reference { name, args } }
+    }
+    if !n.is_object() { return Type { node: .Reference { name: read_fqname(mut r, n)?, args: [] } } }
+    payload(mut r, n, ["fqname"], ["args"])?
+    let attributes = type_attributes(mut r, n)?
+    let name = r.at(n, "fqname", read_fqname)?
+    let args: Vec<Type> = if n.get("args") is .None { [] } else { r.at(n, "args", read_types)? }
+    Type { attributes, node: .Reference { name, args } }
+}
+
+/// The parameter has two older spellings: `argumentType` and `arg`.
+@inline(never)
+priv fn read_function(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Type fails { morphir_ir.Refusal } {
+    payload(mut r, n, [], ["parameterType", "argumentType", "arg", "returnType", "result"])?
+    let attributes = type_attributes(mut r, n)?
+    let parameter: str = "arg"
+    if n.get("arg") is .Some(_) {
+        if n.get("parameterType") is .Some(_) { fail both_spellings(mut r, "parameterType", "arg") }
+        if n.get("argumentType") is .Some(_) { fail both_spellings(mut r, "argumentType", "arg") }
+        older_spelling(mut r, "parameterType", "arg")
+    } else {
+        parameter = spelling(mut r, n, "parameterType", "argumentType")?
+    }
+    let returned = spelling(mut r, n, "returnType", "result")?
+    let first = child_type(mut r, n, parameter)?
+    let result = child_type(mut r, n, returned)?
+    Type { attributes, node: .Function { parameter: first, result } }
+}
+
+priv fn read_types(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Vec<Type> fails { morphir_ir.Refusal } {
+    r.items(n, read_type)?
+}
+
+priv fn optional_type(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, key: str) -> Option<Type> fails { morphir_ir.Refusal } {
+    if n.get(key) is .None { return .None }
+    .Some(r.at(n, key, read_type)?)
+}
+
+priv fn read_fields(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Vec<NamedType> fails { morphir_ir.Refusal } {
+    read_map(mut r, n) { c, name, v => NamedType { name: name.clone(), tpe: read_type(mut c, v)? } }?
+}
+
+/// `[[name, type], ...]`.
+priv fn read_typed_pairs(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Vec<NamedType> fails { morphir_ir.Refusal } {
+    read_pairs(mut r, n) { c, name, v => NamedType { name: name.clone(), tpe: read_type(mut c, v)? } }?
+}
+
+// Specifications and definitions --------------------------------------------------------------
+
+/// `{name: [[parameter, type], ...]}`, or an array of pairs.
+priv fn read_constructors(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Vec<Constructor> fails { morphir_ir.Refusal } {
+    if n.is_array() {
+        return read_pairs(mut r, n) { c, name, v => Constructor { name: name.clone(), args: read_typed_pairs(mut c, v)? } }?
+    }
+    read_map(mut r, n) { c, name, v => Constructor { name: name.clone(), args: read_typed_pairs(mut c, v)? } }?
+}
+
+/// Checks a tagged array such as `["TypeAliasDefinition", params, type]`, and gives its tag. The
+/// caller gives a count of 0 for a tag that it does not know.
+priv fn tagged(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, what: str, count: str -> u64) -> str fails { morphir_ir.Refusal } {
+    if n.len() == 0 { fail r.refuse(.UnknownNode, "expected a ${what}, found an empty array") }
+    let tag = r.nth(n, 0) { c, v => c.text(v)? }?
+    let wanted = count(tag)
+    if wanted == 0 {
+        fail r.nth(n, 0) { c, _ => unknown(c, what, tag) }?
+    }
+    if n.len() != wanted { fail r.refuse(.InvalidType, "${tag} must have ${wanted} items, found ${n.len()}") }
+    tag
+}
+
+pub fn read_type_specification(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> TypeSpecification fails { morphir_ir.Refusal } {
+    read_type_specification_in(mut r, n, Around {})?
+}
+
+priv fn read_type_specification_in(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, around: Around) -> TypeSpecification fails { morphir_ir.Refusal } {
+    if n.is_array() { return TypeSpecification { node: read_specification_array(mut r, n)? } }
+    r.object(n)?
+    let .Some(f) = sole(n, around) else { fail not_a_wrapper(r, n, around) }
+    let key = f.key_str()
+    match key {
+        "OpaqueTypeSpecification" | "TypeAliasSpecification" | "CustomTypeSpecification" | "DerivedTypeSpecification" =>
+            r.at(n, key) { c, v => read_specification_payload(mut c, v, key)? }?,
+        _ => fail unknown(r, "type specification", key),
+    }
+}
+
+priv fn read_specification_payload(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, key: str) -> TypeSpecification fails { morphir_ir.Refusal } {
+    match key {
+        "OpaqueTypeSpecification" => r.members(n, [], ["annotations", "typeParams"])?,
+        "TypeAliasSpecification" => r.members(n, ["typeParams", "typeExp"], ["annotations"])?,
+        "CustomTypeSpecification" => r.members(n, ["typeParams", "constructors"], ["annotations"])?,
+        _ => r.members(n, ["typeParams", "baseType", "fromBaseType", "toBaseType"], ["annotations"])?,
+    }
+    let annotations = optional_annotations(mut r, n)?
+    let params: Vec<morphir_ir.Name> = if n.get("typeParams") is .None { [] } else { r.at(n, "typeParams", read_names)? }
+    let node: TypeSpecificationNode = match key {
+        "OpaqueTypeSpecification" => .Opaque { params },
+        "TypeAliasSpecification" => .Alias { params, tpe: r.at(n, "typeExp", read_type)? },
+        "CustomTypeSpecification" => .Custom { params, constructors: r.at(n, "constructors", read_constructors)? },
+        _ => {
+            let (base, from_base, to_base) = read_derivation(mut r, n)?
+            .Derived { params, base, from_base, to_base }
+        }
+    }
+    TypeSpecification { annotations, node }
+}
+
+priv fn read_derivation(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> (Type, morphir_ir.FQName, morphir_ir.FQName) fails { morphir_ir.Refusal } {
+    let base = r.at(n, "baseType", read_type)?
+    let from_base = r.at(n, "fromBaseType", read_fqname)?
+    let to_base = r.at(n, "toBaseType", read_fqname)?
+    (base, from_base, to_base)
+}
+
+priv fn read_specification_array(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> TypeSpecificationNode fails { morphir_ir.Refusal } {
+    let tag = tagged(mut r, n, "type specification") { t =>
+        match t {
+            "OpaqueTypeSpecification" => 2,
+            "TypeAliasSpecification" | "CustomTypeSpecification" | "DerivedTypeSpecification" => 3,
+            _ => 0,
+        }
+    }?
+    let params = r.nth(n, 1, read_names)?
+    match tag {
+        "OpaqueTypeSpecification" => .Opaque { params },
+        "TypeAliasSpecification" => .Alias { params, tpe: r.nth(n, 2, read_type)? },
+        "CustomTypeSpecification" => .Custom { params, constructors: r.nth(n, 2, read_constructors)? },
+        _ => {
+            let (base, from_base, to_base) = r.nth(n, 2) { c, v =>
+                c.members(v, ["baseType", "fromBaseType", "toBaseType"], [])?
+                read_derivation(mut c, v)?
+            }?
+            .Derived { params, base, from_base, to_base }
+        }
+    }
+}
+
+pub fn read_type_definition(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> TypeDefinition fails { morphir_ir.Refusal } {
+    read_type_definition_in(mut r, n, Around {})?
+}
+
+priv fn read_type_definition_in(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, around: Around) -> TypeDefinition fails { morphir_ir.Refusal } {
+    if n.is_array() { return read_definition_array(mut r, n)? }
+    r.object(n)?
+    let .Some(f) = sole(n, around) else { fail not_a_wrapper(r, n, around) }
+    let key = f.key_str()
+    match key {
+        "TypeAliasDefinition" => r.at(n, key) { c, v =>
+            c.members(v, ["typeParams", "typeExp"], [])?
+            .Alias { params: c.at(v, "typeParams", read_names)?, tpe: c.at(v, "typeExp", read_type)? }
+        }?,
+        "CustomTypeDefinition" => r.at(n, key) { c, v =>
+            c.members(v, ["typeParams", "constructors"], ["access"])?
+            let params = c.at(v, "typeParams", read_names)?
+            let access: morphir_ir.Access = if v.get("access") is .None { .Public } else { c.at(v, "access") { d, x => read_access(d, x)? }? }
+            .Custom { params, access, constructors: c.at(v, "constructors", read_constructors)? }
+        }?,
+        "IncompleteTypeDefinition" => r.at(n, key) { c, v =>
+            c.members(v, ["typeParams", "incompleteness"], ["partialTypeExp"])?
+            .Incomplete {
+                params: c.at(v, "typeParams", read_names)?
+                incompleteness: c.at(v, "incompleteness", read_incompleteness)?
+                partial: optional_type(mut c, v, "partialTypeExp")?
+            }
+        }?,
+        _ => fail unknown(r, "type definition", key),
+    }
+}
+
+priv fn read_definition_array(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> TypeDefinition fails { morphir_ir.Refusal } {
+    let tag = tagged(mut r, n, "type definition") { t =>
+        match t { "TypeAliasDefinition" | "CustomTypeDefinition" => 3, _ => 0 }
+    }?
+    let params = r.nth(n, 1, read_names)?
+    if tag == "TypeAliasDefinition" { return .Alias { params, tpe: r.nth(n, 2, read_type)? } }
+    let (access, constructors) = r.nth(n, 2) { c, v =>
+        controlled(mut c, v) { d, x, _, access => (access, read_constructors(mut d, x)?) }?
+    }?
+    .Custom { params, access, constructors }
+}
+
+pub fn read_incompleteness(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Incompleteness fails { morphir_ir.Refusal } {
+    r.object(n)?
+    let .Some(f) = sole(n, Around {}) else { fail not_a_wrapper(r, n, Around {}) }
+    let key = f.key_str()
+    match key {
+        "Draft" => r.at(n, key) { c, v =>
+            c.members(v, [], [])?
+            .Draft
+        }?,
+        "Hole" => r.at(n, key) { c, v =>
+            c.members(v, ["reason"], ["partialBody"])?
+            .Hole { reason: c.at(v, "reason", read_hole_reason)?, partial: optional_type(mut c, v, "partialBody")? }
+        }?,
+        _ => fail unknown(r, "incompleteness", key),
+    }
+}
+
+pub fn read_hole_reason(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> HoleReason fails { morphir_ir.Refusal } {
+    r.object(n)?
+    let .Some(f) = sole(n, Around {}) else { fail not_a_wrapper(r, n, Around {}) }
+    let key = f.key_str()
+    match key {
+        "UnresolvedReference" => r.at(n, key) { c, v =>
+            c.members(v, ["target"], [])?
+            .UnresolvedReference { target: c.at(v, "target", read_fqname)? }
+        }?,
+        "DeletedDuringRefactor" => r.at(n, key) { c, v =>
+            c.members(v, ["tx-id"], [])?
+            .DeletedDuringRefactor { transaction: c.at(v, "tx-id") { d, x => d.text(x)? }? }
+        }?,
+        "TypeMismatch" => r.at(n, key) { c, v =>
+            c.members(v, ["expected", "found"], [])?
+            .TypeMismatch { expected: c.at(v, "expected") { d, x => d.text(x)? }?, found: c.at(v, "found") { d, x => d.text(x)? }? }
+        }?,
+        _ => fail unknown(r, "reason", key),
+    }
+}
+
+// Annotations ---------------------------------------------------------------------------------
+
+priv fn optional_annotations(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Vec<Annotation> fails { morphir_ir.Refusal } {
+    if n.get("annotations") is .None { return [] }
+    r.at(n, "annotations") { c, v => c.items(v, read_annotation)? }?
+}
+
+pub fn read_annotation(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Annotation fails { morphir_ir.Refusal } {
+    if n.as_str() is .Some(text) {
+        // The text starts after the first colon behind the local name.
+        let hash = text.find("#") catch { std.NotFound { .. } => { fail r.refuse(.InvalidFqname, "expected a name such as \"package:module#name\"") } }
+        let colon: Option<u64> = try text[hash..].find(":")
+        if colon is .Some(offset) {
+            let end = hash + offset
+            return .Compact { name: fqname_of(r, text[..end])?, text: .Some(text[end + 1..].clone()) }
+        }
+        return .Compact { name: fqname_of(r, text)?, text: .None }
+    }
+    r.members(n, ["name"], ["arguments"])?
+    let name = r.at(n, "name", read_fqname)?
+    if n.get("arguments") is .None { return .Structured { name, args: [] } }
+    .Structured { name, args: r.at(n, "arguments") { c, v => c.items(v, read_annotation_argument)? }? }
+}
+
+/// An object with exactly `name` and `value` is a named argument. No value has these members.
+priv fn read_annotation_argument(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> AnnotationArgument fails { morphir_ir.Refusal } {
+    if n.is_object() && n.len() == 2 && n.get("name") is .Some(_) && n.get("value") is .Some(_) {
+        return AnnotationArgument { name: .Some(r.at(n, "name", read_name)?), value: r.at(n, "value", read_value)? }
+    }
+    AnnotationArgument { value: read_value(mut r, n)? }
+}

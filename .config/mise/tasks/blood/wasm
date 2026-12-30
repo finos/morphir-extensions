@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+#MISE description="Build the library for WebAssembly and run its self-test in Node"
+# Blood needs clang and wasm-ld of the same LLVM major version. Set BLOOD_CC and BLOOD_WASM_LD,
+# or install them: `brew install llvm@22 lld@22`, or `apt-get install clang-18 lld-18`.
+. "$(dirname "$0")/_env.sh"
+if [ -z "${BLOOD_CC:-}" ] && [ -z "${BLOOD_WASM_LD:-}" ]; then
+    for v in 23 22 21 20 19 18; do
+        for pair in "clang-$v wasm-ld-$v" "/opt/homebrew/opt/llvm@$v/bin/clang /opt/homebrew/opt/lld@$v/bin/wasm-ld"; do
+            read -r cc ld <<<"$pair"
+            if command -v "$cc" >/dev/null 2>&1 && command -v "$ld" >/dev/null 2>&1; then
+                BLOOD_CC="$(command -v "$cc")"
+                BLOOD_WASM_LD="$(command -v "$ld")"
+                export BLOOD_CC BLOOD_WASM_LD
+                break 2
+            fi
+        done
+    done
+fi
+if [ -z "${BLOOD_CC:-}" ] || [ -z "${BLOOD_WASM_LD:-}" ]; then
+    echo "clang and wasm-ld of the same LLVM version are necessary. See .config/mise/tasks/blood/wasm." >&2
+    exit 1
+fi
+echo "clang: $BLOOD_CC, wasm-ld: $BLOOD_WASM_LD"
+out="$(git rev-parse --show-toplevel)/.morphir/out/blood"
+mkdir -p "$out"
+blood build morphir_wasm_check --target wasm32-unknown-unknown --emit cdylib \
+    --wasm-stack-size "${WASM_STACK_SIZE:-8388608}" -o "$out/morphir-wasm-check.wasm"
+node morphir_wasm_check/run.mjs "$out/morphir-wasm-check.wasm"

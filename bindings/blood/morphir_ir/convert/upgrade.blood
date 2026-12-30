@@ -1,0 +1,348 @@
+/// The conversion from the classic model to the version 4 model.
+///
+/// It never fails. The type of a classic value becomes the inferred type of the version 4 value.
+/// The [[morphir_ir.codec.Reader]] holds the location in the model and collects the warnings.
+namespace morphir_ir.convert
+
+pub fn upgrade(mut r: morphir_ir.codec.Reader, d: morphir_ir.classic.Distribution) -> morphir_ir.v4.Distribution {
+    match d {
+        .Library { package, dependencies, modules } => morphir_ir.v4.Distribution {
+            package: package.clone()
+            contents: .Library { dependencies: up_dependencies(dependencies), modules: up_modules(mut r, modules) }
+        },
+        .Specs { package, dependencies, modules } => morphir_ir.v4.Distribution {
+            package: package.clone()
+            contents: .Specs { dependencies: up_dependencies(dependencies), modules: up_module_specifications(modules) }
+        },
+    }
+}
+
+// Types ---------------------------------------------------------------------------------------
+
+priv fn up_type(t: morphir_ir.classic.Type) -> morphir_ir.v4.Type {
+    let node: morphir_ir.v4.TypeNode = match t {
+        .Variable { name } => .Variable { name: name.clone() },
+        .Reference { name, args } => .Reference { name: name.clone(), args: up_types(args) },
+        .Tuple { elements } => .Tuple { elements: up_types(elements) },
+        .Record { fields } => .Record { fields: up_named_types(fields) },
+        .ExtensibleRecord { variable, fields } => .ExtensibleRecord { variable: variable.clone(), fields: up_named_types(fields) },
+        .Function { argument, result } => .Function { parameter: Box.new(up_type(argument.view())), result: Box.new(up_type(result.view())) },
+        .Unit => .Unit,
+    }
+    morphir_ir.v4.Type { node }
+}
+
+priv fn up_types(items: Vec<morphir_ir.classic.Type>) -> Vec<morphir_ir.v4.Type> {
+    let out: Vec<morphir_ir.v4.Type> = []
+    for t in items { out.push(up_type(t)) }
+    out
+}
+
+priv fn up_named_types(items: Vec<morphir_ir.classic.NamedType>) -> Vec<morphir_ir.v4.NamedType> {
+    let out: Vec<morphir_ir.v4.NamedType> = []
+    for t in items { out.push(morphir_ir.v4.NamedType { name: t.name.clone(), tpe: up_type(t.tpe) }) }
+    out
+}
+
+priv fn up_constructors(items: Vec<morphir_ir.classic.Constructor>) -> Vec<morphir_ir.v4.Constructor> {
+    let out: Vec<morphir_ir.v4.Constructor> = []
+    for k in items { out.push(morphir_ir.v4.Constructor { name: k.name.clone(), args: up_named_types(k.args) }) }
+    out
+}
+
+priv fn up_type_specification(s: morphir_ir.classic.TypeSpecification) -> morphir_ir.v4.TypeSpecification {
+    let node: morphir_ir.v4.TypeSpecificationNode = match s {
+        .Alias { params, tpe } => .Alias { params: params.clone(), tpe: up_type(tpe) },
+        .Opaque { params } => .Opaque { params: params.clone() },
+        .Custom { params, constructors } => .Custom { params: params.clone(), constructors: up_constructors(constructors) },
+        .Derived { params, base, from_base, to_base } => .Derived {
+            params: params.clone()
+            base: up_type(base)
+            from_base: from_base.clone()
+            to_base: to_base.clone()
+        },
+    }
+    morphir_ir.v4.TypeSpecification { node }
+}
+
+priv fn up_type_definition(d: morphir_ir.classic.TypeDefinition) -> morphir_ir.v4.TypeDefinition {
+    match d {
+        .Alias { params, tpe } => .Alias { params: params.clone(), tpe: up_type(tpe) },
+        .Custom { params, access, constructors } => .Custom { params: params.clone(), access: access, constructors: up_constructors(constructors) },
+    }
+}
+
+// Patterns and values -------------------------------------------------------------------------
+
+priv fn up_literal(l: morphir_ir.classic.Literal) -> morphir_ir.v4.Literal {
+    match l {
+        .Bool { value } => .Bool { value: value },
+        .Char { value } => .Char { value: value },
+        .Text { value } => .Text { value: value.clone() },
+        .WholeNumber { value } => .Integer { value: value.clone() },
+        .Float { value } => .Float { value: value },
+        .Decimal { value } => .Decimal { value: value.clone() },
+    }
+}
+
+priv fn up_attributes(tpe: Option<morphir_ir.classic.Type>) -> morphir_ir.v4.ValueAttributes {
+    match tpe {
+        .Some(t) => morphir_ir.v4.ValueAttributes { inferred_type: .Some(up_type(t)) },
+        .None => morphir_ir.v4.ValueAttributes {},
+    }
+}
+
+priv fn up_pattern(p: morphir_ir.classic.Pattern) -> morphir_ir.v4.Pattern {
+    let node: morphir_ir.v4.PatternNode = match p.node {
+        .Wildcard => .Wildcard,
+        .As { pattern, name } => .As { pattern: Box.new(up_pattern(pattern.view())), name: name.clone() },
+        .Tuple { elements } => .Tuple { elements: up_patterns(elements) },
+        .Constructor { name, args } => .Constructor { name: name.clone(), args: up_patterns(args) },
+        .EmptyList => .EmptyList,
+        .HeadTail { head, tail } => .HeadTail { head: Box.new(up_pattern(head.view())), tail: Box.new(up_pattern(tail.view())) },
+        .Literal { literal } => .Literal { literal: up_literal(literal) },
+        .Unit => .Unit,
+    }
+    morphir_ir.v4.Pattern { attributes: up_attributes(p.tpe), node }
+}
+
+priv fn up_patterns(items: Vec<morphir_ir.classic.Pattern>) -> Vec<morphir_ir.v4.Pattern> {
+    let out: Vec<morphir_ir.v4.Pattern> = []
+    for p in items { out.push(up_pattern(p)) }
+    out
+}
+
+// A value can be nested in many levels, so the functions between two levels must have small stack
+// frames. Each kind of node with children has its own function, and a value moves in a `Box`.
+priv fn up_value(mut r: morphir_ir.codec.Reader, v: morphir_ir.classic.Value) -> Box<morphir_ir.v4.Value> {
+    let node: morphir_ir.v4.ValueNode = match v.node {
+        .Literal { literal } => .Literal { literal: up_literal(literal) },
+        .Constructor { name } => .Constructor { name: name.clone() },
+        .Tuple { elements } => return up_tuple(mut r, v.tpe, elements),
+        .List { items } => return up_list(mut r, v.tpe, items),
+        .Record { fields } => return up_record(mut r, v.tpe, fields),
+        .Variable { name } => .Variable { name: name.clone() },
+        .Reference { name } => .Reference { name: name.clone() },
+        .Field { record, name } => return up_field(mut r, v.tpe, record, name),
+        .FieldFunction { name } => .FieldFunction { name: name.clone() },
+        .Apply { function, argument } => return up_apply(mut r, v.tpe, function, argument),
+        .Lambda { pattern, body } => return up_lambda(mut r, v.tpe, pattern, body),
+        .LetDefinition { name, definition, body } => return up_let_definition(mut r, v.tpe, name, definition, body),
+        .LetRecursion { definitions, body } => return up_let_recursion(mut r, v.tpe, definitions, body),
+        .Destructure { pattern, value, body } => return up_destructure(mut r, v.tpe, pattern, value, body),
+        .IfThenElse { condition, then_branch, else_branch } => return up_if_then_else(mut r, v.tpe, condition, then_branch, else_branch),
+        .PatternMatch { value, cases } => return up_pattern_match(mut r, v.tpe, value, cases),
+        .UpdateRecord { record, fields } => return up_update_record(mut r, v.tpe, record, fields),
+        .Unit => .Unit,
+    }
+    Box.new(morphir_ir.v4.Value { attributes: up_attributes(v.tpe), node })
+}
+
+@inline(never)
+priv fn up_tuple(mut r: morphir_ir.codec.Reader, tpe: Option<morphir_ir.classic.Type>, elements: Vec<morphir_ir.classic.Value>) -> Box<morphir_ir.v4.Value> {
+    let node: morphir_ir.v4.ValueNode = .Tuple { elements: up_values(mut r, "elements", elements) }
+    Box.new(morphir_ir.v4.Value { attributes: up_attributes(tpe), node })
+}
+
+@inline(never)
+priv fn up_list(mut r: morphir_ir.codec.Reader, tpe: Option<morphir_ir.classic.Type>, items: Vec<morphir_ir.classic.Value>) -> Box<morphir_ir.v4.Value> {
+    let node: morphir_ir.v4.ValueNode = .List { items: up_values(mut r, "items", items) }
+    Box.new(morphir_ir.v4.Value { attributes: up_attributes(tpe), node })
+}
+
+@inline(never)
+priv fn up_record(mut r: morphir_ir.codec.Reader, tpe: Option<morphir_ir.classic.Type>, fields: Vec<morphir_ir.classic.NamedValue>) -> Box<morphir_ir.v4.Value> {
+    let node: morphir_ir.v4.ValueNode = .Record { fields: up_fields(mut r, fields) }
+    Box.new(morphir_ir.v4.Value { attributes: up_attributes(tpe), node })
+}
+
+@inline(never)
+priv fn up_field(mut r: morphir_ir.codec.Reader, tpe: Option<morphir_ir.classic.Type>, record: Box<morphir_ir.classic.Value>, name: morphir_ir.Name) -> Box<morphir_ir.v4.Value> {
+    let node: morphir_ir.v4.ValueNode = .Field { target: up_child(mut r, "target", record.view()), name: name.clone() }
+    Box.new(morphir_ir.v4.Value { attributes: up_attributes(tpe), node })
+}
+
+@inline(never)
+priv fn up_apply(mut r: morphir_ir.codec.Reader, tpe: Option<morphir_ir.classic.Type>, function: Box<morphir_ir.classic.Value>, argument: Box<morphir_ir.classic.Value>) -> Box<morphir_ir.v4.Value> {
+    let node: morphir_ir.v4.ValueNode = .Apply {
+        function: up_child(mut r, "function", function.view())
+        argument: up_child(mut r, "argument", argument.view())
+    }
+    Box.new(morphir_ir.v4.Value { attributes: up_attributes(tpe), node })
+}
+
+@inline(never)
+priv fn up_lambda(mut r: morphir_ir.codec.Reader, tpe: Option<morphir_ir.classic.Type>, pattern: morphir_ir.classic.Pattern, body: Box<morphir_ir.classic.Value>) -> Box<morphir_ir.v4.Value> {
+    let node: morphir_ir.v4.ValueNode = .Lambda { pattern: up_pattern(pattern), body: up_child(mut r, "body", body.view()) }
+    Box.new(morphir_ir.v4.Value { attributes: up_attributes(tpe), node })
+}
+
+@inline(never)
+priv fn up_let_definition(mut r: morphir_ir.codec.Reader, tpe: Option<morphir_ir.classic.Type>, name: morphir_ir.Name, definition: Box<morphir_ir.classic.ValueDefinition>, body: Box<morphir_ir.classic.Value>) -> Box<morphir_ir.v4.Value> {
+    let mark = r.enter("definition")
+    let converted = up_value_definition(mut r, definition.view())
+    r.leave(mark)
+    let node: morphir_ir.v4.ValueNode = .LetDefinition { name: name.clone(), definition: Box.new(converted), body: up_child(mut r, "body", body.view()) }
+    Box.new(morphir_ir.v4.Value { attributes: up_attributes(tpe), node })
+}
+
+@inline(never)
+priv fn up_let_recursion(mut r: morphir_ir.codec.Reader, tpe: Option<morphir_ir.classic.Type>, definitions: Vec<morphir_ir.classic.NamedDefinition>, body: Box<morphir_ir.classic.Value>) -> Box<morphir_ir.v4.Value> {
+    let converted: Vec<morphir_ir.v4.NamedDefinition> = []
+    let mark = r.enter("definitions")
+    for d in definitions {
+        let item = r.enter(d.name.text())
+        converted.push(morphir_ir.v4.NamedDefinition { name: d.name.clone(), definition: up_value_definition(mut r, d.definition) })
+        r.leave(item)
+    }
+    r.leave(mark)
+    let node: morphir_ir.v4.ValueNode = .LetRecursion { definitions: converted, body: up_child(mut r, "body", body.view()) }
+    Box.new(morphir_ir.v4.Value { attributes: up_attributes(tpe), node })
+}
+
+@inline(never)
+priv fn up_destructure(mut r: morphir_ir.codec.Reader, tpe: Option<morphir_ir.classic.Type>, pattern: morphir_ir.classic.Pattern, value: Box<morphir_ir.classic.Value>, body: Box<morphir_ir.classic.Value>) -> Box<morphir_ir.v4.Value> {
+    let node: morphir_ir.v4.ValueNode = .Destructure {
+        pattern: up_pattern(pattern)
+        value: up_child(mut r, "value", value.view())
+        body: up_child(mut r, "body", body.view())
+    }
+    Box.new(morphir_ir.v4.Value { attributes: up_attributes(tpe), node })
+}
+
+@inline(never)
+priv fn up_if_then_else(mut r: morphir_ir.codec.Reader, tpe: Option<morphir_ir.classic.Type>, condition: Box<morphir_ir.classic.Value>, then_branch: Box<morphir_ir.classic.Value>, else_branch: Box<morphir_ir.classic.Value>) -> Box<morphir_ir.v4.Value> {
+    let node: morphir_ir.v4.ValueNode = .IfThenElse {
+        condition: up_child(mut r, "condition", condition.view())
+        then_branch: up_child(mut r, "then_branch", then_branch.view())
+        else_branch: up_child(mut r, "else_branch", else_branch.view())
+    }
+    Box.new(morphir_ir.v4.Value { attributes: up_attributes(tpe), node })
+}
+
+@inline(never)
+priv fn up_pattern_match(mut r: morphir_ir.codec.Reader, tpe: Option<morphir_ir.classic.Type>, value: Box<morphir_ir.classic.Value>, cases: Vec<morphir_ir.classic.Case>) -> Box<morphir_ir.v4.Value> {
+    let subject = up_child(mut r, "value", value.view())
+    let converted: Vec<morphir_ir.v4.Case> = []
+    let mark = r.enter("cases")
+    for i in 0..cases.len() {
+        let item = r.enter_item(i)
+        let body = up_child(mut r, "body", cases[i].body).into_inner()
+        converted.push(morphir_ir.v4.Case { pattern: up_pattern(cases[i].pattern), body })
+        r.leave(item)
+    }
+    r.leave(mark)
+    let node: morphir_ir.v4.ValueNode = .PatternMatch { value: subject, cases: converted }
+    Box.new(morphir_ir.v4.Value { attributes: up_attributes(tpe), node })
+}
+
+@inline(never)
+priv fn up_update_record(mut r: morphir_ir.codec.Reader, tpe: Option<morphir_ir.classic.Type>, record: Box<morphir_ir.classic.Value>, fields: Vec<morphir_ir.classic.NamedValue>) -> Box<morphir_ir.v4.Value> {
+    let node: morphir_ir.v4.ValueNode = .UpdateRecord { target: up_child(mut r, "target", record.view()), fields: up_fields(mut r, fields) }
+    Box.new(morphir_ir.v4.Value { attributes: up_attributes(tpe), node })
+}
+
+priv fn up_child(mut r: morphir_ir.codec.Reader, key: str, v: morphir_ir.classic.Value) -> Box<morphir_ir.v4.Value> {
+    let mark = r.enter(key)
+    let out = up_value(mut r, v)
+    r.leave(mark)
+    out
+}
+
+priv fn up_values(mut r: morphir_ir.codec.Reader, key: str, items: Vec<morphir_ir.classic.Value>) -> Vec<morphir_ir.v4.Value> {
+    let out: Vec<morphir_ir.v4.Value> = []
+    let mark = r.enter(key)
+    for i in 0..items.len() {
+        let item = r.enter_item(i)
+        out.push(up_value(mut r, items[i]).into_inner())
+        r.leave(item)
+    }
+    r.leave(mark)
+    out
+}
+
+priv fn up_fields(mut r: morphir_ir.codec.Reader, fields: Vec<morphir_ir.classic.NamedValue>) -> Vec<morphir_ir.v4.NamedValue> {
+    let out: Vec<morphir_ir.v4.NamedValue> = []
+    let mark = r.enter("fields")
+    for f in fields {
+        let item = r.enter(f.name.text())
+        out.push(morphir_ir.v4.NamedValue { name: f.name.clone(), value: up_value(mut r, f.value).into_inner() })
+        r.leave(item)
+    }
+    r.leave(mark)
+    out
+}
+
+/// A version 4 input has only its declared type. The attribute of a classic input is lost when it
+/// is a different type, and then there is a warning.
+priv fn up_value_definition(mut r: morphir_ir.codec.Reader, d: morphir_ir.classic.ValueDefinition) -> morphir_ir.v4.ValueDefinition {
+    let inputs: Vec<morphir_ir.v4.NamedType> = []
+    let mark = r.enter("inputs")
+    for input in d.inputs {
+        if input.attribute is .Some(attribute) && attribute != input.tpe {
+            let item = r.enter(input.name.text())
+            r.warn(.InputAttributesDropped, "the input ${input.name.text()} keeps only its declared type")
+            r.leave(item)
+        }
+        inputs.push(morphir_ir.v4.NamedType { name: input.name.clone(), tpe: up_type(input.tpe) })
+    }
+    r.leave(mark)
+    let body = up_child(mut r, "body", d.body).into_inner()
+    morphir_ir.v4.ValueDefinition { inputs, body: .Expression { output: up_type(d.output), body } }
+}
+
+// Modules and packages ------------------------------------------------------------------------
+
+priv fn up_module_specification(m: morphir_ir.classic.ModuleSpecification) -> morphir_ir.v4.ModuleSpecification {
+    let types: Vec<morphir_ir.v4.SpecificationEntry<morphir_ir.v4.TypeSpecification>> = []
+    for e in m.types {
+        types.push(morphir_ir.v4.SpecificationEntry { name: e.name.clone(), doc: .Some(e.doc.clone()), value: up_type_specification(e.value) })
+    }
+    let values: Vec<morphir_ir.v4.SpecificationEntry<morphir_ir.v4.ValueSpecification>> = []
+    for e in m.values {
+        let value = morphir_ir.v4.ValueSpecification { inputs: up_named_types(e.value.inputs), output: up_type(e.value.output) }
+        values.push(morphir_ir.v4.SpecificationEntry { name: e.name.clone(), doc: .Some(e.doc.clone()), value })
+    }
+    morphir_ir.v4.ModuleSpecification { name: m.name.clone(), doc: m.doc.clone(), types, values }
+}
+
+priv fn up_module_specifications(modules: Vec<morphir_ir.classic.ModuleSpecification>) -> Vec<morphir_ir.v4.ModuleSpecification> {
+    let out: Vec<morphir_ir.v4.ModuleSpecification> = []
+    for m in modules { out.push(up_module_specification(m)) }
+    out
+}
+
+priv fn up_dependencies(items: Vec<morphir_ir.classic.Dependency>) -> Vec<morphir_ir.v4.Dependency> {
+    let out: Vec<morphir_ir.v4.Dependency> = []
+    for d in items { out.push(morphir_ir.v4.Dependency { name: d.name.clone(), modules: up_module_specifications(d.modules) }) }
+    out
+}
+
+priv fn up_modules(mut r: morphir_ir.codec.Reader, modules: Vec<morphir_ir.classic.ModuleDefinition>) -> Vec<morphir_ir.v4.ModuleDefinition> {
+    let out: Vec<morphir_ir.v4.ModuleDefinition> = []
+    let mark = r.enter("modules")
+    for m in modules {
+        let item = r.enter(m.name.text())
+        out.push(up_module(mut r, m))
+        r.leave(item)
+    }
+    r.leave(mark)
+    out
+}
+
+priv fn up_module(mut r: morphir_ir.codec.Reader, m: morphir_ir.classic.ModuleDefinition) -> morphir_ir.v4.ModuleDefinition {
+    let types: Vec<morphir_ir.v4.DefinitionEntry<morphir_ir.v4.TypeDefinition>> = []
+    for e in m.types {
+        types.push(morphir_ir.v4.DefinitionEntry { name: e.name.clone(), access: e.access, doc: .Some(e.doc.clone()), value: up_type_definition(e.value) })
+    }
+    let values: Vec<morphir_ir.v4.DefinitionEntry<morphir_ir.v4.ValueDefinition>> = []
+    let mark = r.enter("values")
+    for e in m.values {
+        let item = r.enter(e.name.text())
+        let value = up_value_definition(mut r, e.value)
+        r.leave(item)
+        values.push(morphir_ir.v4.DefinitionEntry { name: e.name.clone(), access: e.access, doc: .Some(e.doc.clone()), value })
+    }
+    r.leave(mark)
+    morphir_ir.v4.ModuleDefinition { name: m.name.clone(), access: m.access, doc: m.doc.clone(), types, values }
+}

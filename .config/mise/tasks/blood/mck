@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+#MISE description="Run the Morphir Compatibility Kit against the Blood binding"
+# The kit is the one inside the Morphir CLI, unless you add `--kit <directory>`.
+. "$(dirname "$0")/_env.sh"
+out="$(git rev-parse --show-toplevel)/.morphir/out/blood"
+mkdir -p "$out"
+blood build morphir_mck_adapter.main -o "$out/morphir-mck-adapter"
+# The run also fails for a failure that is on the allowed-failing list. The report check decides.
+status=0
+morphir mck --no-banner run --adapter "$out/morphir-mck-adapter" --report "$out/mck-report.json" "$@" >"$out/mck.log" 2>&1 || status=$?
+grep -v '^skipped ' "$out/mck.log"
+[ "$#" -eq 0 ] || exit "$status"
+morphir mck --no-banner report check "$out/mck-report.json" morphir_mck_adapter/allowed-failing.json

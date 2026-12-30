@@ -1,0 +1,32 @@
+/// The adapter program: one JSON request on each line of the standard input, one JSON answer on
+/// each line of the standard output.
+namespace morphir_mck_adapter
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let pending = std.bytes.Bytes.new()
+    loop {
+        let from = pending.len()
+        let count = std.sys.Stdio.read_in(mut pending)?
+        if count == 0 { return }
+        // Only the new bytes can have a line end that this loop did not see.
+        let start: u64 = 0
+        for i in from..pending.len() {
+            if pending.view_of()[i] == '\n' {
+                let line: Vec<u8> = pending.view_of()[start..i].to_vec()
+                start = i + 1
+                match answer(line) {
+                    .Exit => { return }
+                    .Text { json } => {
+                        let text: str = "${json}\n"
+                        std.sys.Stdio.write_out(text)?
+                    }
+                }
+            }
+        }
+        if start > 0 {
+            let rest: Vec<u8> = pending.view_of()[start..].to_vec()
+            pending = std.bytes.Bytes.new()
+            pending.push_bytes(rest)
+        }
+    }
+}

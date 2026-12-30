@@ -1,0 +1,161 @@
+/// Decodes one version 4 node.
+namespace morphir_mck_adapter
+
+priv fn decode_v4(input: str, node: str, strip: bool) -> Decoded fails { morphir_ir.Refusal } {
+    let doc = morphir_ir.codec.open(input, 1000)?
+    let n = doc.root()
+    let r = morphir_ir.codec.Reader.new()
+    r.unique_members(n)?
+    let o = if strip { morphir_ir.codec.Out.without_attributes() } else { morphir_ir.codec.Out.new() }
+    let kind = copy_v4(mut r, n, mut o, node)?
+    Decoded { kind, json: o.finish(), warnings: r.warnings.clone() }
+}
+
+/// Reads the node and writes it. Gives the kind that the kit compares.
+priv fn copy_v4(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, mut o: morphir_ir.codec.Out, node: str) -> str fails { morphir_ir.Refusal } {
+    // The kit gives an entry without its name.
+    let name = morphir_ir.Name.parse("entry")?
+    let path = morphir_ir.Path.parse("module")?
+    match node {
+        "Name" => morphir_ir.v4.write_name(mut o, morphir_ir.v4.read_name(mut r, n)?),
+        "Path" => morphir_ir.v4.write_path(mut o, morphir_ir.v4.read_path(mut r, n)?),
+        "FQName" => morphir_ir.v4.write_fqname(mut o, morphir_ir.v4.read_fqname(mut r, n)?),
+        "Type" => {
+            let x = morphir_ir.v4.read_type(mut r, n)?
+            morphir_ir.v4.write_type(mut o, x)?
+            return type_kind(x.node)
+        }
+        "Literal" => {
+            let x = morphir_ir.v4.read_literal(mut r, n)?
+            morphir_ir.v4.write_literal(mut o, x)?
+            return literal_kind(x)
+        }
+        "Pattern" => {
+            let x = morphir_ir.v4.read_pattern(mut r, n)?
+            morphir_ir.v4.write_pattern(mut o, x)?
+            return pattern_kind(x.node)
+        }
+        "Value" => {
+            let x = morphir_ir.v4.read_value(mut r, n)?
+            morphir_ir.v4.write_value(mut o, x)?
+            return value_kind(x.node)
+        }
+        "TypeSpecification" => {
+            let x = morphir_ir.v4.read_type_specification(mut r, n)?
+            morphir_ir.v4.write_type_specification(mut o, x)?
+            return type_specification_kind(x.node)
+        }
+        "TypeDefinition" => {
+            let x = morphir_ir.v4.read_type_definition(mut r, n)?
+            morphir_ir.v4.write_type_definition(mut o, x)?
+            return type_definition_kind(x)
+        }
+        "AccessControlledTypeDefinition" => {
+            let x = morphir_ir.v4.read_type_definition_entry(mut r, n, name)?
+            morphir_ir.v4.write_type_definition_entry(mut o, x)?
+            return type_definition_kind(x.value)
+        }
+        "ValueSpecification" => morphir_ir.v4.write_value_specification(mut o, morphir_ir.v4.read_value_specification(mut r, n)?)?,
+        "ValueDefinition" => {
+            let x = morphir_ir.v4.read_value_definition(mut r, n)?
+            morphir_ir.v4.write_value_definition(mut o, x)?
+            return value_definition_kind(x)
+        }
+        "AccessControlledValueDefinition" => {
+            let x = morphir_ir.v4.read_value_definition_entry(mut r, n, name)?
+            morphir_ir.v4.write_value_definition_entry(mut o, x)?
+            return value_definition_kind(x.value)
+        }
+        "ModuleDefinition" => morphir_ir.v4.write_module_definition(mut o, morphir_ir.v4.read_module_definition(mut r, n, path, .Public)?)?,
+        "ModuleSpecification" => morphir_ir.v4.write_module_specification(mut o, morphir_ir.v4.read_module_specification(mut r, n, path)?)?,
+        _ => fail r.refuse(.UnknownNode, "no node with the name ${node}"),
+    }
+    node.clone()
+}
+
+priv fn type_kind(t: morphir_ir.v4.TypeNode) -> str {
+    match t {
+        .Variable { .. } => "Variable",
+        .Reference { .. } => "Reference",
+        .Tuple { .. } => "Tuple",
+        .Record { .. } => "Record",
+        .ExtensibleRecord { .. } => "ExtensibleRecord",
+        .Function { .. } => "Function",
+        .Unit => "Unit",
+    }
+}
+
+priv fn literal_kind(l: morphir_ir.v4.Literal) -> str {
+    match l {
+        .Bool { .. } => "BoolLiteral",
+        .Char { .. } => "CharLiteral",
+        .Text { .. } => "StringLiteral",
+        .Integer { .. } => "IntegerLiteral",
+        .Float { .. } => "FloatLiteral",
+        .Decimal { .. } => "DecimalLiteral",
+        .Document { .. } => "DocumentLiteral",
+    }
+}
+
+priv fn pattern_kind(p: morphir_ir.v4.PatternNode) -> str {
+    match p {
+        .Wildcard => "WildcardPattern",
+        .As { .. } => "AsPattern",
+        .Tuple { .. } => "TuplePattern",
+        .Constructor { .. } => "ConstructorPattern",
+        .EmptyList => "EmptyListPattern",
+        .HeadTail { .. } => "HeadTailPattern",
+        .Literal { .. } => "LiteralPattern",
+        .Unit => "UnitPattern",
+    }
+}
+
+priv fn value_kind(v: morphir_ir.v4.ValueNode) -> str {
+    match v {
+        .Literal { .. } => "Literal",
+        .Constructor { .. } => "Constructor",
+        .Tuple { .. } => "Tuple",
+        .List { .. } => "List",
+        .Record { .. } => "Record",
+        .Variable { .. } => "Variable",
+        .Reference { .. } => "Reference",
+        .Field { .. } => "Field",
+        .FieldFunction { .. } => "FieldFunction",
+        .Apply { .. } => "Apply",
+        .Lambda { .. } => "Lambda",
+        .LetDefinition { .. } => "LetDefinition",
+        .LetRecursion { .. } => "LetRecursion",
+        .Destructure { .. } => "Destructure",
+        .IfThenElse { .. } => "IfThenElse",
+        .PatternMatch { .. } => "PatternMatch",
+        .UpdateRecord { .. } => "UpdateRecord",
+        .Unit => "Unit",
+        .Hole { .. } => "Hole",
+    }
+}
+
+priv fn type_specification_kind(t: morphir_ir.v4.TypeSpecificationNode) -> str {
+    match t {
+        .Alias { .. } => "TypeAliasSpecification",
+        .Opaque { .. } => "OpaqueTypeSpecification",
+        .Custom { .. } => "CustomTypeSpecification",
+        .Derived { .. } => "DerivedTypeSpecification",
+    }
+}
+
+priv fn type_definition_kind(t: morphir_ir.v4.TypeDefinition) -> str {
+    match t {
+        .Alias { .. } => "TypeAliasDefinition",
+        .Custom { .. } => "CustomTypeDefinition",
+        .Incomplete { .. } => "IncompleteTypeDefinition",
+    }
+}
+
+priv fn value_definition_kind(d: morphir_ir.v4.ValueDefinition) -> str {
+    match d.body {
+        .Expression { .. } => "ExpressionBody",
+        .Native { .. } => "NativeBody",
+        .External { .. } => "ExternalBody",
+        .Incomplete { .. } => "IncompleteBody",
+    }
+}

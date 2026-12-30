@@ -1,0 +1,115 @@
+namespace morphir_ir
+
+priv fn words_text(n: Name) -> str { std.text.join(n.words(), ",") }
+
+test "the canonical and the doubled hyphen style give the same name" {
+    assert Name.parse("value-in-USD")?.text() == "value-in-USD"
+    assert Name.parse("value-in--usd")? == Name.parse("value-in-USD")?
+    assert Name.parse("--sdk")? == Name.parse("SDK")?
+    assert Name.parse("--api-client")?.text() == "API-client"
+}
+
+test "SDK, sdk and the classic words s d k" {
+    let initialism = Name.parse("SDK")?
+    let word = Name.parse("sdk")?
+    assert initialism != word
+    assert Name.from_words(["s", "d", "k"])? == initialism
+    assert Name.from_words(["sdk"])? == word
+    assert words_text(initialism) == "s,d,k"
+    assert words_text(word) == "sdk"
+}
+
+test "classic words keep one single letter and digits as words" {
+    assert Name.from_words(["a"])?.text() == "a"
+    assert Name.from_words(["f", "r", "2052", "a"])?.text() == "FR-2052-a"
+    assert words_text(Name.from_words(["f", "r", "2052", "a"])?) == "f,r,2052,a"
+    assert words_text(Name.from_words(["value", "in", "u", "s", "d"])?) == "value,in,u,s,d"
+}
+
+test "names that are not valid" {
+    for text in ["", "-", "a-", "-a", "a---b", "camelCase", "a_b", "Ab", "a b", "é", "SDK--x"] {
+        let r: Option<Name> = try Name.parse(text)
+        assert r == Option<Name>.None
+    }
+    let empty: Option<Name> = try Name.from_words([])
+    assert empty == Option<Name>.None
+    let upper: Option<Name> = try Name.from_words(["value", "USD"])
+    assert upper == Option<Name>.None
+    let e = Name.parse("camelCase") catch { r => { assert r.code == Code.InvalidName; assert r.message.contains("camelCase"); return } }
+    assert e.text() == "a refusal"
+}
+
+test "names without a classic form" {
+    assert !Name.parse("S3")?.has_classic_form()
+    assert !Name.parse("A")?.has_classic_form()
+    assert Name.parse("value-in-USD")?.has_classic_form()
+    assert !FQName.parse("morphir/SDK:basics#S3")?.has_classic_form()
+}
+
+test "paths and fully qualified names" {
+    let p = Path.parse("morphir/SDK")?
+    assert p.names().len() == 2
+    assert Path.from_names(p.names())? == p
+    let f = FQName.parse("morphir/SDK:basics#int")?
+    assert f.package == p
+    assert f.local.text() == "int"
+    assert f.text() == "morphir/SDK:basics#int"
+    for text in ["", "a", "a:b", "a#b", ":b#c", "a:#c", "a:b#", "a#b:c", "a:b:c#d"] {
+        let r: Option<FQName> = try FQName.parse(text)
+        assert r == Option<FQName>.None
+    }
+    for text in ["", "/", "a/", "/a", "a//b"] {
+        let r: Option<Path> = try Path.parse(text)
+        assert r == Option<Path>.None
+    }
+}
+
+priv fn texts(n: std.json.DocNode) -> Vec<str> {
+    let out: Vec<str> = []
+    let it = n.elems()
+    while it.next(n) is .Some(v) { out.push(v.as_str().unwrap_or("")) }
+    out
+}
+
+priv fn text_at(n: std.json.DocNode, key: str, style: str) -> str fails { std.NotFound } {
+    n.get(key).get()?.get(style).get()?.as_str().get()?.clone()
+}
+
+test "the naming cases of the IR specification" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("morphir_ir/fixtures/naming-conformance.json")?
+        let doc = std.json.Doc.parse(text)?
+        let root = doc.root()
+        let cases: u64 = 0
+
+        let round_trips = root.get("roundTripCases").get()?
+        let it = round_trips.elems()
+        while it.next(round_trips) is .Some(c) {
+            let canonical = text_at(c, "canonical", "uppercase")?
+            assert Name.parse(canonical)?.text() == canonical
+            assert Name.parse(text_at(c, "canonical", "doubledHyphen")?)?.text() == canonical
+            if c.get("legacyArray") is .Some(words) { assert Name.parse(canonical)?.words() == texts(words) }
+            cases += 1
+        }
+
+        let legacy = root.get("legacyDecodeCases").get()?
+        let words = legacy.elems()
+        while words.next(legacy) is .Some(c) {
+            assert Name.from_words(texts(c.get("legacyArray").get()?))?.text() == text_at(c, "canonical", "uppercase")?
+            cases += 1
+        }
+
+        // The parser accepts both styles, so it accepts a text that is valid in one of them.
+        let rejects = root.get("rejectCases").get()?
+        let inputs = rejects.elems()
+        while inputs.next(rejects) is .Some(c) {
+            let input = c.get("input").get()?.as_str().get()?.clone()
+            let styles = c.get("validAs").get()?
+            let valid = (styles.get("uppercase").get()?.as_bool() ?? false) || (styles.get("doubledHyphen").get()?.as_bool() ?? false)
+            let parsed: Option<Name> = try Name.parse(input)
+            assert "${input}: ${parsed is .Some(_)}" == "${input}: ${valid}"
+            cases += 1
+        }
+        assert cases == 42
+    }
+}

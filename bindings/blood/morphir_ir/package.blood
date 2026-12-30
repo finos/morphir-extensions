@@ -1,0 +1,9 @@
+/// `morphir_ir`: reads, builds, converts and writes Morphir IR files of versions 1, 2, 3.0, 3.1
+/// and 4.0. Pure Blood: no capabilities and no C code.
+Package {
+    name: "morphir_ir"
+    src: "."
+    caps: []
+    // Only the tests read files: the fixtures.
+    test_caps: [.Fs]
+}

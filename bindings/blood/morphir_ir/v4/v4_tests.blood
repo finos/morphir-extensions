@@ -1,0 +1,225 @@
+namespace morphir_ir.v4
+
+priv fn n(text: str) -> morphir_ir.Name fails { morphir_ir.Refusal } { morphir_ir.Name.parse(text)? }
+priv fn f(text: str) -> morphir_ir.FQName fails { morphir_ir.Refusal } { morphir_ir.FQName.parse(text)? }
+
+priv fn unit() -> Type { Type { node: .Unit } }
+priv fn var(name: str) -> Value fails { morphir_ir.Refusal } { Value { node: .Variable { name: n(name)? } } }
+priv fn boxed(name: str) -> Box<Value> fails { morphir_ir.Refusal } { Box.new(var(name)?) }
+priv fn any() -> Pattern { Pattern { node: .Wildcard } }
+
+const PLACE: SourceLocation = SourceLocation { start_line: 1, start_column: 2, end_line: 3, end_column: 4 }
+
+priv fn types() -> Vec<Type> fails { morphir_ir.Refusal } {
+    let fields: Vec<NamedType> = [NamedType { name: n("x")?, tpe: unit() }]
+    let attributes = TypeAttributes {
+        source: .Some(PLACE)
+        constraints: .Some(morphir_ir.Json.parse("{\"min\":1.50}")?)
+        extensions: .Some(morphir_ir.Json.parse("{\"b\":[],\"a\":null}")?)
+    }
+    let out: Vec<Type> = [
+        Type { node: .Variable { name: n("a")? } },
+        Type { node: .Reference { name: f("p:m#t")?, args: [] } },
+        Type { node: .Reference { name: f("p:m#t")?, args: [unit(), unit()] } },
+        Type { node: .Tuple { elements: [unit(), unit()] } },
+        Type { node: .Record { fields: fields.clone() } },
+        Type { node: .ExtensibleRecord { variable: n("r")?, fields } },
+        Type { node: .Function { parameter: Box.new(unit()), result: Box.new(unit()) } },
+        unit(),
+        Type { attributes: attributes.clone(), node: .Unit },
+        Type { attributes, node: .Variable { name: n("a")? } },
+    ]
+    out
+}
+
+priv fn literals() -> Vec<Literal> fails { morphir_ir.Refusal } {
+    let out: Vec<Literal> = [
+        .Bool { value: true },
+        .Char { value: std.text.Char(0x1f600) },
+        .Text { value: "a\"b" },
+        .Integer { value: morphir_ir.Integer.parse("-123456789012345678901234567890")? },
+        .Float { value: 1.0 },
+        .Decimal { value: morphir_ir.Decimal.parse("1.4500")? },
+    ]
+    out
+}
+
+priv fn patterns() -> Vec<Pattern> fails { morphir_ir.Refusal } {
+    let out: Vec<Pattern> = [
+        any(),
+        Pattern { node: .As { pattern: Box.new(any()), name: n("x")? } },
+        Pattern { node: .Tuple { elements: [any(), any()] } },
+        Pattern { node: .Constructor { name: f("p:m#k")?, args: [any()] } },
+        Pattern { node: .EmptyList },
+        Pattern { node: .HeadTail { head: Box.new(any()), tail: Box.new(any()) } },
+        Pattern { node: .Unit },
+        Pattern { attributes: ValueAttributes { source: .Some(PLACE), inferred_type: .Some(unit()) }, node: .Wildcard },
+    ]
+    for literal in literals()? { out.push(Pattern { node: .Literal { literal: literal.clone() } }) }
+    out
+}
+
+priv fn definition(body: Value) -> ValueDefinition { ValueDefinition { inputs: [], body: .Expression { output: unit(), body: body.clone() } } }
+
+priv fn values() -> Vec<Value> fails { morphir_ir.Refusal } {
+    let fields: Vec<NamedValue> = [NamedValue { name: n("x")?, value: var("a")? }]
+    let attributes = ValueAttributes {
+        source: .Some(PLACE)
+        inferred_type: .Some(unit())
+        extensions: .Some(morphir_ir.Json.parse("{\"a\":1}")?)
+    }
+    let cases: Vec<Case> = []
+    for pattern in patterns()? { cases.push(Case { pattern: pattern.clone(), body: var("a")? }) }
+    let reasons: Vec<HoleReason> = [
+        .UnresolvedReference { target: f("p:m#gone")? },
+        .DeletedDuringRefactor { transaction: "tx-1" },
+        .TypeMismatch { expected: "a", found: "b" },
+    ]
+    let out: Vec<Value> = [
+        Value { node: .Constructor { name: f("p:m#k")? } },
+        Value { node: .Tuple { elements: [var("a")?, var("b")?] } },
+        Value { node: .List { items: [var("a")?] } },
+        Value { node: .Record { fields: fields.clone() } },
+        var("a")?,
+        Value { node: .Reference { name: f("p:m#f")? } },
+        Value { node: .Field { target: boxed("a")?, name: n("x")? } },
+        Value { node: .FieldFunction { name: n("x")? } },
+        Value { node: .Apply { function: boxed("a")?, argument: boxed("b")? } },
+        Value { node: .Lambda { pattern: any(), body: boxed("a")? } },
+        Value { node: .LetDefinition { name: n("x")?, definition: Box.new(definition(var("a")?)), body: boxed("x")? } },
+        Value { node: .LetRecursion { definitions: [NamedDefinition { name: n("x")?, definition: definition(var("x")?) }], body: boxed("x")? } },
+        Value { node: .Destructure { pattern: any(), value: boxed("a")?, body: boxed("b")? } },
+        Value { node: .IfThenElse { condition: boxed("a")?, then_branch: boxed("b")?, else_branch: boxed("c")? } },
+        Value { node: .PatternMatch { value: boxed("a")?, cases } },
+        Value { node: .UpdateRecord { target: boxed("a")?, fields } },
+        Value { node: .Unit },
+        Value { node: .Literal { literal: .Document { value: morphir_ir.Json.parse("{\"b\":[1,null],\"a\":\"x\"}")? } } },
+        Value { attributes: attributes.clone(), node: .Unit },
+        Value { attributes, node: .Variable { name: n("a")? } },
+        Value { node: .Hole { reason: .UnresolvedReference { target: f("p:m#gone")? }, expected: .Some(Box.new(unit())) } },
+    ]
+    for reason in reasons { out.push(Value { node: .Hole { reason: reason.clone(), expected: .None } }) }
+    for literal in literals()? { out.push(Value { node: .Literal { literal: literal.clone() } }) }
+    out
+}
+
+priv fn bodies() -> Vec<DefinitionBody> fails { morphir_ir.Refusal } {
+    let hints: Vec<NativeHint> = [.Arithmetic, .Comparison, .StringOp, .CollectionOp, .PlatformSpecific { platform: "wasm" }]
+    let externals: Vec<External> = [External { platform: "erlang", name: "math:abs" }, External { platform: "javascript", name: "Math.abs" }]
+    let out: Vec<DefinitionBody> = [
+        .External { output: unit(), externals: externals.clone(), fallback: .None },
+        .External { output: unit(), externals, fallback: .Some(var("a")?) },
+        .Incomplete { output: .None, incompleteness: .Draft, partial: .None },
+        .Incomplete {
+            output: .Some(unit())
+            incompleteness: .Hole { reason: .TypeMismatch { expected: "a", found: "b" }, partial: .Some(unit()) }
+            partial: .Some(var("a")?)
+        },
+    ]
+    for value in values()? { out.push(.Expression { output: unit(), body: value.clone() }) }
+    for hint in hints { out.push(.Native { output: unit(), info: NativeInfo { hint: hint.clone(), description: .Some("d") } }) }
+    out.push(.Native { output: unit(), info: NativeInfo { hint: .Arithmetic } })
+    out
+}
+
+priv fn constructors() -> Vec<Constructor> fails { morphir_ir.Refusal } {
+    let out: Vec<Constructor> = [
+        Constructor { name: n("none")?, args: [] },
+        Constructor { name: n("some")?, args: [NamedType { name: n("value")?, tpe: unit() }] },
+    ]
+    out
+}
+
+priv fn module(name: str) -> ModuleDefinition fails { morphir_ir.Refusal } {
+    let definitions: Vec<TypeDefinition> = [
+        .Custom { params: [n("a")?], access: .Private, constructors: constructors()? },
+        .Incomplete { params: [], incompleteness: .Draft, partial: .None },
+        .Incomplete { params: [n("a")?], incompleteness: .Hole { reason: .DeletedDuringRefactor { transaction: "tx" }, partial: .None }, partial: .Some(unit()) },
+    ]
+    for t in types()? { definitions.push(.Alias { params: [n("a")?], tpe: t.clone() }) }
+    let type_entries: Vec<DefinitionEntry<TypeDefinition>> = []
+    for i in 0..definitions.len() {
+        type_entries.push(DefinitionEntry { name: n("t$i")?, access: if i == 0 { .Private } else { .Public }, doc: if i == 1 { .Some("") } else { .None }, value: definitions[i].clone() })
+    }
+    let value_entries: Vec<DefinitionEntry<ValueDefinition>> = []
+    let all = bodies()?
+    for i in 0..all.len() {
+        let value = ValueDefinition { inputs: [NamedType { name: n("x")?, tpe: unit() }], body: all[i].clone() }
+        value_entries.push(DefinitionEntry { name: n("v$i")?, access: if i == 0 { .Private } else { .Public }, doc: if i == 1 { .Some("text") } else { .None }, value })
+    }
+    ModuleDefinition { name: morphir_ir.Path.parse(name)?, access: .Private, doc: .Some("module"), types: type_entries, values: value_entries }
+}
+
+priv fn specification(name: str) -> ModuleSpecification fails { morphir_ir.Refusal } {
+    let notes: Vec<Annotation> = [
+        .Compact { name: f("p:m#note")?, text: .None },
+        .Compact { name: f("p:m#note")?, text: .Some("text: more") },
+        .Structured { name: f("p:m#note")?, args: [AnnotationArgument { value: var("a")? }, AnnotationArgument { name: .Some(n("x")?), value: var("b")? }] },
+    ]
+    let nodes: Vec<TypeSpecificationNode> = [
+        .Alias { params: [n("a")?], tpe: unit() },
+        .Opaque { params: [n("a")?] },
+        .Opaque { params: [] },
+        .Custom { params: [], constructors: constructors()? },
+        .Derived { params: [], base: unit(), from_base: f("p:m#from")?, to_base: f("p:m#to")? },
+    ]
+    let type_entries: Vec<SpecificationEntry<TypeSpecification>> = []
+    for i in 0..nodes.len() {
+        type_entries.push(SpecificationEntry { name: n("t$i")?, doc: if i == 0 { .Some("d") } else { .None }, value: TypeSpecification { annotations: if i < 2 { notes.clone() } else { [] }, node: nodes[i].clone() } })
+    }
+    let plain = ValueSpecification { inputs: [NamedType { name: n("x")?, tpe: unit() }], output: unit() }
+    let noted = ValueSpecification { annotations: notes.clone(), inputs: [], output: unit() }
+    ModuleSpecification {
+        name: morphir_ir.Path.parse(name)?
+        annotations: notes
+        doc: .Some("module")
+        types: type_entries
+        values: [SpecificationEntry { name: n("f")?, value: plain }, SpecificationEntry { name: n("g")?, doc: .Some("d"), value: noted }]
+    }
+}
+
+/// Writes the file, reads it, and compares the model and the text.
+priv fn round_trip(contents: Contents) -> str fails { morphir_ir.Refusal } {
+    let file = morphir_ir.File.v4(Distribution { package: morphir_ir.Path.parse("my-org/p")?, contents: contents.clone() })
+    let text = morphir_ir.write(file)?
+    let result = morphir_ir.read(text)?
+    assert result.warnings.is_empty()
+    assert result.file == file
+    assert morphir_ir.write(result.file)? == text
+    text
+}
+
+test "each node kind of a definition" {
+    let _ = round_trip(.Library { dependencies: [], modules: [module("domain/orders")?, module("empty")?] })?
+}
+
+test "each node kind of a specification" {
+    let dependency = Dependency { name: morphir_ir.Path.parse("morphir/SDK")?, modules: [specification("basics")?] }
+    let _ = round_trip(.Specs { dependencies: [dependency.clone()], modules: [specification("main")?] })?
+    let _ = round_trip(.Library { dependencies: [dependency], modules: [] })?
+}
+
+test "an Application with each kind of entry point" {
+    let kinds: Vec<EntryPointKind> = [.Main, .Command, .Handler, .Job, .Policy]
+    let entry_points: Vec<EntryPoint> = []
+    for i in 0..kinds.len() {
+        entry_points.push(EntryPoint { name: "Entry $i", target: f("my-org/p:main#v0")?, kind: kinds[i], doc: if i == 0 { .Some("d") } else { .None } })
+    }
+    let linked = LinkedPackage { name: morphir_ir.Path.parse("lib")?, modules: [module("m")?] }
+    let _ = round_trip(.Application { dependencies: [linked], modules: [module("main")?], entry_points })?
+}
+
+test "a package version has no JSON form" {
+    let body = Distribution { package: morphir_ir.Path.parse("p")?, package_version: .Some("1.0.0"), contents: .Library { dependencies: [], modules: [] } }
+    let text = morphir_ir.write(morphir_ir.File.v4(body)) catch { r => { assert r.code == morphir_ir.Code.UnsupportedPackageVersion; return } }
+    assert text == "a refusal"
+}
+
+test "the complete example of the IR specification" {
+    provide { std.sys.Host } {
+        let published = morphir_ir.read(std.sys.Fs.read_text("morphir_ir/fixtures/v4/complete-example.json")?)?
+        let canonical = std.sys.Fs.read_text("morphir_ir/fixtures/v4/complete-example.canonical.json")?
+        assert published.warnings.is_empty()
+        assert morphir_ir.write(published.file)? == morphir_ir.Json.parse(canonical)?.text()
+    }
+}

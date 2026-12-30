@@ -1,0 +1,183 @@
+namespace morphir_ir
+
+priv fn fixture(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text("morphir_ir/fixtures/${path}")?
+}
+
+/// Writes the file, or gives the code and the location of the refusal.
+priv fn outcome(text: str) -> str { outcome_with(text, ReadOptions {}) }
+
+priv fn outcome_with(text: [u8], options: ReadOptions) -> str {
+    let result = read_with(text, options) catch { r => { return "${r.code.text()} at \"${r.path}\"" } }
+    write(result.file) catch { r => { return "write: ${r.code.text()}" } }
+}
+
+/// The text without white space between the tokens. Order and numbers do not change.
+priv fn compact(text: str) -> str fails { Refusal } { Json.parse(text)?.text() }
+
+const EMPTY: str = "{\"formatVersion\":3,\"distribution\":[\"Library\",[[\"example\"]],[],{\"modules\":[]}]}"
+
+test "an empty version 3 Library" {
+    let result = read(EMPTY)?
+    assert result.file.version() == FormatVersion { major: 3 }
+    assert result.warnings.is_empty()
+    assert write(result.file)? == EMPTY
+    let made = File.classic(.V30, .Library { package: Path.parse("example")?, dependencies: [], modules: [] })
+    assert made == result.file
+}
+
+test "the release text keeps its patch and the baseline becomes a number" {
+    assert outcome(EMPTY.replace("3,", "\"3.0.0\",")) == EMPTY
+    assert outcome(EMPTY.replace("3,", "\"3.1.2\",")) == EMPTY.replace("3,", "\"3.1.2\",")
+}
+
+test "refusals of the root" {
+    assert outcome("{}") == "missing_format_version at \"\""
+    assert outcome("[]") == "invalid_type at \"\""
+    assert outcome("{\"formatVersion\":3}") == "missing_member at \"\""
+    assert outcome("{\"formatVersion\":3,\"distribution\":[],\"x\":1}") == "unknown_member at \"/x\""
+    assert outcome("{\"formatVersion\":3,\"formatVersion\":3}") == "duplicate_format_version at \"/formatVersion\""
+    assert outcome("{\"formatVersion\":\"3.2.0\"}") == "unsupported_format_version_minor at \"/formatVersion\""
+    assert outcome("{\"formatVersion\":5}") == "unsupported_format_version_major at \"/formatVersion\""
+    assert outcome("{\"formatVersion\":true}") == "invalid_format_version_type at \"/formatVersion\""
+    assert outcome(EMPTY.replace("\"modules\":[]", "\"modules\":[],\"modules\":[]")) == "duplicate_member at \"/distribution/3/modules\""
+    assert outcome(EMPTY.replace("]}]}", "]}]")).starts_with("invalid_json")
+    assert outcome("{\"a/b~c\":1,\"formatVersion\":3}") == "unknown_member at \"/a~1b~0c\""
+}
+
+test "bytes that are not UTF-8, and a byte order mark" {
+    let bad: Vec<u8> = [0x22, 0xff, 0x22]
+    assert outcome_with(bad, ReadOptions {}).starts_with("invalid_json")
+    let marked: Vec<u8> = [0xef, 0xbb, 0xbf]
+    let text: [u8] = EMPTY
+    marked.push_bytes(text)
+    assert outcome_with(marked, ReadOptions {}) == EMPTY
+}
+
+test "a refusal for invalid JSON has the position" {
+    let refusal: Option<Refusal> = .None
+    let _ = read("{\n  \"formatVersion\": 3,\n  nope") catch { r => { refusal = .Some(r); ReadResult { file: read(EMPTY)?.file, warnings: [] } } }
+    let position = refusal.get()?.position.get()?
+    assert position.line == 3
+}
+
+test "formatVersion after the distribution gives a warning" {
+    let result = read("{\"distribution\":[\"Library\",[[\"example\"]],[],{\"modules\":[]}],\"formatVersion\":3}")?
+    assert result.warnings.len() == 1
+    assert result.warnings[0].code == Code.FormatVersionNotFirst
+    assert write(result.file)? == EMPTY
+}
+
+test "the depth limit" {
+    let options = ReadOptions { max_depth: 3 }
+    assert outcome_with(EMPTY, options).starts_with("nesting_too_deep")
+    assert outcome_with(EMPTY, ReadOptions { max_depth: 4 }) == EMPTY
+}
+
+test "the format version cases of the IR specification" {
+    provide { std.sys.Host } {
+        let text = fixture("format-version-conformance.json")?
+        let doc = std.json.Doc.parse(text)?
+        let root = doc.root()
+        let table = SupportTable.from_version_3()
+        let cases: u64 = 0
+        let list = root.get("scalarCases").get()?
+        let it = list.elems()
+        while it.next(list) is .Some(c) {
+            let name = c.get("name").get()?.as_str().get()?.clone()
+            let normalization = c.get("normalization").get()?
+            let expected: str = match normalization.get("diagnostic") {
+                .Some(d) => d.as_str().get()?.clone(),
+                .None => {
+                    let canonical = std.text.from_utf8_slice(normalization.get("canonical").get()?.raw_bytes()) ?? ""
+                    "${normalization.get("normalized").get()?.as_str().get()?} ${canonical} ${c.get("compatibility").get()?.as_str().get()?}"
+                }
+            }
+            assert "${name}: ${recognition(c.get("value").get()?, table)}" == "${name}: ${expected}"
+            cases += 1
+        }
+        assert cases == 38
+        for group in ["headerOrderCases", "rootDiagnosticCases"] {
+            let list = root.get(group).get()?
+            let it = list.elems()
+            while it.next(list) is .Some(c) {
+                if c.get("format").get()?.as_str().get()? == "json" {
+                    let source = c.get("source").get()?.as_str().get()?.clone()
+                    if c.get("diagnostic") is .Some(d) {
+                        assert outcome(source).starts_with(d.as_str().get()?)
+                    } else {
+                        let warnings = read(source)?.warnings
+                        let found: str = if warnings.is_empty() { "none" } else { warnings[0].code.text() }
+                        assert found == c.get("warning").get()?.as_str().unwrap_or("none")
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn recognition(n: std.json.DocNode, table: SupportTable) -> str {
+    let r = morphir_ir.codec.Reader.new()
+    let v = read_format_version(r, n) catch { e => { return e.code.text() } }
+    let support: str = match table.check(v) {
+        .Supported => "supported",
+        .UnsupportedMajor => "unsupported_format_version_major",
+        .UnsupportedMinor => "unsupported_format_version_minor",
+    }
+    "${v.text()} ${v.to_json()} ${support}"
+}
+
+test "version 3 documents of the compatibility kit" {
+    provide { std.sys.Host } {
+        for name in ["example-project", "example-project.canonical", "example-project-tests-passing"] {
+            let text = fixture("v3/${name}.json")?
+            let result = read(text)?
+            assert write(result.file)? == compact(text)?
+        }
+    }
+}
+
+test "version 1 and version 2 files of morphir-elm" {
+    provide { std.sys.Host } {
+        let bodies: Vec<Distribution> = []
+        for name in ["v1/rentals", "v2/rentals"] {
+            let result = read(fixture("${name}.json")?)?
+            let written = write(result.file)?
+            let again = read(written)?
+            assert again.file == result.file
+            assert write(again.file)? == written
+            bodies.push(result.file.distribution().to_owned())
+        }
+        assert bodies[0] == bodies[1]
+    }
+}
+
+test "each node kind in versions 1, 2 and 3" {
+    provide { std.sys.Host } {
+        let bodies: Vec<Distribution> = []
+        for name in ["v1", "v2", "v3"] {
+            let text = fixture("${name}/every-node.json")?
+            let result = read(text)?
+            assert result.warnings.is_empty()
+            assert write(result.file)? == compact(text)?
+            bodies.push(result.file.distribution().to_owned())
+        }
+        assert bodies[0] == bodies[2]
+        assert bodies[1] == bodies[2]
+    }
+}
+
+test "the literal tags of the version 1 and version 2 schemas" {
+    provide { std.sys.Host } {
+        for name in ["v1", "v2"] {
+            let text = compact(fixture("${name}/every-node.json")?)?
+            let schema = text
+                .replace("\"int_literal\"", "\"whole_number_literal\"")
+                .replace("\"BoolLiteral\"", "\"bool_literal\"")
+                .replace("\"WholeNumberLiteral\"", "\"whole_number_literal\"")
+                .replace("\"DerivedTypeSpecification\"", if name == "v1" { "\"derived_type_specification\"" } else { "\"DerivedTypeSpecification\"" })
+            assert schema != text
+            assert outcome(schema) == text
+        }
+    }
+}

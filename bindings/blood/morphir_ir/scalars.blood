@@ -1,0 +1,113 @@
+/// Numbers and JSON that keep their exact text, shared by the two model families.
+namespace morphir_ir
+
+/// A whole number of any size.
+@derive(Eq, Show)
+pub struct Integer { priv digits: str }
+
+/// Fails with `invalid_literal` when `text` is not a JSON integer such as `-12`.
+pub fn Integer.parse(text: str) -> Integer fails { Refusal } {
+    let bytes: [u8] = text
+    let start: u64 = if bytes.len() > 0 && bytes[0] == '-' { 1 } else { 0 }
+    let valid = bytes.len() > start && (bytes[start] != '0' || bytes.len() == start + 1)
+    for b in bytes[start..] {
+        if !std.text.is_ascii_digit(b) { valid = false }
+    }
+    if !valid { fail Refusal { code: .InvalidLiteral, path: "", message: "not an integer: ${text}" } }
+    if text == "-0" { Integer { digits: "0" } } else { Integer { digits: text.clone() } }
+}
+
+pub fn Integer.from_i64(n: i64) -> Integer { Integer { digits: "$n" } }
+
+/// The digits, with `-` in front of a negative number.
+pub fn Integer.text(n: Integer) -> str { n.digits.clone() }
+
+/// The number as `i64`, or nothing when it does not fit.
+pub fn Integer.to_i64(n: Integer) -> Option<i64> {
+    let negative = n.digits.byte(0) == '-'
+    let from: u64 = if negative { 1 } else { 0 }
+    let out: i64 = 0
+    for i in from..n.digits.len() {
+        let digit = (n.digits.byte(i) - '0').to_i64()
+        let shifted: i64 = out.checked_mul(10) catch { std.Overflow { .. } => { return .None } }
+        if negative {
+            out = shifted.checked_sub(digit) catch { std.Overflow { .. } => { return .None } }
+        } else {
+            out = shifted.checked_add(digit) catch { std.Overflow { .. } => { return .None } }
+        }
+    }
+    .Some(out)
+}
+
+/// A decimal number that keeps its text, trailing zeros included: `1.4500`.
+@derive(Eq, Show)
+pub struct Decimal { priv digits: str }
+
+/// Fails with `invalid_literal` when `text` is not a decimal such as `1.4500`, `.5` or `1e-7`.
+pub fn Decimal.parse(text: str) -> Decimal fails { Refusal } {
+    let bytes: [u8] = text
+    let at: u64 = if bytes.len() > 0 && (bytes[0] == '-' || bytes[0] == '+') { 1 } else { 0 }
+    let whole = skip_digits(bytes, at)
+    let digits = whole - at
+    at = whole
+    if at < bytes.len() && bytes[at] == '.' {
+        let fraction = skip_digits(bytes, at + 1)
+        digits += fraction - at - 1
+        at = fraction
+    }
+    let valid = digits > 0
+    if at < bytes.len() && (bytes[at] == 'e' || bytes[at] == 'E') {
+        at += 1
+        if at < bytes.len() && (bytes[at] == '-' || bytes[at] == '+') { at += 1 }
+        let exponent = skip_digits(bytes, at)
+        if exponent == at { valid = false }
+        at = exponent
+    }
+    if !valid || at != bytes.len() {
+        fail Refusal { code: .InvalidLiteral, path: "", message: "not a decimal: ${std.text.fmt_quoted(text)}" }
+    }
+    Decimal { digits: text.clone() }
+}
+
+priv fn skip_digits(bytes: [u8], from: u64) -> u64 {
+    let at = from
+    while at < bytes.len() && std.text.is_ascii_digit(bytes[at]) { at += 1 }
+    at
+}
+
+/// The text of the number, exactly as it was given.
+pub fn Decimal.text(d: Decimal) -> str { d.digits.clone() }
+
+/// The nearest `f64`, or nothing when the number is outside its range. This can lose digits.
+pub fn Decimal.to_f64(d: Decimal) -> Option<f64> {
+    let text: str = d.digits.clone()
+    if text.byte(0) == '+' { text = text[1..].clone() }
+    let x: Option<f64> = try std.num.parse_f64(text)
+    match x {
+        .Some(v) => if v.is_finite() { .Some(v) } else { .None },
+        .None => .None,
+    }
+}
+
+/// Any JSON value, kept as compact text. Members keep their order and numbers keep their digits.
+@derive(Eq, Show)
+pub struct Json { priv compact: str }
+
+/// Makes a value from JSON text. Fails with `invalid_json`, `nesting_too_deep` or
+/// `duplicate_member`.
+pub fn Json.parse(text: str) -> Json fails { Refusal } {
+    let doc = morphir_ir.codec.open(text, 1000)?
+    let r = morphir_ir.codec.Reader.new()
+    r.unique_members(doc.root())?
+    Json.from_node(doc.root())
+}
+
+/// Copies a value from a parsed document.
+pub fn Json.from_node(n: std.json.DocNode) -> Json {
+    let out = morphir_ir.codec.Out.new()
+    out.node(n)
+    Json { compact: out.finish() }
+}
+
+/// The compact JSON text.
+pub fn Json.text(j: Json) -> str { j.compact.clone() }

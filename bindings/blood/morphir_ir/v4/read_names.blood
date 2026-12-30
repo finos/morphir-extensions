@@ -1,0 +1,270 @@
+/// Names, attributes and the shapes that all version 4 nodes share.
+///
+/// The names of version 4 are text. The reader also accepts the word arrays of versions 1 to 3.
+namespace morphir_ir.v4
+
+priv fn read_words(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Vec<str> fails { morphir_ir.Refusal } {
+    r.items(n) { c, v => c.text(v)? }?
+}
+
+pub fn read_name(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> morphir_ir.Name fails { morphir_ir.Refusal } {
+    if n.is_array() {
+        let words = read_words(mut r, n)?
+        return morphir_ir.Name.from_words(words) catch { morphir_ir.Refusal { code, message, .. } => { fail r.refuse(code, message) } }
+    }
+    let .Some(text) = n.as_str() else { fail r.refuse(.InvalidName, "expected a name, found ${morphir_ir.codec.describe(n)}") }
+    name_of(r, text)?
+}
+
+priv fn name_of(r: morphir_ir.codec.Reader, text: str) -> morphir_ir.Name fails { morphir_ir.Refusal } {
+    morphir_ir.Name.parse(text) catch { morphir_ir.Refusal { code, message, .. } => { fail r.refuse(code, message) } }
+}
+
+pub fn read_path(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> morphir_ir.Path fails { morphir_ir.Refusal } {
+    if n.is_array() {
+        let names = r.items(n) { c, v =>
+            if !v.is_array() { fail c.refuse(.InvalidPath, "expected an array of words, found ${morphir_ir.codec.describe(v)}") }
+            read_name(mut c, v)?
+        }?
+        return morphir_ir.Path.from_names(names) catch { morphir_ir.Refusal { code, message, .. } => { fail r.refuse(code, message) } }
+    }
+    let .Some(text) = n.as_str() else { fail r.refuse(.InvalidPath, "expected a path, found ${morphir_ir.codec.describe(n)}") }
+    path_of(r, text)?
+}
+
+priv fn path_of(r: morphir_ir.codec.Reader, text: str) -> morphir_ir.Path fails { morphir_ir.Refusal } {
+    morphir_ir.Path.parse(text) catch { morphir_ir.Refusal { code, message, .. } => { fail r.refuse(code, message) } }
+}
+
+pub fn read_fqname(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> morphir_ir.FQName fails { morphir_ir.Refusal } {
+    if n.is_array() && n.len() == 3 {
+        return morphir_ir.FQName {
+            package: r.nth(n, 0, read_path)?
+            module: r.nth(n, 1, read_path)?
+            local: r.nth(n, 2, read_name)?
+        }
+    }
+    let .Some(text) = n.as_str() else {
+        fail r.refuse(.InvalidFqname, "expected a name such as \"package:module#name\", found ${morphir_ir.codec.describe(n)}")
+    }
+    fqname_of(r, text)?
+}
+
+priv fn fqname_of(r: morphir_ir.codec.Reader, text: str) -> morphir_ir.FQName fails { morphir_ir.Refusal } {
+    morphir_ir.FQName.parse(text) catch { morphir_ir.Refusal { code, message, .. } => { fail r.refuse(code, message) } }
+}
+
+/// True for text that can only be a fully qualified name. A name never has these characters.
+priv fn is_fqname(text: str) -> bool { text.contains(":") && text.contains("#") }
+
+priv fn read_names(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Vec<morphir_ir.Name> fails { morphir_ir.Refusal } {
+    r.items(n, read_name)?
+}
+
+// Shapes --------------------------------------------------------------------------------------
+
+/// The members of an object that belong to a node around the current node:
+/// `{"access": "Public", "doc": "...", "TypeAliasDefinition": {...}}`.
+@derive(Copy)
+priv struct Around {
+    access: bool = false
+    doc: bool = false
+}
+
+priv fn Around.has(a: Around, key: str) -> bool { (a.access && key == "access") || (a.doc && key == "doc") }
+
+/// The number of members that belong to the current node.
+priv fn own_members(n: std.json.DocNode, around: Around) -> u64 {
+    let count: u64 = 0
+    let it = n.fields()
+    while it.next(n) is .Some(f) {
+        if !around.has(f.key_str()) { count += 1 }
+    }
+    count
+}
+
+/// The one member of a wrapper such as `{"Unit": {}}`. Gives nothing for another number of
+/// members.
+priv fn sole(n: std.json.DocNode, around: Around) -> Option<std.json.DocField> from { n } {
+    if own_members(n, around) != 1 { return .None }
+    let it = n.fields()
+    while it.next(n) is .Some(f) {
+        if !around.has(f.key_str()) { return .Some(f) }
+    }
+    .None
+}
+
+priv fn not_a_wrapper(r: morphir_ir.codec.Reader, n: std.json.DocNode, around: Around) -> morphir_ir.Refusal {
+    r.refuse(.UnknownNode, "expected an object with one member, found ${own_members(n, around)}")
+}
+
+priv fn unknown(r: morphir_ir.codec.Reader, what: str, key: str) -> morphir_ir.Refusal {
+    r.refuse(.UnknownNode, "unknown ${what} ${std.text.fmt_quoted(key)}")
+}
+
+/// Refuses the second member with the same name. Different texts can be the same name: `SDK` and
+/// `--sdk`.
+priv fn first_time(r: morphir_ir.codec.Reader, mut seen: Set<str>, name: str) fails { morphir_ir.Refusal } {
+    if !seen.insert(name.clone()) { fail r.refuse(.DuplicateName, "the name ${name} is there two times") }
+}
+
+/// Reads an object that has a name as each key.
+priv fn read_map<T>(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, read: (mut morphir_ir.codec.Reader, morphir_ir.Name, std.json.DocNode) -> T fails E) -> Vec<T> fails { morphir_ir.Refusal, E } {
+    r.object(n)?
+    let out: Vec<T> = []
+    let seen: Set<str> = Set.new()
+    let it = n.fields()
+    while it.next(n) is .Some(f) {
+        let key = f.key_str()
+        let mark = r.enter(key)
+        let name = name_of(r, key)?
+        first_time(r, mut seen, name.text())?
+        out.push(read(mut r, name, f.value)?)
+        r.leave(mark)
+    }
+    out
+}
+
+/// Reads an object that has a path as each key.
+priv fn read_path_map<T>(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, read: (mut morphir_ir.codec.Reader, morphir_ir.Path, std.json.DocNode) -> T fails E) -> Vec<T> fails { morphir_ir.Refusal, E } {
+    r.object(n)?
+    let out: Vec<T> = []
+    let seen: Set<str> = Set.new()
+    let it = n.fields()
+    while it.next(n) is .Some(f) {
+        let key = f.key_str()
+        let mark = r.enter(key)
+        let path = path_of(r, key)?
+        first_time(r, mut seen, path.text())?
+        out.push(read(mut r, path, f.value)?)
+        r.leave(mark)
+    }
+    out
+}
+
+/// Reads an array of `[name, x]`.
+priv fn read_pairs<T>(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, read: (mut morphir_ir.codec.Reader, morphir_ir.Name, std.json.DocNode) -> T fails E) -> Vec<T> fails { morphir_ir.Refusal, E } {
+    r.array(n)?
+    let out: Vec<T> = []
+    let seen: Set<str> = Set.new()
+    let index: u64 = 0
+    let it = n.elems()
+    while it.next(n) is .Some(pair) {
+        let mark = r.enter_item(index)
+        r.array(pair)?
+        if pair.len() != 2 { fail r.refuse(.InvalidType, "expected [name, content], found ${pair.len()} items") }
+        let name = r.nth(pair, 0, read_name)?
+        first_time(r, mut seen, name.text())?
+        let .Some(content) = pair.at(1) else { fail r.refuse(.InvalidType, "a pair has no content") }
+        let _ = r.enter_item(1)
+        out.push(read(mut r, name, content)?)
+        r.leave(mark)
+        index += 1
+    }
+    out
+}
+
+/// Finds a member that has an older spelling, and gives the key that is there. The older
+/// spelling gives a warning, and both spellings together are refused.
+priv fn spelling(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, current: str, older: str) -> str fails { morphir_ir.Refusal } {
+    if n.get(older) is .None {
+        if n.get(current) is .None { fail r.refuse(.MissingMember, "missing member \"${current}\"") }
+        return current.clone()
+    }
+    if n.get(current) is .Some(_) { fail both_spellings(mut r, current, older) }
+    older_spelling(mut r, current, older)
+    older.clone()
+}
+
+priv fn both_spellings(mut r: morphir_ir.codec.Reader, current: str, older: str) -> morphir_ir.Refusal {
+    r.refuse_member(older, .UnknownMember, "\"${older}\" is an older spelling of \"${current}\"; write only one")
+}
+
+priv fn older_spelling(mut r: morphir_ir.codec.Reader, current: str, older: str) {
+    let mark = r.enter(older)
+    r.warn(.LegacySpelling, "\"${older}\" is an older spelling of \"${current}\"")
+    r.leave(mark)
+}
+
+/// Reads a member that can be absent.
+priv fn optional_text(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, key: str) -> Option<str> fails { morphir_ir.Refusal } {
+    if n.get(key) is .None { return .None }
+    .Some(r.at(n, key) { c, v => c.text(v)? }?)
+}
+
+// Attributes ----------------------------------------------------------------------------------
+
+/// Checks the members of a payload that can have attributes.
+priv fn payload(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, required: [str], optional: [str]) fails { morphir_ir.Refusal } {
+    let allowed: Vec<str> = ["attributes", "attrs"]
+    for key in optional { allowed.push(key.clone()) }
+    r.members(n, required, allowed)?
+}
+
+/// The key of the attributes, or nothing when there are none.
+priv fn attributes_key(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Option<str> fails { morphir_ir.Refusal } {
+    if n.get("attributes") is .None && n.get("attrs") is .None { return .None }
+    .Some(spelling(mut r, n, "attributes", "attrs")?)
+}
+
+priv fn type_attributes(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> TypeAttributes fails { morphir_ir.Refusal } {
+    match attributes_key(mut r, n)? {
+        .None => TypeAttributes {},
+        .Some(key) => r.at(n, key, read_type_attributes)?,
+    }
+}
+
+priv fn value_attributes(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> ValueAttributes fails { morphir_ir.Refusal } {
+    match attributes_key(mut r, n)? {
+        .None => ValueAttributes {},
+        .Some(key) => r.at(n, key, read_value_attributes)?,
+    }
+}
+
+priv fn read_type_attributes(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> TypeAttributes fails { morphir_ir.Refusal } {
+    r.members(n, [], ["source", "constraints", "extensions"])?
+    TypeAttributes {
+        source: read_source(mut r, n)?
+        constraints: read_object(mut r, n, "constraints")?
+        extensions: read_object(mut r, n, "extensions")?
+    }
+}
+
+priv fn read_value_attributes(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> ValueAttributes fails { morphir_ir.Refusal } {
+    r.members(n, [], ["source", "inferredType", "extensions"])?
+    ValueAttributes {
+        source: read_source(mut r, n)?
+        inferred_type: optional_type(mut r, n, "inferredType")?
+        extensions: read_object(mut r, n, "extensions")?
+    }
+}
+
+priv fn read_source(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Option<SourceLocation> fails { morphir_ir.Refusal } {
+    if n.get("source") is .None { return .None }
+    .Some(r.at(n, "source") { c, v =>
+        c.members(v, ["startLine", "startColumn", "endLine", "endColumn"], [])?
+        SourceLocation {
+            start_line: c.at(v, "startLine") { d, x => read_position(d, x)? }?
+            start_column: c.at(v, "startColumn") { d, x => read_position(d, x)? }?
+            end_line: c.at(v, "endLine") { d, x => read_position(d, x)? }?
+            end_column: c.at(v, "endColumn") { d, x => read_position(d, x)? }?
+        }
+    }?)
+}
+
+priv fn read_position(r: morphir_ir.codec.Reader, n: std.json.DocNode) -> i64 fails { morphir_ir.Refusal } {
+    if n.is_number() {
+        let whole: Option<morphir_ir.Integer> = try morphir_ir.Integer.parse(morphir_ir.codec.number_text(n))
+        if whole is .Some(x) && x.to_i64() is .Some(position) { return position }
+    }
+    fail r.refuse(.InvalidType, "expected a 64-bit integer, found ${morphir_ir.codec.describe(n)}")
+}
+
+/// Reads a member that is any JSON object. An empty object gives nothing.
+priv fn read_object(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, key: str) -> Option<morphir_ir.Json> fails { morphir_ir.Refusal } {
+    if n.get(key) is .None { return .None }
+    r.at(n, key) { c, v =>
+        c.object(v)?
+        if v.len() == 0 { .None } else { .Some(morphir_ir.Json.from_node(v)) }
+    }?
+}

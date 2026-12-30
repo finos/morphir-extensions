@@ -1,0 +1,105 @@
+/// A JSON writer that puts the commas. It writes compact JSON.
+namespace morphir_ir.codec
+
+pub struct Out {
+    priv text: std.bytes.Bytes
+    priv comma: bool
+    priv attributes: bool
+}
+
+pub fn Out.new() -> Out { Out { text: std.bytes.Bytes.new(), comma: false, attributes: true } }
+
+/// A writer that omits the attributes of nodes, to compare nodes without them.
+pub fn Out.without_attributes() -> Out { Out { attributes: false, ..Out.new() } }
+
+pub fn Out.writes_attributes(o: Out) -> bool { o.attributes }
+
+priv fn Out.separate(mut o: Out) {
+    if o.comma { o.text.push_byte(',') }
+    o.comma = true
+}
+
+priv fn Out.open(mut o: Out, bracket: u8) {
+    o.separate()
+    o.text.push_byte(bracket)
+    o.comma = false
+}
+
+priv fn Out.close(mut o: Out, bracket: u8) {
+    o.text.push_byte(bracket)
+    o.comma = true
+}
+
+pub fn Out.open_object(mut o: Out) { o.open('{') }
+pub fn Out.close_object(mut o: Out) { o.close('}') }
+pub fn Out.open_array(mut o: Out) { o.open('[') }
+pub fn Out.close_array(mut o: Out) { o.close(']') }
+
+/// Starts a member of the open object. Write its value next.
+pub fn Out.key(mut o: Out, name: str) {
+    o.str(name)
+    o.text.push_byte(':')
+    o.comma = false
+}
+
+/// Writes text that already is one JSON value, such as a number.
+pub fn Out.raw(mut o: Out, json: str) {
+    o.separate()
+    o.text.push_str(json)
+}
+
+pub fn Out.str(mut o: Out, s: str) { o.raw(std.json.encode(s)) }
+pub fn Out.bool(mut o: Out, b: bool) { o.raw(if b { "true" } else { "false" }) }
+pub fn Out.null(mut o: Out) { o.raw("null") }
+pub fn Out.empty_object(mut o: Out) { o.raw("{}") }
+
+/// Writes a value of a parsed document. Numbers keep their digits.
+pub fn Out.node(mut o: Out, n: std.json.DocNode) {
+    match n.kind() {
+        .Object => {
+            o.open_object()
+            let it = n.fields()
+            while it.next(n) is .Some(f) {
+                o.key(f.key_str())
+                o.node(f.value)
+            }
+            o.close_object()
+        }
+        .Array => {
+            o.open_array()
+            let it = n.elems()
+            while it.next(n) is .Some(v) { o.node(v) }
+            o.close_array()
+        }
+        .Str => o.str(n.as_str().unwrap_or("")),
+        _ => o.raw(number_text(n)),
+    }
+}
+
+/// Gives the text that was written.
+pub fn Out.finish(move o: Out) -> str { o.text.to_str() ?? "" }
+
+/// A float as JavaScript writes it: `1` for 1.0.
+pub fn short_float(x: f64) -> str {
+    let out: str = ""
+    std.text.push_f64_shortest_compact(mut out, x)
+    out
+}
+
+/// A float that always has a fraction or an exponent: `1.0` for 1.0.
+pub fn long_float(x: f64) -> str {
+    let out: str = ""
+    std.text.push_f64_shortest(mut out, x)
+    out
+}
+
+/// Refuses a list with the same name two times. A reader refuses the text of such a list.
+pub fn distinct<T>(items: Vec<T>, name: T -> str) fails { morphir_ir.Refusal } {
+    let seen: Set<str> = Set.new()
+    for x in items {
+        let text = name(x)
+        if !seen.insert(text.clone()) {
+            fail morphir_ir.Refusal { code: .DuplicateName, path: "", message: "the name ${text} is in a list two times" }
+        }
+    }
+}

@@ -1,0 +1,44 @@
+namespace morphir_ir
+
+priv fn release(text: str) -> str {
+    let v = FormatVersion.from_release(text) catch { r => { return r.code.text() } }
+    v.to_json()
+}
+
+priv fn number(text: str) -> str {
+    let v = FormatVersion.from_number(text) catch { r => { return r.code.text() } }
+    v.to_json()
+}
+
+test "canonical spelling" {
+    assert number("1") == "1"
+    assert number("3") == "3"
+    assert release("3.0.0") == "3"
+    assert release("3.1.0") == "\"3.1.0\""
+    assert release("4.0.1") == "\"4.0.1\""
+    assert SupportTable.from_version_3().text() == "[3.0.0,3.2.0),[4.0.0,4.1.0)"
+}
+
+test "versions that are not valid" {
+    assert number("0") == "invalid_format_version_syntax"
+    assert number("-3") == "invalid_format_version_type"
+    assert number("3.0") == "invalid_format_version_type"
+    assert number("4294967296") == "format_version_out_of_range"
+    assert number("99999999999999999999999999") == "format_version_out_of_range"
+    assert release("1.0.0") == "invalid_format_version_syntax"
+    assert release("3.1") == "invalid_format_version_syntax"
+    assert release("3.01.0") == "invalid_format_version_syntax"
+    assert release("3.1.0-beta") == "invalid_format_version_syntax"
+}
+
+test "the default table has the old versions" {
+    let all = SupportTable.all()
+    let current = SupportTable.from_version_3()
+    assert all.check(FormatVersion { major: 1 }) == Support.Supported
+    assert all.check(FormatVersion { major: 2 }) == Support.Supported
+    assert current.check(FormatVersion { major: 1 }) == Support.UnsupportedMajor
+    assert all.check(FormatVersion { major: 3, minor: 1, patch: 7 }) == Support.Supported
+    assert all.check(FormatVersion { major: 3, minor: 2 }) == Support.UnsupportedMinor
+    assert all.check(FormatVersion { major: 4, minor: 1 }) == Support.UnsupportedMinor
+    assert all.check(FormatVersion { major: 5 }) == Support.UnsupportedMajor
+}

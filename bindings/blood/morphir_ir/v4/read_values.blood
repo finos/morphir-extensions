@@ -1,0 +1,568 @@
+/// The JSON reader for literals, patterns, values, value definitions and value specifications.
+namespace morphir_ir.v4
+
+// Literals ------------------------------------------------------------------------------------
+
+priv fn bad_literal(r: morphir_ir.codec.Reader, what: str, n: std.json.DocNode) -> morphir_ir.Refusal {
+    r.refuse(.InvalidLiteral, "expected ${what}, found ${morphir_ir.codec.describe(n)}")
+}
+
+priv fn is_integer(n: std.json.DocNode) -> bool {
+    let text = morphir_ir.codec.number_text(n)
+    n.is_number() && !text.contains(".") && !text.contains("e") && !text.contains("E")
+}
+
+/// Reads a literal with its wrapper, for example `{"IntegerLiteral": 42}`.
+pub fn read_literal(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Literal fails { morphir_ir.Refusal } {
+    if !n.is_object() { fail bad_literal(r, "a literal", n) }
+    let .Some(f) = sole(n, Around {}) else { fail r.refuse(.InvalidLiteral, "expected a literal with one member, found ${n.len()}") }
+    let key = f.key_str()
+    match key {
+        // The payload is the document. Its members never belong to the literal.
+        "DocumentLiteral" => .Document { value: morphir_ir.Json.from_node(f.value) },
+        "BoolLiteral" | "CharLiteral" | "StringLiteral" | "IntegerLiteral" | "WholeNumberLiteral" | "FloatLiteral" | "DecimalLiteral" =>
+            r.at(n, key) { c, v =>
+                if !v.is_object() { return literal_value(c, v, key)? }
+                let .Some(inner) = v.get("value") else { fail c.refuse(.MissingMember, "missing member \"value\"") }
+                literal_value(c, inner, key)?
+            }?,
+        _ => fail r.refuse(.InvalidLiteral, "unknown literal ${std.text.fmt_quoted(key)}"),
+    }
+}
+
+priv fn literal_value(r: morphir_ir.codec.Reader, n: std.json.DocNode, key: str) -> Literal fails { morphir_ir.Refusal } {
+    match key {
+        "BoolLiteral" => {
+            let .Some(value) = n.as_bool() else { fail bad_literal(r, "a boolean", n) }
+            .Bool { value }
+        }
+        "CharLiteral" => {
+            let .Some(value) = morphir_ir.codec.one_char(n.as_str() ?? "") else { fail bad_literal(r, "text with exactly one character", n) }
+            .Char { value }
+        }
+        "StringLiteral" => {
+            let .Some(text) = n.as_str() else { fail bad_literal(r, "text", n) }
+            .Text { value: text.clone() }
+        }
+        "FloatLiteral" => float_value(r, n)?,
+        "DecimalLiteral" => {
+            let .Some(text) = n.as_str() else { fail bad_literal(r, "text with a decimal number", n) }
+            .Decimal { value: morphir_ir.Decimal.parse(text) catch { morphir_ir.Refusal { code, message, .. } => { fail r.refuse(code, message) } } }
+        }
+        _ => integer_value(r, n)?,
+    }
+}
+
+priv fn integer_value(r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Literal fails { morphir_ir.Refusal } {
+    if !is_integer(n) { fail bad_literal(r, "an integer", n) }
+    .Integer {
+        value: morphir_ir.Integer.parse(morphir_ir.codec.number_text(n)) catch { morphir_ir.Refusal { code, message, .. } => { fail r.refuse(code, message) } }
+    }
+}
+
+priv fn float_value(r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Literal fails { morphir_ir.Refusal } {
+    let .Some(value) = morphir_ir.codec.finite(n) else { fail bad_literal(r, "a number in the range of a 64-bit float", n) }
+    .Float { value }
+}
+
+/// Reads a literal, or a boolean, a number or text for it. The digits of a number decide its
+/// kind: `1` is an integer and `1.0` is a float.
+priv fn read_short_literal(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Literal fails { morphir_ir.Refusal } {
+    if n.as_bool() is .Some(value) { return .Bool { value } }
+    if n.as_str() is .Some(text) { return .Text { value: text.clone() } }
+    if is_integer(n) { return integer_value(r, n)? }
+    if n.is_number() { return float_value(r, n)? }
+    read_literal(mut r, n)?
+}
+
+/// The payload of `Literal` and `LiteralPattern`: a literal, or `{"attributes", "literal"}`.
+priv fn read_literal_payload(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> (ValueAttributes, Literal) fails { morphir_ir.Refusal } {
+    if n.get("literal") is .None && n.get("attributes") is .None { return (ValueAttributes {}, read_short_literal(mut r, n)?) }
+    payload(mut r, n, ["literal"], [])?
+    let attributes = value_attributes(mut r, n)?
+    (attributes, r.at(n, "literal", read_short_literal)?)
+}
+
+// Patterns ------------------------------------------------------------------------------------
+
+pub fn read_pattern(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Pattern fails { morphir_ir.Refusal } {
+    if n.is_array() { return Pattern { node: .Tuple { elements: read_patterns(mut r, n)? } } }
+    if !n.is_object() { fail r.refuse(.InvalidType, "expected a pattern, found ${morphir_ir.codec.describe(n)}") }
+    let .Some(f) = sole(n, Around {}) else { fail not_a_wrapper(r, n, Around {}) }
+    if !is_pattern_key(f.key_str()) { fail unknown(r, "pattern", f.key_str()) }
+    let mark = r.enter(f.key_str())
+    let out = read_wrapped_pattern(mut r, f.value, f.key_str())?
+    r.leave(mark)
+    out
+}
+
+priv fn is_pattern_key(key: str) -> bool {
+    match key {
+        "WildcardPattern" | "EmptyListPattern" | "UnitPattern" | "AsPattern" | "TuplePattern" | "ConstructorPattern" | "HeadTailPattern" | "LiteralPattern" => true,
+        _ => false,
+    }
+}
+
+/// Reads the payload of the wrapper `key`, for which [[is_pattern_key]] is true.
+priv fn read_wrapped_pattern(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, key: str) -> Pattern fails { morphir_ir.Refusal } {
+    match key {
+        "AsPattern" => read_as(mut r, n)?,
+        "TuplePattern" => read_tuple_pattern(mut r, n)?,
+        "ConstructorPattern" => read_constructor_pattern(mut r, n)?,
+        "HeadTailPattern" => read_head_tail(mut r, n)?,
+        _ => read_leaf_pattern(mut r, n, key)?,
+    }
+}
+
+/// Reads the pattern in the member `key`.
+priv fn child_pattern(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, key: str) -> Box<Pattern> fails { morphir_ir.Refusal } {
+    let .Some(v) = n.get(key) else { fail r.refuse(.MissingMember, "missing member \"${key}\"") }
+    let mark = r.enter(key)
+    let out = Box.new(read_pattern(mut r, v)?)
+    r.leave(mark)
+    out
+}
+
+@inline(never)
+priv fn read_as(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Pattern fails { morphir_ir.Refusal } {
+    payload(mut r, n, ["pattern", "name"], [])?
+    let attributes = value_attributes(mut r, n)?
+    let pattern = child_pattern(mut r, n, "pattern")?
+    let name = r.at(n, "name", read_name)?
+    Pattern { attributes, node: .As { pattern, name } }
+}
+
+@inline(never)
+priv fn read_tuple_pattern(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Pattern fails { morphir_ir.Refusal } {
+    if !n.is_object() { return Pattern { node: .Tuple { elements: read_patterns(mut r, n)? } } }
+    payload(mut r, n, ["patterns"], [])?
+    let attributes = value_attributes(mut r, n)?
+    let elements = r.at(n, "patterns", read_patterns)?
+    Pattern { attributes, node: .Tuple { elements } }
+}
+
+@inline(never)
+priv fn read_constructor_pattern(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Pattern fails { morphir_ir.Refusal } {
+    payload(mut r, n, ["fqname", "patterns"], [])?
+    let attributes = value_attributes(mut r, n)?
+    let name = r.at(n, "fqname", read_fqname)?
+    let args = r.at(n, "patterns", read_patterns)?
+    Pattern { attributes, node: .Constructor { name, args } }
+}
+
+@inline(never)
+priv fn read_head_tail(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Pattern fails { morphir_ir.Refusal } {
+    payload(mut r, n, ["head", "tail"], [])?
+    let attributes = value_attributes(mut r, n)?
+    let head = child_pattern(mut r, n, "head")?
+    let tail = child_pattern(mut r, n, "tail")?
+    Pattern { attributes, node: .HeadTail { head, tail } }
+}
+
+@inline(never)
+priv fn read_leaf_pattern(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, key: str) -> Pattern fails { morphir_ir.Refusal } {
+    if key == "LiteralPattern" {
+        let (own, literal) = read_literal_payload(mut r, n)?
+        if literal is .Document { .. } { fail r.refuse(.InvalidLiteral, "a pattern cannot match a document") }
+        return Pattern { attributes: own, node: .Literal { literal } }
+    }
+    payload(mut r, n, [], [])?
+    let attributes = value_attributes(mut r, n)?
+    let node: PatternNode = match key {
+        "WildcardPattern" => .Wildcard,
+        "EmptyListPattern" => .EmptyList,
+        _ => .Unit,
+    }
+    Pattern { attributes, node }
+}
+
+priv fn read_patterns(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Vec<Pattern> fails { morphir_ir.Refusal } {
+    r.items(n, read_pattern)?
+}
+
+// Values --------------------------------------------------------------------------------------
+
+/// Text is a reference or a variable, never a text literal. An array is a list. A boolean and a
+/// number are literals.
+pub fn read_value(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Value fails { morphir_ir.Refusal } {
+    read_box(mut r, n)?.into_inner()
+}
+
+priv fn read_box(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Box<Value> fails { morphir_ir.Refusal } {
+    if n.is_array() { return read_short_list(mut r, n)? }
+    if !n.is_object() { return read_short_leaf(mut r, n)? }
+    let .Some(f) = sole(n, Around {}) else { fail not_a_wrapper(r, n, Around {}) }
+    if !is_value_key(f.key_str()) { fail unknown(r, "value", f.key_str()) }
+    let mark = r.enter(f.key_str())
+    let out = read_wrapped(mut r, f.value, f.key_str())?
+    r.leave(mark)
+    out
+}
+
+@inline(never)
+priv fn read_short_list(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Box<Value> fails { morphir_ir.Refusal } {
+    let items = read_values(mut r, n)?
+    Box.new(Value { node: .List { items } })
+}
+
+@inline(never)
+priv fn read_short_leaf(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Box<Value> fails { morphir_ir.Refusal } {
+    let node: ValueNode = if n.as_str() is .Some(text) {
+        if is_fqname(text) { .Reference { name: fqname_of(r, text)? } } else { .Variable { name: name_of(r, text)? } }
+    } else {
+        if n.as_bool() is .None && !n.is_number() { fail r.refuse(.InvalidType, "expected a value, found ${morphir_ir.codec.describe(n)}") }
+        .Literal { literal: read_short_literal(mut r, n)? }
+    }
+    Box.new(Value { node })
+}
+
+priv fn is_value_key(key: str) -> bool {
+    match key {
+        "Literal" | "Constructor" | "Reference" | "Variable" | "FieldFunction" | "Unit" | "Tuple" | "List" | "Record" | "Field" | "Apply" => true,
+        "Lambda" | "LetDefinition" | "LetRecursion" | "Destructure" | "IfThenElse" | "PatternMatch" | "UpdateRecord" | "Hole" => true,
+        _ => false,
+    }
+}
+
+/// Reads the payload of the wrapper `key`, for which [[is_value_key]] is true.
+priv fn read_wrapped(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, key: str) -> Box<Value> fails { morphir_ir.Refusal } {
+    match key {
+        "Literal" | "Constructor" | "Reference" | "Variable" | "FieldFunction" | "Unit" => read_leaf(mut r, n, key)?,
+        "Tuple" => read_tuple(mut r, n)?,
+        "List" => read_list(mut r, n)?,
+        "Record" => read_record(mut r, n)?,
+        "Field" => read_field_access(mut r, n)?,
+        "Apply" => read_apply(mut r, n)?,
+        "Lambda" => read_lambda(mut r, n)?,
+        "LetDefinition" => read_let(mut r, n)?,
+        "LetRecursion" => read_let_recursion(mut r, n)?,
+        "Destructure" => read_destructure(mut r, n)?,
+        "IfThenElse" => read_if(mut r, n)?,
+        "PatternMatch" => read_match(mut r, n)?,
+        "UpdateRecord" => read_update(mut r, n)?,
+        _ => read_hole(mut r, n)?,
+    }
+}
+
+/// The values without children. An object is the payload with attributes.
+@inline(never)
+priv fn read_leaf(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, key: str) -> Box<Value> fails { morphir_ir.Refusal } {
+    let attributes: ValueAttributes = ValueAttributes {}
+    let node: ValueNode = match key {
+        "Literal" => {
+            let (own, literal) = read_literal_payload(mut r, n)?
+            attributes = own
+            .Literal { literal }
+        }
+        "Constructor" | "Reference" => {
+            let name = if n.is_object() {
+                payload(mut r, n, ["fqname"], [])?
+                attributes = value_attributes(mut r, n)?
+                r.at(n, "fqname", read_fqname)?
+            } else {
+                read_fqname(mut r, n)?
+            }
+            if key == "Constructor" { .Constructor { name } } else { .Reference { name } }
+        }
+        "Variable" | "FieldFunction" => {
+            let name = if n.is_object() {
+                payload(mut r, n, ["name"], [])?
+                attributes = value_attributes(mut r, n)?
+                r.at(n, "name", read_name)?
+            } else {
+                read_name(mut r, n)?
+            }
+            if key == "Variable" { .Variable { name } } else { .FieldFunction { name } }
+        }
+        _ => {
+            payload(mut r, n, [], [])?
+            attributes = value_attributes(mut r, n)?
+            .Unit
+        }
+    }
+    Box.new(Value { attributes, node })
+}
+
+@inline(never)
+priv fn read_tuple(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Box<Value> fails { morphir_ir.Refusal } {
+    if !n.is_object() {
+        let short = read_values(mut r, n)?
+        return Box.new(Value { node: .Tuple { elements: short } })
+    }
+    payload(mut r, n, ["elements"], [])?
+    let attributes = value_attributes(mut r, n)?
+    let elements = r.at(n, "elements", read_values)?
+    Box.new(Value { attributes, node: .Tuple { elements } })
+}
+
+@inline(never)
+priv fn read_list(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Box<Value> fails { morphir_ir.Refusal } {
+    if !n.is_object() { return read_short_list(mut r, n)? }
+    payload(mut r, n, ["items"], [])?
+    let attributes = value_attributes(mut r, n)?
+    let items = r.at(n, "items", read_values)?
+    Box.new(Value { attributes, node: .List { items } })
+}
+
+@inline(never)
+priv fn read_record(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Box<Value> fails { morphir_ir.Refusal } {
+    r.object(n)?
+    if !has_fields_member(n) {
+        r.warn(.LegacySpelling, "fields directly in \"Record\" are an older spelling; write {\"fields\": {...}}")
+        let older = read_field_values(mut r, n)?
+        return Box.new(Value { node: .Record { fields: older } })
+    }
+    payload(mut r, n, ["fields"], [])?
+    let attributes = value_attributes(mut r, n)?
+    let fields = r.at(n, "fields", read_field_values)?
+    Box.new(Value { attributes, node: .Record { fields } })
+}
+
+/// Reads the value in the member `key`.
+priv fn child(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, key: str) -> Box<Value> fails { morphir_ir.Refusal } {
+    let .Some(v) = n.get(key) else { fail r.refuse(.MissingMember, "missing member \"${key}\"") }
+    let mark = r.enter(key)
+    let out = read_box(mut r, v)?
+    r.leave(mark)
+    out
+}
+
+@inline(never)
+priv fn read_field_access(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Box<Value> fails { morphir_ir.Refusal } {
+    payload(mut r, n, [], ["target", "subject", "name", "fieldName"])?
+    let attributes = value_attributes(mut r, n)?
+    let target_key = spelling(mut r, n, "target", "subject")?
+    let name_key = spelling(mut r, n, "name", "fieldName")?
+    let target = child(mut r, n, target_key)?
+    let name = r.at(n, name_key, read_name)?
+    Box.new(Value { attributes, node: .Field { target, name } })
+}
+
+@inline(never)
+priv fn read_apply(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Box<Value> fails { morphir_ir.Refusal } {
+    payload(mut r, n, ["function", "argument"], [])?
+    let attributes = value_attributes(mut r, n)?
+    let function = child(mut r, n, "function")?
+    let argument = child(mut r, n, "argument")?
+    Box.new(Value { attributes, node: .Apply { function, argument } })
+}
+
+@inline(never)
+priv fn read_lambda(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Box<Value> fails { morphir_ir.Refusal } {
+    payload(mut r, n, ["pattern", "body"], [])?
+    let attributes = value_attributes(mut r, n)?
+    let pattern = r.at(n, "pattern", read_pattern)?
+    let body = child(mut r, n, "body")?
+    Box.new(Value { attributes, node: .Lambda { pattern, body } })
+}
+
+@inline(never)
+priv fn read_let(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Box<Value> fails { morphir_ir.Refusal } {
+    payload(mut r, n, [], ["name", "valueName", "definition", "valueDefinition", "in", "inValue"])?
+    let attributes = value_attributes(mut r, n)?
+    let name_key = spelling(mut r, n, "name", "valueName")?
+    let definition_key = spelling(mut r, n, "definition", "valueDefinition")?
+    let body_key = spelling(mut r, n, "in", "inValue")?
+    let name = r.at(n, name_key, read_name)?
+    let definition = r.at(n, definition_key) { c, v => Box.new(read_value_definition(mut c, v)?) }?
+    let body = child(mut r, n, body_key)?
+    Box.new(Value { attributes, node: .LetDefinition { name, definition, body } })
+}
+
+@inline(never)
+priv fn read_let_recursion(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Box<Value> fails { morphir_ir.Refusal } {
+    payload(mut r, n, ["definitions", "in"], [])?
+    let attributes = value_attributes(mut r, n)?
+    let definitions = r.at(n, "definitions") { c, v =>
+        read_map(mut c, v) { d, name, x => NamedDefinition { name: name.clone(), definition: read_value_definition(mut d, x)? } }?
+    }?
+    let body = child(mut r, n, "in")?
+    Box.new(Value { attributes, node: .LetRecursion { definitions, body } })
+}
+
+@inline(never)
+priv fn read_destructure(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Box<Value> fails { morphir_ir.Refusal } {
+    payload(mut r, n, ["pattern", "value", "in"], [])?
+    let attributes = value_attributes(mut r, n)?
+    let pattern = r.at(n, "pattern", read_pattern)?
+    let value = child(mut r, n, "value")?
+    let body = child(mut r, n, "in")?
+    Box.new(Value { attributes, node: .Destructure { pattern, value, body } })
+}
+
+@inline(never)
+priv fn read_if(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Box<Value> fails { morphir_ir.Refusal } {
+    payload(mut r, n, ["condition"], ["then", "thenBranch", "else", "elseBranch"])?
+    let attributes = value_attributes(mut r, n)?
+    let then_key = spelling(mut r, n, "then", "thenBranch")?
+    let else_key = spelling(mut r, n, "else", "elseBranch")?
+    let condition = child(mut r, n, "condition")?
+    let then_branch = child(mut r, n, then_key)?
+    let else_branch = child(mut r, n, else_key)?
+    Box.new(Value { attributes, node: .IfThenElse { condition, then_branch, else_branch } })
+}
+
+@inline(never)
+priv fn read_match(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Box<Value> fails { morphir_ir.Refusal } {
+    payload(mut r, n, ["value", "cases"], [])?
+    let attributes = value_attributes(mut r, n)?
+    let value = child(mut r, n, "value")?
+    let cases = r.at(n, "cases") { c, v => c.items(v, read_case)? }?
+    Box.new(Value { attributes, node: .PatternMatch { value, cases } })
+}
+
+@inline(never)
+priv fn read_update(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Box<Value> fails { morphir_ir.Refusal } {
+    payload(mut r, n, ["target", "fields"], [])?
+    let attributes = value_attributes(mut r, n)?
+    let target = child(mut r, n, "target")?
+    let fields = r.at(n, "fields", read_field_values)?
+    Box.new(Value { attributes, node: .UpdateRecord { target, fields } })
+}
+
+@inline(never)
+priv fn read_hole(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Box<Value> fails { morphir_ir.Refusal } {
+    payload(mut r, n, ["reason"], ["expectedType"])?
+    let attributes = value_attributes(mut r, n)?
+    let reason = r.at(n, "reason", read_hole_reason)?
+    let expected: Option<Box<Type>> = if n.get("expectedType") is .None { .None } else { .Some(Box.new(r.at(n, "expectedType", read_type)?)) }
+    Box.new(Value { attributes, node: .Hole { reason, expected } })
+}
+
+priv fn read_case(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Case fails { morphir_ir.Refusal } {
+    r.members(n, ["pattern", "body"], [])?
+    Case { pattern: r.at(n, "pattern", read_pattern)?, body: r.at(n, "body", read_value)? }
+}
+
+priv fn read_values(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Vec<Value> fails { morphir_ir.Refusal } {
+    r.items(n, read_value)?
+}
+
+priv fn read_field_values(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Vec<NamedValue> fails { morphir_ir.Refusal } {
+    read_map(mut r, n) { c, name, v => NamedValue { name: name.clone(), value: read_value(mut c, v)? } }?
+}
+
+priv fn optional_value(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, key: str) -> Option<Value> fails { morphir_ir.Refusal } {
+    if n.get(key) is .None { return .None }
+    .Some(r.at(n, key, read_value)?)
+}
+
+// Definitions and specifications --------------------------------------------------------------
+
+/// `{name: type}`, or an array of pairs.
+priv fn read_inputs(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Vec<NamedType> fails { morphir_ir.Refusal } {
+    if n.is_array() { read_typed_pairs(mut r, n)? } else { read_fields(mut r, n)? }
+}
+
+pub fn read_value_definition(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> ValueDefinition fails { morphir_ir.Refusal } {
+    read_value_definition_in(mut r, n, Around {})?
+}
+
+priv fn read_value_definition_in(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, around: Around) -> ValueDefinition fails { morphir_ir.Refusal } {
+    r.object(n)?
+    let .Some(f) = sole(n, around) else { fail not_a_wrapper(r, n, around) }
+    let key = f.key_str()
+    match key {
+        "ExpressionBody" => r.at(n, key, read_expression_body)?,
+        "NativeBody" | "ExternalBody" | "IncompleteBody" => r.at(n, key) { c, v => read_other_body(mut c, v, key)? }?,
+        _ => fail unknown(r, "value definition", key),
+    }
+}
+
+@inline(never)
+priv fn read_expression_body(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> ValueDefinition fails { morphir_ir.Refusal } {
+    r.members(n, ["inputTypes", "outputType", "body"], [])?
+    let inputs = r.at(n, "inputTypes", read_inputs)?
+    let output = r.at(n, "outputType", read_type)?
+    let body = child(mut r, n, "body")?
+    ValueDefinition { inputs, body: .Expression { output, body: body.into_inner() } }
+}
+
+@inline(never)
+priv fn read_other_body(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, key: str) -> ValueDefinition fails { morphir_ir.Refusal } {
+    match key {
+        "NativeBody" => r.members(n, ["inputTypes", "outputType", "nativeInfo"], [])?,
+        "ExternalBody" => r.members(n, ["inputTypes", "outputType"], ["externals", "externalName", "targetPlatform", "body"])?,
+        _ => r.members(n, ["inputTypes", "incompleteness"], ["outputType", "partialBody"])?,
+    }
+    let inputs = r.at(n, "inputTypes", read_inputs)?
+    if key == "IncompleteBody" {
+        let incompleteness = r.at(n, "incompleteness", read_incompleteness)?
+        return ValueDefinition {
+            inputs
+            body: .Incomplete { incompleteness, output: optional_type(mut r, n, "outputType")?, partial: optional_value(mut r, n, "partialBody")? }
+        }
+    }
+    let output = r.at(n, "outputType", read_type)?
+    let body: DefinitionBody = match key {
+        "NativeBody" => .Native { output, info: r.at(n, "nativeInfo", read_native_info)? },
+        _ => .External { output, externals: read_externals(mut r, n)?, fallback: optional_value(mut r, n, "body")? },
+    }
+    ValueDefinition { inputs, body }
+}
+
+/// Reads `externals`, or `externalName` with `targetPlatform`, the older spelling for one item.
+priv fn read_externals(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Vec<External> fails { morphir_ir.Refusal } {
+    if n.get("externals") is .Some(_) {
+        for older in ["externalName", "targetPlatform"] {
+            if n.get(older) is .Some(_) { fail both_spellings(mut r, "externals", older) }
+        }
+        return r.at(n, "externals") { c, v =>
+            let seen: Set<str> = Set.new()
+            let out = c.items(v) { d, x =>
+                d.members(x, ["targetPlatform", "externalName"], [])?
+                let platform = d.at(x, "targetPlatform") { e, t => e.text(t)? }?
+                let name = d.at(x, "externalName") { e, t => e.text(t)? }?
+                External { platform, name }
+            }?
+            if out.is_empty() { fail c.refuse(.InvalidType, "externals must have one or more items") }
+            for i in 0..out.len() {
+                if !seen.insert(out[i].platform.clone()) {
+                    let _ = c.enter_item(i)
+                    fail c.refuse_member("targetPlatform", .DuplicateMember, "the platform ${out[i].platform} is there two times")
+                }
+            }
+            out
+        }?
+    }
+    if n.get("externalName") is .None && n.get("targetPlatform") is .None { fail r.refuse(.MissingMember, "missing member \"externals\"") }
+    let name = r.at(n, "externalName") { c, v => c.text(v)? }?
+    let platform = r.at(n, "targetPlatform") { c, v => c.text(v)? }?
+    r.warn(.LegacySpelling, "\"externalName\" and \"targetPlatform\" are an older spelling of \"externals\"")
+    [External { platform, name }]
+}
+
+pub fn read_native_info(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> NativeInfo fails { morphir_ir.Refusal } {
+    r.members(n, ["hint"], ["description"])?
+    NativeInfo { hint: r.at(n, "hint", read_native_hint)?, description: optional_text(mut r, n, "description")? }
+}
+
+priv fn read_native_hint(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> NativeHint fails { morphir_ir.Refusal } {
+    r.object(n)?
+    let .Some(f) = sole(n, Around {}) else { fail not_a_wrapper(r, n, Around {}) }
+    let key = f.key_str()
+    let hint: NativeHint = match key {
+        "Arithmetic" => .Arithmetic,
+        "Comparison" => .Comparison,
+        "StringOp" => .StringOp,
+        "CollectionOp" => .CollectionOp,
+        "PlatformSpecific" => {
+            return r.at(n, key) { c, v =>
+                c.members(v, ["platform"], [])?
+                .PlatformSpecific { platform: c.at(v, "platform") { d, x => d.text(x)? }? }
+            }?
+        }
+        _ => fail unknown(r, "native hint", key),
+    }
+    r.at(n, key) { c, v => c.members(v, [], [])? }?
+    hint
+}
+
+pub fn read_value_specification(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> ValueSpecification fails { morphir_ir.Refusal } {
+    r.members(n, ["output"], ["annotations", "inputs", "doc"])?
+    ValueSpecification {
+        annotations: optional_annotations(mut r, n)?
+        inputs: if n.get("inputs") is .None { [] } else { r.at(n, "inputs", read_inputs)? }
+        output: r.at(n, "output", read_type)?
+    }
+}

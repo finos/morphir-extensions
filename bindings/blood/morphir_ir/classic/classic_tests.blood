@@ -1,0 +1,166 @@
+namespace morphir_ir.classic
+
+/// Reads one node and writes it again with `copy`. Gives the text or the refusal.
+priv fn node(version: Version, text: str, copy: (Spelling, mut morphir_ir.codec.Reader, std.json.DocNode, mut morphir_ir.codec.Out) -> () fails E) -> str fails { morphir_ir.Refusal, E } {
+    let doc = morphir_ir.codec.open(text, 1000)?
+    let r = morphir_ir.codec.Reader.new()
+    let o = morphir_ir.codec.Out.new()
+    copy(Spelling.of(version), mut r, doc.root(), mut o)?
+    o.finish()
+}
+
+priv fn shown(r: morphir_ir.Refusal) -> str { "${r.code.text()} ${r.path}" }
+
+priv fn literal(version: Version, text: str) -> str {
+    node(version, text) { s, r, n, o =>
+        let x = read_literal(s, mut r, n)?
+        write_literal(s, mut o, x)?
+    } catch { r => shown(r) }
+}
+
+priv fn tpe(version: Version, text: str) -> str {
+    node(version, text) { s, r, n, o =>
+        let x = read_type(s, mut r, n)?
+        write_type(s, mut o, x)?
+    } catch { r => shown(r) }
+}
+
+priv fn value(version: Version, text: str) -> str {
+    node(version, text) { s, r, n, o =>
+        let x = read_value(s, mut r, n)?
+        write_value(s, mut o, x)?
+    } catch { r => shown(r) }
+}
+
+priv fn specification(version: Version, text: str) -> str {
+    node(version, text) { s, r, n, o =>
+        let x = read_type_specification(s, mut r, n)?
+        write_type_specification(s, mut o, x)?
+    } catch { r => shown(r) }
+}
+
+priv fn module(version: Version, text: str) -> str {
+    let name = morphir_ir.Path.parse("m") catch { r => { return shown(r) } }
+    node(version, text) { s, r, n, o =>
+        let x = read_module_specification(s, mut r, n, name)?
+        write_module_specification(s, mut o, x)?
+    } catch { r => shown(r) }
+}
+
+test "numbers keep their digits" {
+    let long = "[\"WholeNumberLiteral\",123456789012345678901234567890123456789012345678901234567890]"
+    assert literal(.V30, long) == long
+    assert literal(.V30, "[\"DecimalLiteral\",\"1.100000000000000000000000000001\"]") == "[\"DecimalLiteral\",\"1.100000000000000000000000000001\"]"
+    assert literal(.V30, "[\"WholeNumberLiteral\",1.5]") == "invalid_type /1"
+    assert literal(.V30, "[\"WholeNumberLiteral\",\"1\"]") == "invalid_type /1"
+    assert literal(.V30, "[\"DecimalLiteral\",\"x\"]") == "invalid_type /1"
+}
+
+test "a whole float has no fraction" {
+    assert literal(.V30, "[\"FloatLiteral\",4]") == "[\"FloatLiteral\",4]"
+    assert literal(.V30, "[\"FloatLiteral\",4.0]") == "[\"FloatLiteral\",4]"
+    assert literal(.V30, "[\"FloatLiteral\",0.1]") == "[\"FloatLiteral\",0.1]"
+    assert literal(.V30, "[\"FloatLiteral\",1e999]") == "invalid_type /1"
+}
+
+test "a float that JSON cannot write" {
+    let o = morphir_ir.codec.Out.new()
+    let code: Option<morphir_ir.Code> = .None
+    write_literal(Spelling.of(.V30), mut o, .Float { value: 1.0 / 0.0 }) catch { r => { code = .Some(r.code) } }
+    assert code == .Some(morphir_ir.Code.InvalidLiteral)
+}
+
+test "a character is one Unicode character" {
+    assert literal(.V30, "[\"CharLiteral\",\"\\ud83d\\ude00\"]") == "[\"CharLiteral\",\"😀\"]"
+    assert literal(.V30, "[\"CharLiteral\",\"\"]") == "invalid_type /1"
+    assert literal(.V30, "[\"CharLiteral\",\"ab\"]") == "invalid_type /1"
+}
+
+test "each version refuses the tags of the other versions" {
+    assert literal(.V1, "[\"int_literal\",1]") == "[\"int_literal\",1]"
+    assert literal(.V2, "[\"int_literal\",1]") == "invalid_type "
+    assert literal(.V2, "[\"bool_literal\",true]") == "[\"BoolLiteral\",true]"
+    assert literal(.V30, "[\"bool_literal\",true]") == "invalid_type "
+    assert tpe(.V1, "[\"unit\",{}]") == "[\"unit\",{}]"
+    assert tpe(.V1, "[\"Unit\",{}]") == "invalid_type "
+    assert tpe(.V2, "[\"unit\",{}]") == "invalid_type "
+    assert value(.V2, "[\"unit\",{}]") == "[\"unit\",{}]"
+    assert value(.V2, "[\"Unit\",{}]") == "invalid_type "
+    assert value(.V30, "[\"unit\",{}]") == "invalid_type "
+}
+
+test "types that are not valid" {
+    assert tpe(.V30, "[\"Unit\"]") == "invalid_type "
+    assert tpe(.V30, "[\"Unit\",{\"a\":1}]") == "invalid_type /1"
+    assert tpe(.V30, "[\"Unit\",{},1]") == "invalid_type "
+    assert tpe(.V30, "[\"Variable\",{},\"a\"]") == "invalid_type /2"
+    assert tpe(.V30, "[\"Variable\",{},[\"A\"]]") == "invalid_type /2"
+    assert tpe(.V30, "[\"Reference\",{},[[[\"a\"]],[[\"b\"]]],[]]") == "invalid_type /2"
+    assert tpe(.V30, "[\"Record\",{},[[[\"a\"],[\"Unit\",{}]]]]") == "invalid_type /2/0"
+    assert tpe(.V30, "[\"Record\",{},[{\"name\":[\"a\"]}]]") == "missing_member /2/0"
+    assert tpe(.V30, "{\"Unit\":{}}") == "invalid_type "
+}
+
+test "a name that is in a list two times" {
+    let field = "{\"name\":[\"a\"],\"tpe\":[\"Unit\",{}]}"
+    assert tpe(.V30, "[\"Record\",{},[${field},${field}]]") == "duplicate_name /2/1"
+    let item = "[[\"a\"],[\"Unit\",{}]]"
+    assert value(.V30, "[\"Record\",{},[${item},${item}]]") == "duplicate_name /2/1"
+}
+
+test "version 1 record fields" {
+    let pair = "[\"record\",{},[[[\"a\"],[\"unit\",{}]]]]"
+    assert tpe(.V1, pair) == pair
+    assert tpe(.V1, "[\"record\",{},[{\"name\":[\"a\"],\"tpe\":[\"unit\",{}]}]]") == pair
+}
+
+test "a derived type specification in version 1" {
+    let body = "[],{\"baseType\":[\"unit\",{}],\"fromBaseType\":[[[\"a\"]],[[\"b\"]],[\"c\"]],\"toBaseType\":[[[\"a\"]],[[\"b\"]],[\"d\"]]}]"
+    assert specification(.V1, "[\"derived_type_specification\",${body}") == "[\"DerivedTypeSpecification\",${body}"
+    assert specification(.V1, "[\"DerivedTypeSpecification\",${body}") == "[\"DerivedTypeSpecification\",${body}"
+}
+
+test "an entry without documentation, and the opaque type that looks like a pair" {
+    let written = "{\"types\":[[[\"t\"],[\"\",[\"opaque_type_specification\",[[\"a\"]]]]]],\"values\":[]}"
+    assert module(.V1, "{\"types\":[[[\"t\"],[\"opaque_type_specification\",[[\"a\"]]]]],\"values\":[]}") == written
+    assert module(.V1, "{\"types\":[[[\"t\"],[\"opaque_type_specification\",[]]]],\"values\":[]}") == written.replace("[[\"a\"]]", "[]")
+    assert module(.V1, written) == written
+    assert module(.V1, "{\"types\":[[[\"t\"],{\"doc\":\"\",\"value\":[\"opaque_type_specification\",[[\"a\"]]]}]],\"values\":[]}") == written
+    let bare = "{\"types\":[[[\"t\"],[\"OpaqueTypeSpecification\",[]]]],\"values\":[]}"
+    assert module(.V2, bare) == "{\"types\":[[[\"t\"],{\"doc\":\"\",\"value\":[\"OpaqueTypeSpecification\",[]]}]],\"values\":[],\"doc\":null}"
+    assert module(.V30, bare) == "invalid_type /types/0/1"
+}
+
+test "a value in a Library must have its type" {
+    let s = Spelling { typed: true, ..Spelling.of(.V30) }
+    let doc = morphir_ir.codec.open("[\"Unit\",{}]", 10)?
+    let r = morphir_ir.codec.Reader.new()
+    let read_code: str = ""
+    let v = read_value(s, mut r, doc.root()) catch { e => {
+        read_code = shown(e)
+        Value { node: .Unit }
+    } }
+    assert read_code == "invalid_type /1"
+    let o = morphir_ir.codec.Out.new()
+    let write_code: str = ""
+    write_value(s, mut o, v) catch { e => { write_code = shown(e) } }
+    assert write_code == "missing_inferred_type "
+}
+
+test "Specs needs version 3.1" {
+    let doc = morphir_ir.codec.open("[\"Specs\",[[\"a\"]],[],{\"modules\":[]}]", 10)?
+    let r = morphir_ir.codec.Reader.new()
+    let specs = read_distribution(Spelling.of(.V31), mut r, doc.root())?
+    let o = morphir_ir.codec.Out.new()
+    write_distribution(Spelling.of(.V31), mut o, specs)?
+    assert o.finish() == "[\"Specs\",[[\"a\"]],[],{\"modules\":[]}]"
+    let code: str = ""
+    let _ = read_distribution(Spelling.of(.V30), mut r, doc.root()) catch { e => {
+        code = shown(e)
+        specs.clone()
+    } }
+    assert code == "specs_before_3_1 "
+    let p = morphir_ir.codec.Out.new()
+    write_distribution(Spelling.of(.V30), mut p, specs) catch { e => { code = "write ${shown(e)}" } }
+    assert code == "write specs_before_3_1 "
+}

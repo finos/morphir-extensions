@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+#MISE description="Run the tests of the Blood workspace"
+. "$(dirname "$0")/_env.sh"
+blood test "$@"

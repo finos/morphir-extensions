@@ -1,0 +1,210 @@
+/// The low-level JSON layer: a cursor that knows its location, and the checks that each reader
+/// uses. Most programs need only `morphir_ir.read`.
+namespace morphir_ir.codec
+
+/// The location of a reader in a document, and the warnings that it collected.
+///
+/// `enter` and `leave` keep the location. A reader that fails does not call `leave`, so the
+/// location is still correct when [[Reader.refuse]] makes the refusal.
+pub struct Reader {
+    priv path: std.bytes.Bytes
+    pub warnings: Vec<morphir_ir.Warning>
+}
+
+pub fn Reader.new() -> Reader { Reader { path: std.bytes.Bytes.new(), warnings: [] } }
+
+/// Goes to a member of the current object. Give the result to [[Reader.leave]].
+pub fn Reader.enter(mut r: Reader, key: str) -> u64 {
+    let mark = r.path.len()
+    r.path.push_byte('/')
+    let bytes: [u8] = key
+    for b in bytes {
+        if b == '~' { r.path.push_str("~0") }
+        else if b == '/' { r.path.push_str("~1") }
+        else { r.path.push_byte(b) }
+    }
+    mark
+}
+
+/// Goes to an item of the current array. Give the result to [[Reader.leave]].
+pub fn Reader.enter_item(mut r: Reader, index: u64) -> u64 {
+    let mark = r.path.len()
+    r.path.push_byte('/')
+    r.path.push_u64(index)
+    mark
+}
+
+/// Goes back to the location before the matching `enter` or `enter_item`.
+pub fn Reader.leave(mut r: Reader, mark: u64) { r.path.truncate(mark) }
+
+/// The JSON Pointer of the current location.
+pub fn Reader.location(r: Reader) -> str { r.path.to_str() ?? "" }
+
+/// A refusal at the current location.
+pub fn Reader.refuse(r: Reader, code: morphir_ir.Code, message: str) -> morphir_ir.Refusal {
+    morphir_ir.Refusal { code, path: r.location(), message: message.clone() }
+}
+
+/// A refusal at a member of the current object.
+pub fn Reader.refuse_member(mut r: Reader, key: str, code: morphir_ir.Code, message: str) -> morphir_ir.Refusal {
+    let mark = r.enter(key)
+    let refusal = r.refuse(code, message)
+    r.leave(mark)
+    refusal
+}
+
+/// Records a warning at the current location.
+pub fn Reader.warn(mut r: Reader, code: morphir_ir.Code, message: str) {
+    r.warnings.push(morphir_ir.Warning { code, path: r.location(), message: message.clone() })
+}
+
+/// What to call a JSON value in a message.
+pub fn describe(n: std.json.DocNode) -> str {
+    match n.kind() {
+        .Null => "null",
+        .Bool => "a boolean",
+        .Number => "a number",
+        .Str => "text",
+        .Array => "an array",
+        .Object => "an object",
+    }
+}
+
+/// Refuses a value that is not an object.
+pub fn Reader.object(r: Reader, n: std.json.DocNode) fails { morphir_ir.Refusal } {
+    if !n.is_object() { fail r.refuse(.InvalidType, "expected an object, found ${describe(n)}") }
+}
+
+/// Refuses a value that is not an array.
+pub fn Reader.array(r: Reader, n: std.json.DocNode) fails { morphir_ir.Refusal } {
+    if !n.is_array() { fail r.refuse(.InvalidType, "expected an array, found ${describe(n)}") }
+}
+
+/// Refuses a value that is not text.
+pub fn Reader.text(r: Reader, n: std.json.DocNode) -> str fails { morphir_ir.Refusal } {
+    match n.as_str() {
+        .Some(s) => s.clone(),
+        .None => fail r.refuse(.InvalidType, "expected text, found ${describe(n)}"),
+    }
+}
+
+/// The number as it is in the JSON text.
+pub fn number_text(n: std.json.DocNode) -> str { std.text.from_utf8_slice(n.raw_bytes()) ?? "" }
+
+priv fn contains(names: [str], key: str) -> bool {
+    for name in names {
+        if name == key { return true }
+    }
+    false
+}
+
+/// Checks the members of an object: first a member that is not known, then one that is absent.
+pub fn Reader.members(mut r: Reader, n: std.json.DocNode, required: [str], optional: [str]) fails { morphir_ir.Refusal } {
+    r.object(n)?
+    let it = n.fields()
+    while it.next(n) is .Some(f) {
+        let key = f.key_str()
+        if !contains(required, key) && !contains(optional, key) {
+            fail r.refuse_member(key, .UnknownMember, "unknown member \"${key}\"")
+        }
+    }
+    for name in required {
+        if n.get(name) is .None { fail r.refuse(.MissingMember, "missing member \"${name}\"") }
+    }
+}
+
+/// Reads the member `key` with `read`, at the location of that member. Fails with
+/// `missing_member`.
+pub fn Reader.at<T>(mut r: Reader, n: std.json.DocNode, key: str, read: (mut Reader, std.json.DocNode) -> T fails E) -> T fails { morphir_ir.Refusal, E } {
+    match n.get(key) {
+        .Some(v) => {
+            let mark = r.enter(key)
+            let out = read(mut r, v)?
+            r.leave(mark)
+            out
+        }
+        .None => fail r.refuse(.MissingMember, "missing member \"${key}\""),
+    }
+}
+
+/// Reads the item `index` of an array with `read`, at the location of that item.
+pub fn Reader.nth<T>(mut r: Reader, n: std.json.DocNode, index: u64, read: (mut Reader, std.json.DocNode) -> T fails E) -> T fails { morphir_ir.Refusal, E } {
+    match n.at(index) {
+        .Some(v) => {
+            let mark = r.enter_item(index)
+            let out = read(mut r, v)?
+            r.leave(mark)
+            out
+        }
+        .None => fail r.refuse(.InvalidType, "item ${index} of the array is missing"),
+    }
+}
+
+/// Reads each item of an array.
+pub fn Reader.items<T>(mut r: Reader, n: std.json.DocNode, read: (mut Reader, std.json.DocNode) -> T fails E) -> Vec<T> fails { morphir_ir.Refusal, E } {
+    r.array(n)?
+    let out: Vec<T> = []
+    let index: u64 = 0
+    let it = n.elems()
+    while it.next(n) is .Some(v) {
+        let mark = r.enter_item(index)
+        out.push(read(mut r, v)?)
+        r.leave(mark)
+        index += 1
+    }
+    out
+}
+
+/// Parses JSON text. Fails with `invalid_json`, or with `nesting_too_deep` when objects and
+/// arrays are nested in more than `max_depth` levels.
+pub fn open(text: [u8], max_depth: u64) -> std.json.Doc from { text } fails { morphir_ir.Refusal } {
+    let bytes: [u8] = if text.len() >= 3 && text[0] == 0xef && text[1] == 0xbb && text[2] == 0xbf { text[3..] } else { text }
+    std.json.Doc.parse_bytes_with(bytes, std.json.ParseOptions { max_depth, surrogates: .Reject }) catch {
+        e => {
+            let code: morphir_ir.Code = if e.expected.starts_with("at most ") { .NestingTooDeep } else { .InvalidJson }
+            fail morphir_ir.Refusal { code, path: "", message: e.format_in(bytes), position: .Some(e.location(bytes)) }
+        }
+    }
+}
+
+/// Refuses an object that has the same member two times, anywhere below `n`.
+pub fn Reader.unique_members(mut r: Reader, n: std.json.DocNode) fails { morphir_ir.Refusal } {
+    if n.is_object() {
+        let seen: Set<str> = Set.new()
+        let it = n.fields()
+        while it.next(n) is .Some(f) {
+            let key = f.key_str()
+            let mark = r.enter(key)
+            if !seen.insert(key) { fail r.refuse(.DuplicateMember, "the member is in the object two times") }
+            r.unique_members(f.value)?
+            r.leave(mark)
+        }
+    } else if n.is_array() {
+        let index: u64 = 0
+        let it = n.elems()
+        while it.next(n) is .Some(v) {
+            let mark = r.enter_item(index)
+            r.unique_members(v)?
+            r.leave(mark)
+            index += 1
+        }
+    }
+}
+
+/// The character of a text that has exactly one.
+pub fn one_char(text: str) -> Option<std.text.Char> {
+    let found: Option<std.text.Char> = .None
+    for c in text.chars() {
+        if found is .Some(_) { return .None }
+        found = .Some(c)
+    }
+    found
+}
+
+/// The value of a number that fits a 64-bit float.
+pub fn finite(n: std.json.DocNode) -> Option<f64> {
+    match n.as_f64() {
+        .Some(x) => if x.is_finite() { .Some(x) } else { .None },
+        .None => .None,
+    }
+}

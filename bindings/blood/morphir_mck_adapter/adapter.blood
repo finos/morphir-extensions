@@ -1,0 +1,219 @@
+/// The answers to the requests of the compatibility kit, protocol version 1.
+namespace morphir_mck_adapter
+
+pub enum Answer {
+    Text { json: str }
+    Exit
+}
+
+const NODES: [str; 18] = [
+    "Name", "Path", "FQName", "FormatVersion", "Type", "Literal", "Pattern", "Value",
+    "TypeSpecification", "TypeDefinition", "ValueSpecification", "ValueDefinition",
+    "AccessControlledTypeDefinition", "AccessControlledValueDefinition",
+    "ModuleDefinition", "ModuleSpecification", "IRFile", "Distribution",
+]
+
+/// A problem that the kit sees. `stage` is `syntax`, `normalization` or `semantic`.
+priv struct Problem {
+    code: str
+    stage: str
+    path: str
+    message: str
+}
+
+/// A node that the library accepted.
+priv struct Decoded {
+    kind: str
+    json: str
+    warnings: Vec<morphir_ir.Warning>
+}
+
+/// Answers one line.
+pub fn answer(line: [u8]) -> Answer {
+    let doc = morphir_ir.codec.open(line, 100) catch { r => { return .Text { json: problem_text("null", Problem { code: "protocol_error", stage: "syntax", path: "", message: r.message }) } } }
+    let root = doc.root()
+    let id: str = match root.get("id") {
+        .Some(n) => if n.is_number() { morphir_ir.codec.number_text(n) } else { "null" },
+        .None => "null",
+    }
+    let op = member(root, "op")
+    // This adapter knows only version 1, which has no `contractVersion` in the request.
+    if root.get("contractVersion") is .Some(_) { return refuse(id, "protocol_error", "this adapter has contract version 1") }
+    match op {
+        "exit" => .Exit,
+        "capabilities" => .Text { json: capabilities(id) },
+        "decode" => {
+            let result = decode(root) catch { p => { return .Text { json: problem_text(id, p) } } }
+            .Text { json: decoded_text(id, result) }
+        }
+        "readTree" | "writeTree" => refuse(id, "unsupported_layout", "this binding has no document trees"),
+        _ => refuse(id, "protocol_error", "unknown operation ${std.text.fmt_quoted(op)}"),
+    }
+}
+
+priv fn member(n: std.json.DocNode, key: str) -> str {
+    match n.get(key) {
+        .Some(v) => v.as_str() ?? "",
+        .None => "",
+    }
+}
+
+priv fn refuse(id: str, code: str, message: str) -> Answer {
+    .Text { json: problem_text(id, Problem { code: code.clone(), stage: "semantic", path: "", message: message.clone() }) }
+}
+
+/// The kit writes the root as `/`, a JSON Pointer writes it as the empty text.
+priv fn cursor(path: str) -> str { if path.is_empty() { "/" } else { path.clone() } }
+
+priv fn capabilities(id: str) -> str {
+    let o = morphir_ir.codec.Out.new()
+    o.open_object()
+    o.key("id")
+    o.raw(id)
+    o.key("contractVersion")
+    o.raw("1")
+    o.key("binding")
+    o.str("morphir-blood")
+    o.key("language")
+    o.str("blood")
+    o.key("formatVersions")
+    o.str(morphir_ir.SupportTable.from_version_3().text())
+    o.key("versions")
+    o.raw("[3,4]")
+    o.key("profiles")
+    o.raw("[\"json\"]")
+    o.key("layouts")
+    o.raw("[\"single\"]")
+    o.key("paths")
+    o.raw("[\"current\",\"pinned\"]")
+    o.key("nodes")
+    o.open_array()
+    for node in NODES { o.str(node) }
+    o.close_array()
+    o.close_object()
+    o.finish()
+}
+
+priv fn problem_text(id: str, p: Problem) -> str {
+    let o = morphir_ir.codec.Out.new()
+    o.open_object()
+    o.key("id")
+    o.raw(id)
+    o.key("ok")
+    o.bool(false)
+    o.key("diagnostic")
+    o.open_object()
+    o.key("code")
+    o.str(p.code)
+    o.key("stage")
+    o.str(p.stage)
+    o.key("cursor")
+    o.str(cursor(p.path))
+    o.key("message")
+    o.str(p.message)
+    o.close_object()
+    o.close_object()
+    o.finish()
+}
+
+priv fn decoded_text(id: str, d: Decoded) -> str {
+    let o = morphir_ir.codec.Out.new()
+    o.open_object()
+    o.key("id")
+    o.raw(id)
+    o.key("ok")
+    o.bool(true)
+    o.key("kind")
+    o.str(d.kind)
+    o.key("canonical")
+    o.open_object()
+    o.key("json")
+    o.str(spaced(d.json))
+    o.close_object()
+    o.key("warnings")
+    o.open_array()
+    for w in d.warnings {
+        // The IR specification makes this a linter warning. The kit expects none from a reader.
+        if w.code is .FormatVersionNotFirst { continue }
+        o.open_object()
+        o.key("code")
+        o.str(w.code.text())
+        o.key("cursor")
+        o.str(cursor(w.path))
+        o.close_object()
+    }
+    o.close_array()
+    o.close_object()
+    o.finish()
+}
+
+priv fn problem_of(r: morphir_ir.Refusal) -> Problem {
+    let stage: str = match r.code {
+        .InvalidJson | .NestingTooDeep | .DuplicateMember | .DuplicateFormatVersion => "syntax",
+        _ => "normalization",
+    }
+    Problem { code: r.code.text(), stage, path: r.path.clone(), message: r.message.clone() }
+}
+
+priv fn semantic(code: str, message: str) -> Problem {
+    Problem { code: code.clone(), stage: "semantic", path: "", message: message.clone() }
+}
+
+priv fn decode(request: std.json.DocNode) -> Decoded fails { Problem } {
+    let profile = member(request, "profile")
+    if profile != "json" { fail semantic("unsupported_profile", "this binding reads json, not ${profile}") }
+    let node = member(request, "node")
+    let input = member(request, "input")
+    let version: str = match request.get("version") {
+        .Some(n) => morphir_ir.codec.number_text(n),
+        .None => "",
+    }
+    let strip = request.get("strip") is .Some(s) && (s.as_bool() ?? false)
+    if node == "IRFile" || node == "Distribution" {
+        if is_other_version(input, version) {
+            fail Problem { code: "version_mismatch", stage: "semantic", path: "/formatVersion", message: "the file does not have version ${version}" }
+        }
+        return decode_file(input, strip) catch { r => { fail problem_of(r) } }
+    }
+    if node == "FormatVersion" { return decode_version(input) catch { r => { fail problem_of(r) } } }
+    match version {
+        "3" => decode_classic(input, node, strip) catch { r => { fail problem_of(r) } },
+        "4" => decode_v4(input, node, strip) catch { r => { fail problem_of(r) } },
+        _ => fail semantic("unsupported_version", "this binding reads versions 3 and 4, not ${version}"),
+    }
+}
+
+/// The library reads the version that the file declares. The kit also asks for one version,
+/// so a supported file of a different major version is a mismatch. All other problems of the
+/// header stay with the library, which gives the exact code.
+priv fn is_other_version(input: str, wanted: str) -> bool {
+    if wanted.is_empty() { return false }
+    let doc = morphir_ir.codec.open(input, 1000) catch { morphir_ir.Refusal { .. } => { return false } }
+    let .Some(node) = doc.root().get("formatVersion") else { return false }
+    let r = morphir_ir.codec.Reader.new()
+    let version = morphir_ir.read_format_version(r, node) catch { morphir_ir.Refusal { .. } => { return false } }
+    morphir_ir.SupportTable.from_version_3().check(version) is .Supported && "${version.major}" != wanted
+}
+
+priv fn decode_file(input: str, strip: bool) -> Decoded fails { morphir_ir.Refusal } {
+    let result = morphir_ir.read_with(input, morphir_ir.ReadOptions { supported: morphir_ir.SupportTable.from_version_3() })?
+    let kind: str = match result.file.distribution() {
+        .Classic { body } => match body { .Library { .. } => "Library", .Specs { .. } => "Specs" },
+        .V4 { body } => match body.contents { .Library { .. } => "Library", .Specs { .. } => "Specs", .Application { .. } => "Application" },
+    }
+    let json = if strip { morphir_ir.write_without_attributes(result.file)? } else { morphir_ir.write(result.file)? }
+    Decoded { kind, json, warnings: result.warnings.clone() }
+}
+
+priv fn decode_version(input: str) -> Decoded fails { morphir_ir.Refusal } {
+    let doc = morphir_ir.codec.open(input, 1000)?
+    let r = morphir_ir.codec.Reader.new()
+    let version = morphir_ir.read_format_version(r, doc.root())?
+    let table = morphir_ir.SupportTable.from_version_3()
+    match table.check(version) {
+        .Supported => {}
+        .UnsupportedMajor => fail r.refuse(.UnsupportedFormatVersionMajor, "${version.text()} is not in ${table.text()}"),
+        .UnsupportedMinor => fail r.refuse(.UnsupportedFormatVersionMinor, "${version.text()} is not in ${table.text()}"),
+    }
+    Decoded { kind: "FormatVersion", json: version.to_json(), warnings: [] }
+}

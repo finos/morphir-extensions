@@ -27,6 +27,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       rust: ${{ steps.select.outputs.rust }}
+      blood: ${{ steps.select.outputs.blood }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
@@ -43,15 +44,21 @@ jobs:
           set -euo pipefail
           if [ "$EVENT" != "pull_request" ]; then
             echo "rust=true" >> "$GITHUB_OUTPUT"
+            echo "blood=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           changed=$(git diff --name-only "$(git merge-base "$BASE" "$HEAD")" "$HEAD")
           echo "$changed"
           rust=false
-          if echo "$changed" | grep -q -E '^(rust/|\.config/mise/config\.rust\.toml$|\.config/mise/tasks/rust/|\.github/workflows/|\.github/scripts/)'; then
+          if grep -q -E '^(rust/|\.config/mise/config\.rust\.toml$|\.config/mise/tasks/rust/|\.github/workflows/|\.github/scripts/)' <<<"$changed"; then
             rust=true
           fi
           echo "rust=$rust" >> "$GITHUB_OUTPUT"
+          blood=false
+          if grep -q -E '^(bindings/blood/|\.config/mise/config\.blood\.toml$|\.config/mise/tasks/blood/|\.github/workflows/)' <<<"$changed"; then
+            blood=true
+          fi
+          echo "blood=$blood" >> "$GITHUB_OUTPUT"
 
   openspec:
     name: OpenSpec
@@ -203,12 +210,44 @@ jobs:
       - name: Validate the Avro IDL goldens with Apache Avro Tools
         run: mise run rust:avro-idl
 
+  # One job: all steps use the same tools and the same Blood build cache.
+  blood:
+    name: Blood binding
+    needs: changes
+    if: ${{ needs.changes.outputs.blood == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MISE_ENV: blood
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Install mise
+        uses: jdx/mise-action@v5
+        with:
+          install_args: node github:anomalyco/blood github:finos/morphir
+          cache: true
+
+      - name: Types, ownership and lint
+        run: mise run blood:check
+
+      - name: Unit tests
+        run: mise run blood:test
+
+      # Uses the clang and wasm-ld of the runner image.
+      - name: WebAssembly build, import check and depth limit
+        run: mise run blood:wasm
+
+      - name: Morphir Compatibility Kit
+        run: mise run blood:mck
+
   # The one check to require. It always runs and fails when a needed job failed
   # or was cancelled; a job that change selection skipped does not fail it.
   ci-ok:
     name: CI OK
     if: ${{ always() }}
-    needs: [changes, openspec, actionlint, rust, wasm, avro-idl]
+    needs: [changes, openspec, actionlint, rust, wasm, avro-idl, blood]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

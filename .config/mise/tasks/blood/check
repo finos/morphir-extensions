@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Type-check and lint the Blood workspace"
+. "$(dirname "$0")/_env.sh"
+blood check
+blood lint

@@ -1,0 +1,143 @@
+/// The `formatVersion` contract: recognition, support and the canonical spelling.
+namespace morphir_ir
+
+const MAX_COMPONENT: u64 = 4_294_967_295
+
+/// The exact release of the IR format that a file declares.
+@derive(Copy, Eq, Ord, Show)
+pub struct FormatVersion {
+    pub major: u64
+    pub minor: u64 = 0
+    pub patch: u64 = 0
+}
+
+/// What a support table says about a version.
+@derive(Copy, Eq, Show)
+pub enum Support {
+    Supported
+    UnsupportedMajor
+    UnsupportedMinor
+}
+
+/// Versions from `from` up to, but not including, `to`.
+@derive(Copy, Eq, Show)
+pub struct VersionRange {
+    pub from: FormatVersion
+    pub to: FormatVersion
+}
+
+/// The versions that a reader accepts.
+@derive(Eq, Show)
+pub struct SupportTable { pub ranges: Vec<VersionRange> }
+
+/// True for `0` and for digits that do not start with `0`.
+priv fn is_component(text: str) -> bool {
+    let bytes: [u8] = text
+    if bytes.len() == 0 || (bytes.len() > 1 && bytes[0] == '0') { return false }
+    for b in bytes {
+        if !std.text.is_ascii_digit(b) { return false }
+    }
+    true
+}
+
+priv fn component(text: str) -> u64 fails { Refusal } {
+    let bytes: [u8] = text
+    let n: u64 = 0
+    for b in bytes {
+        n = n * 10 + (b - '0').to_u64()
+        if n > MAX_COMPONENT {
+            fail Refusal {
+                code: .FormatVersionOutOfRange
+                path: ""
+                message: "format version component ${text} is larger than ${MAX_COMPONENT}"
+            }
+        }
+    }
+    n
+}
+
+/// Reads the number form, for example `3`. `text` is the number as it is in the JSON text.
+pub fn FormatVersion.from_number(text: str) -> FormatVersion fails { Refusal } {
+    if !is_component(text) {
+        fail Refusal { code: .InvalidFormatVersionType, path: "", message: "format version ${text} is not an unsigned integer" }
+    }
+    let major = component(text)?
+    if major == 0 {
+        fail Refusal { code: .InvalidFormatVersionSyntax, path: "", message: "format version 0 does not exist" }
+    }
+    FormatVersion { major }
+}
+
+/// Reads the release form, for example `3.1.0`. Versions 1 and 2 have no release form.
+pub fn FormatVersion.from_release(text: str) -> FormatVersion fails { Refusal } {
+    let parts = text.split(".")
+    if parts.len() != 3 || !is_component(parts[0]) || !is_component(parts[1]) || !is_component(parts[2]) {
+        fail Refusal {
+            code: .InvalidFormatVersionSyntax
+            path: ""
+            message: "format version ${std.text.fmt_quoted(text)} is not an exact release such as \"3.1.0\""
+        }
+    }
+    let version = FormatVersion { major: component(parts[0])?, minor: component(parts[1])?, patch: component(parts[2])? }
+    if version.major < 3 {
+        fail Refusal {
+            code: .InvalidFormatVersionSyntax
+            path: ""
+            message: "format version ${std.text.fmt_quoted(text)} must be an integer: release text starts with version 3"
+        }
+    }
+    version
+}
+
+/// The release text, for example `3.0.0`.
+pub fn FormatVersion.text(v: FormatVersion) -> str { "${v.major}.${v.minor}.${v.patch}" }
+
+/// True when the canonical JSON spelling is the integer `major`.
+pub fn FormatVersion.is_baseline(v: FormatVersion) -> bool { v.minor == 0 && v.patch == 0 }
+
+/// The canonical JSON spelling: `3` for 3.0.0 and `"3.1.0"` for 3.1.0.
+pub fn FormatVersion.to_json(v: FormatVersion) -> str {
+    if v.is_baseline() { "${v.major}" } else { "\"${v.text()}\"" }
+}
+
+/// The versions that this library models: 1, 2, 3.0, 3.1 and 4.0, with their patch releases.
+pub fn SupportTable.all() -> SupportTable {
+    SupportTable {
+        ranges: [
+            VersionRange { from: FormatVersion { major: 1 }, to: FormatVersion { major: 1, patch: 1 } },
+            VersionRange { from: FormatVersion { major: 2 }, to: FormatVersion { major: 2, patch: 1 } },
+            VersionRange { from: FormatVersion { major: 3 }, to: FormatVersion { major: 3, minor: 2 } },
+            VersionRange { from: FormatVersion { major: 4 }, to: FormatVersion { major: 4, minor: 1 } },
+        ]
+    }
+}
+
+/// `[3.0.0,3.2.0),[4.0.0,4.1.0)`: the versions that the IR specification keeps current.
+pub fn SupportTable.from_version_3() -> SupportTable {
+    SupportTable {
+        ranges: [
+            VersionRange { from: FormatVersion { major: 3 }, to: FormatVersion { major: 3, minor: 2 } },
+            VersionRange { from: FormatVersion { major: 4 }, to: FormatVersion { major: 4, minor: 1 } },
+        ]
+    }
+}
+
+/// Finds a version in the table.
+pub fn SupportTable.check(t: SupportTable, v: FormatVersion) -> Support {
+    let major = false
+    for r in t.ranges {
+        if v >= r.from && v < r.to { return .Supported }
+        if v.major == r.from.major { major = true }
+    }
+    if major { .UnsupportedMinor } else { .UnsupportedMajor }
+}
+
+/// The table in interval notation, for example `[3.0.0,3.2.0),[4.0.0,4.1.0)`.
+pub fn SupportTable.text(t: SupportTable) -> str {
+    let out: str = ""
+    for r in t.ranges {
+        if !out.is_empty() { out.push(",") }
+        out.push("[${r.from.text()},${r.to.text()})")
+    }
+    out
+}

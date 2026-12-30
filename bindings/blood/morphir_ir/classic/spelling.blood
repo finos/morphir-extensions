@@ -1,0 +1,86 @@
+/// The JSON differences between the classic versions. This is the only place that knows them:
+/// the reader and the writer look at a [[Spelling]], never at a version number.
+///
+/// morphir-elm decides the output of versions 1 and 2 (commit `02aa36af`). The readers of these
+/// versions also accept the spellings of the published JSON Schemas.
+namespace morphir_ir.classic
+
+@derive(Copy)
+pub struct Spelling {
+    /// `type_alias_definition` instead of `TypeAliasDefinition`, and `library`.
+    priv snake_types: bool
+    /// `if_then_else` instead of `IfThenElse`, for values and patterns.
+    priv snake_values: bool
+    /// `bool_literal` instead of `BoolLiteral`, and `int_literal` for a whole number.
+    priv snake_literals: bool
+    /// Reads both spellings of a literal tag.
+    priv any_literals: bool
+    /// Arrays where later versions have objects, and objects for modules:
+    /// `["public", x]`, `["doc", x]`, `[name, type]` for a field, `{"name": n, "def": d}`.
+    priv first_shapes: bool
+    /// An entry can come without documentation.
+    priv bare_entries: bool
+    /// The distribution `Specs`.
+    priv specs: bool
+    /// Refuses a value without a type.
+    priv typed: bool
+}
+
+/// The spelling of a version, for a node that is not in a Library.
+pub fn Spelling.of(v: Version) -> Spelling {
+    match v {
+        .V1 => Spelling {
+            snake_types: true, snake_values: true, snake_literals: true, any_literals: true,
+            first_shapes: true, bare_entries: true, specs: false, typed: false
+        },
+        .V2 => Spelling {
+            snake_types: false, snake_values: true, snake_literals: false, any_literals: true,
+            first_shapes: false, bare_entries: true, specs: false, typed: false
+        },
+        .V30 => Spelling {
+            snake_types: false, snake_values: false, snake_literals: false, any_literals: false,
+            first_shapes: false, bare_entries: false, specs: false, typed: false
+        },
+        .V31 => Spelling {
+            snake_types: false, snake_values: false, snake_literals: false, any_literals: false,
+            first_shapes: false, bare_entries: false, specs: true, typed: false
+        },
+    }
+}
+
+/// `if_then_else` gives `IfThenElse`. Other text gives the empty text.
+priv fn pascal(snake: str) -> str {
+    let out: str = ""
+    for word in snake.split("_") {
+        if word.is_empty() { return "" }
+        let bytes: [u8] = word
+        for b in bytes {
+            if !std.text.is_ascii_lower(b) { return "" }
+        }
+        out.push(std.text.ascii_upper_str(word[0..1].clone()))
+        out.push(word[1..].clone())
+    }
+    out
+}
+
+/// `IfThenElse` gives `if_then_else`.
+priv fn snake(pascal: str) -> str {
+    let out: str = ""
+    for i in 0..pascal.len() {
+        let letter: str = pascal[i..i + 1].clone()
+        if std.text.is_ascii_upper(pascal.byte(i)) {
+            if i > 0 { out.push("_") }
+            out.push(std.text.ascii_lower_str(letter))
+        } else {
+            out.push(letter)
+        }
+    }
+    out
+}
+
+priv fn snake_if(tag: str, wanted: bool) -> str { if wanted { snake(tag) } else { tag.clone() } }
+
+/// The tag as version 3 spells it, or the empty text when this version does not have it.
+priv fn known_tag(text: str, is_snake: bool) -> str {
+    if is_snake { pascal(text) } else if text.contains("_") { "" } else { text.clone() }
+}

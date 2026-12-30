@@ -27,6 +27,12 @@ morphir-avro 0.4.0 and morphir-openapi 0.5.0 it speaks MEP `0.2.0-draft.1`, with
 `morphir.backend.generateModel` for a JSON model envelope of IR `4.0.0`, and MEP
 `0.1` for older hosts. The MoonBit CLI runs it from its native and its Node CLI.
 
+## Language bindings
+
+| Binding | Folder | Content |
+| --- | --- | --- |
+| [Blood](https://github.com/anomalyco/blood) | [`bindings/blood/`](bindings/blood/README.md) | A library that reads, writes and converts Morphir IR versions 1, 2, 3.0, 3.1 and 4.0 |
+
 ## Releases
 
 Each release of an extension is a GitHub release with four files:
@@ -85,6 +91,14 @@ MISE_ENV=rust mise install
 MISE_ENV=rust mise run rust:test    # unit, golden and integration tests
 MISE_ENV=rust mise run rust:wasm    # build and check the Wasm guests
 MISE_ENV=rust mise run rust:guest-check
+```
+
+The Blood binding in `bindings/blood/` also has its own environment:
+
+```sh
+MISE_ENV=blood mise install
+MISE_ENV=blood mise run blood:test
+MISE_ENV=blood mise run blood:mck    # Morphir Compatibility Kit
 ```
 
 See [AGENTS.md](AGENTS.md) for all tasks, the OpenSpec and beads workflow and the

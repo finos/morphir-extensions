@@ -18,7 +18,8 @@ released from here as an attested bundle that a Morphir CLI can verify and insta
 - The protocol and IR specifications are in
   [finos/morphir](https://github.com/finos/morphir) (`spec/mep`, `spec/ir`).
 - An extension that belongs to one language (for example Gleam, Elm or Python)
-  lives in that language's repository, not here.
+  lives in that language's repository, not here. The language bindings in
+  `bindings/` are the exception: Blood has no Morphir repository of its own.
 
 ## Repository structure
 
@@ -29,6 +30,7 @@ morphir-extensions/
 │   ├── config.toml      # Repository tools (OpenSpec, mission-control tools CLI, bun, actionlint)
 │   └── tasks/           # mise tasks
 ├── rust/                # Rust extensions (one Cargo workspace)
+├── bindings/blood/      # Blood library for the Morphir IR (one Blood workspace)
 ├── .github/             # Workflows, skills and agent profiles
 ├── .beads/              # Configuration for the shared beads tracker
 ├── docs/, website/      # FINOS project website
@@ -77,6 +79,34 @@ A guest may import only `extism:host/env`. `rust:wasm` fails on any other import
   Node CLI), with plain IR and, when the claims hold the JSON model tuple, with a
   model envelope. Run it before each release tag and put its record in the pull
   request or issue that prepares the tag.
+
+### Blood binding
+
+`bindings/blood/` is one [Blood](https://github.com/anomalyco/blood) workspace
+(OpenSpec change `add-blood-ir-binding`):
+
+| Package | Purpose |
+| --- | --- |
+| `morphir_ir` | The library: reads, writes and converts IR versions 1 to 4 |
+| `morphir_mck_adapter` | Adapter for the Morphir Compatibility Kit |
+| `morphir_wasm_check` | WebAssembly self-test at the depth limit |
+
+Blood tools are in `.config/mise/config.blood.toml`; select them with
+`MISE_ENV=blood`.
+
+```sh
+MISE_ENV=blood mise run blood:check   # types, ownership and lint
+MISE_ENV=blood mise run blood:test
+MISE_ENV=blood mise run blood:mck     # Morphir Compatibility Kit
+MISE_ENV=blood mise run blood:wasm    # needs clang and wasm-ld of one LLVM version
+```
+
+- `morphir_ir` stays pure: no permissions, no C code and no WebAssembly imports.
+- `morphir_mck_adapter/allowed-failing.json` stays empty. Fix the library instead.
+- Give each new node kind with children its own `@inline(never)` function in the
+  readers, writers and conversion. One large function uses too much stack at the
+  depth limit.
+- `workspace.blood` and `config.blood.toml` pin the same Blood version.
 
 ## Development
 

@@ -1,0 +1,30 @@
+/// The text layout of the kit: one line, `{ "a": 1, "b": [1, 2] }`, with `{}` and `[]`.
+namespace morphir_mck_adapter
+
+/// Adds the spaces of the kit to compact JSON.
+priv fn spaced(compact: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let bytes: [u8] = compact
+    let quoted = false
+    let i: u64 = 0
+    while i < bytes.len() {
+        let b = bytes[i]
+        out.push_byte(b)
+        if quoted {
+            if b == '\\' {
+                i += 1
+                out.push_byte(bytes[i])
+            } else if b == '"' {
+                quoted = false
+            }
+        } else if b == '"' {
+            quoted = true
+        } else if b == ',' || b == ':' || (b == '{' && bytes[i + 1] != '}') {
+            out.push_byte(' ')
+        }
+        // The space before a closing brace, but not in `{}`.
+        if !quoted && i + 1 < bytes.len() && bytes[i + 1] == '}' && b != '{' { out.push_byte(' ') }
+        i += 1
+    }
+    out.to_str() ?? ""
+}
