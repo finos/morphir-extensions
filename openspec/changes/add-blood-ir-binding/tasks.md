@@ -14,7 +14,7 @@ Bead `morphir-qme3` (label `repo:morphir-extensions`).
   its README (PKG-1); verify with `MISE_ENV=blood mise run blood:check`.
 - [x] 1.4 Add the `bindings/` exception, the Blood section and the commands to
   AGENTS.md, and the binding to README.md; verify that each documented command runs.
-- [ ] 1.5 Plan the CI job through the build-master skill, then add the `blood` output,
+- [x] 1.5 Plan the CI job through the build-master skill, then add the `blood` output,
   the job and the `ci-ok` dependency (CI-1); verify with `actionlint`, one pull request
   that changes `bindings/blood/` and one selection check for a change outside it.
 

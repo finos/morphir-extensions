@@ -344,11 +344,12 @@ and Blood has no build for Intel macOS.</li>
 Blood archive is 145 MB; the mise cache holds it.</li>
 <li>The WebAssembly step needs <code>clang</code> and <code>wasm-ld</code> of one LLVM
 major version. A mismatch gave <code>Invalid summary version 14</code> in a local test.
-The runner image has version 18 of both.</li>
+The task looks for a pair from version 18 to 23. The runner image (Ubuntu 26) has version 22
+of both.</li>
 <li>There is no format check. Blood 0.0.27 has no format command.</li>
-<li>Time: in an Ubuntu 24.04 arm64 container with cold Blood caches, the tool install took
-12 seconds and the four steps 18 seconds. The time on a GitHub runner is not measured
-yet.</li>
+<li>Time: the first run on a GitHub runner, without a mise cache, took 51 seconds. The tool
+install took 14 seconds and the four steps 33 seconds. The job runs beside the Rust jobs,
+and the longest of those took 3 minutes.</li>
 </ul>
 <p>The build-master review kept this plan. The job covers a risk that no other job covers,
 runs only for changes that can break the binding, and does not add a scarce runner.</p>
