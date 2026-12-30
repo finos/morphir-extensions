@@ -28,6 +28,8 @@ Each extension has its own version and release tag `extension/<short-id>/v<versi
   `.agents/skills/`. On Windows, clone with `core.symlinks` set to `true` to get
   the links. mise resolves tool releases through the GitHub API
   (`use_versions_host = false`).
+- Archive the OpenSpec change `add-blood-ir-binding`; its specs `blood-ir-binding` and
+  `blood-ir-conversion` are now in `openspec/specs/`.
 - Archive the OpenSpec change `add-mep-model-generation`; its requirements are now
   in `openspec/specs/avro-extension` and `openspec/specs/openapi-extension`.
 - Archive the OpenSpec change `add-openapi-decimal-projection`; its `Decimal`

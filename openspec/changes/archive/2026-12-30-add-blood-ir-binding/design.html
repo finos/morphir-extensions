@@ -230,12 +230,15 @@ and different spellings for one type. The library therefore walks
   "message": "unknown value tag \"loop\" for version 1" }</code></pre>
 <p>Warnings come back with the result. An object with a duplicate member is always refused;
 the general JSON type of Blood would keep only one.</p>
-<p><em>Decided by agents, pending Damian review:</em></p>
+<p><em>Ratified by Damian, 2026-12-30 (first decided by agents):</em></p>
 <ul>
 <li>Two codes are new, because the IR specification names none for these problems:
 <code>duplicate_name</code> for two equal names in one list, and
 <code>unsupported_package_version</code> when version 4 output has a package version that
 its JSON form cannot hold.</li>
+</ul>
+<p><em>Decided by agents, pending Damian review:</em></p>
+<ul>
 <li>Both writers also refuse duplicate names, because a program can build them in
 memory.</li>
 <li>The writer gives compact JSON without line breaks.</li>
@@ -270,7 +273,7 @@ The downgrade can then restore the attribute. If they differ, there is a warning
 <p>Some refusals look strict. A version 4 entry without documentation gives
 <code>unsupported_documentation_downgrade</code>, because a classic entry must have text.
 The library refuses and lets the caller add the text.</p>
-<p><em>Decided by agents, pending Damian review:</em></p>
+<p><em>Ratified by Damian, 2026-12-30 (first decided by agents):</em></p>
 <ul>
 <li>The path of a conversion problem is a location in the model, for example
 <code>/modules/domain/values/is-active/body</code>. A JSON position would be different in
@@ -292,7 +295,8 @@ refuses them there.</li>
   morphir_mck_adapter/   # the kit adapter: standard input and output only
   morphir_wasm_check/    # the WebAssembly self-test (IR-3)</code></pre>
 <p>The namespace is <code>morphir_ir</code>, not <code>morphir.ir</code>. Blood permits a
-fetched package to declare only namespaces that start with the name of the package.</p>
+fetched package to declare only namespaces that start with the name of the package.
+<em>Ratified by Damian, 2026-12-30 (first decided by agents).</em></p>
 <p><code>morphir_wasm_check</code> is a separate package because it exports a C symbol. That
 declaration must not be in the library.</p>
 <p>Another project uses the library as a Git dependency with the folder
@@ -319,7 +323,7 @@ install worked on macOS arm64.</li>
 <li>Kit: the one inside that CLI (finos/morphir <code>d3154e9b</code>, 191 cases). Its
 corpus hash is equal to that of commit
 <code>1364e658cfbd237e7d47eb1f7f7a7c943d609e87</code>, which this design named first, so the
-task fetches nothing. <em>Decided by agents, pending Damian review.</em></li>
+task fetches nothing. <em>Ratified by Damian, 2026-12-30 (first decided by agents).</em></li>
 <li>Result: 688 checks pass, none fails and 462 are skipped. The skips are YAML, Ion,
 document trees and 4 checks that the kit marks as pending.</li>
 <li>The adapter does not send the warning <code>format_version_not_first</code>, because the
