@@ -30,7 +30,7 @@ jobs:
       blood: ${{ steps.select.outputs.blood }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -66,7 +66,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Install mise
         uses: jdx/mise-action@v5
@@ -86,7 +86,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Install mise
         uses: jdx/mise-action@v5
@@ -107,7 +107,7 @@ jobs:
       MISE_ENV: rust
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Install mise
         uses: jdx/mise-action@v5
@@ -141,7 +141,7 @@ jobs:
       MISE_ENV: rust
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Install mise
         uses: jdx/mise-action@v5
@@ -193,7 +193,7 @@ jobs:
       MISE_ENV: rust
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Install mise
         uses: jdx/mise-action@v5
@@ -221,7 +221,7 @@ jobs:
       MISE_ENV: blood
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Install mise
         uses: jdx/mise-action@v5
