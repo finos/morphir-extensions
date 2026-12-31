@@ -1,0 +1,324 @@
+namespace morphir_ir
+
+const DOMAIN: str = "pkg/acme/orders/domain"
+
+/// Reads the files of a directory in `fixtures/trees`.
+priv fn tree_fixture(path: str) -> Vec<TreeFile> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let root = "morphir_ir/fixtures/trees/${path}"
+    let out: Vec<TreeFile> = []
+    for e in std.fs_ops.walk_dir(root)? {
+        if !e.is_dir { out.push(TreeFile { path: std.path.relative(root, e.path), text: std.sys.Fs.read_text(e.path)? }) }
+    }
+    out
+}
+
+/// A small tree of version 4 with a private module `audit`, a module `domain` and one dependency.
+priv fn orders() -> Vec<TreeFile> {
+    [
+        TreeFile { path: "manifest.json", text: r#"{"formatVersion":4,"distribution":"Library","package":"acme/orders","pathBudget":4000,"dependencies":["morphir/SDK"]}"# },
+        TreeFile { path: "pkg/acme/orders/domain/module.json", text: r#"{"formatVersion":4,"path":"domain","types":["order"],"values":["total-in-USD"]}"# },
+        TreeFile { path: "pkg/acme/orders/domain/order.type.json", text: r#"{"formatVersion":4,"name":"order","def":{"Public":{"TypeAliasDefinition":{"typeParams":[],"typeExp":"morphir/SDK:basics#int"}}}}"# },
+        TreeFile { path: "pkg/acme/orders/domain/total-in-_usd.value.json", text: r#"{"formatVersion":4,"name":"total-in-USD","def":{"Public":{"ExpressionBody":{"inputTypes":{},"outputType":"morphir/SDK:basics#int","body":{"Literal":{"IntegerLiteral":73}}}}}}"# },
+        TreeFile { path: "pkg/acme/orders/audit/module.json", text: r#"{"formatVersion":4,"path":"audit","access":"Private","types":[],"values":[]}"# },
+        TreeFile { path: "deps/morphir/_sdk/@/basics/module.json", text: r#"{"formatVersion":4,"path":"basics","types":["int"],"values":[]}"# },
+        TreeFile { path: "deps/morphir/_sdk/@/basics/int.type.json", text: r#"{"formatVersion":4,"name":"int","spec":{"OpaqueTypeSpecification":{}}}"# },
+    ]
+}
+
+/// The same model in version 3.1.
+priv fn classic_orders() -> Vec<TreeFile> {
+    [
+        TreeFile { path: "manifest.json", text: r#"{"formatVersion":"3.1.0","distribution":"Library","package":"acme/orders","pathBudget":4000,"dependencies":["morphir/SDK"]}"# },
+        TreeFile { path: "pkg/acme/orders/domain/module.json", text: r#"{"formatVersion":"3.1.0","path":"domain","types":["order"],"values":[]}"# },
+        TreeFile { path: "pkg/acme/orders/domain/order.type.json", text: r#"{"formatVersion":"3.1.0","name":"order","def":{"access":"Public","value":{"doc":"","value":["TypeAliasDefinition",[],["Unit",{}]]}}}"# },
+        TreeFile { path: "deps/morphir/_sdk/@/basics/module.json", text: r#"{"formatVersion":"3.1.0","path":"basics","types":["int"],"values":[]}"# },
+        TreeFile { path: "deps/morphir/_sdk/@/basics/int.type.json", text: r#"{"formatVersion":"3.1.0","name":"int","spec":{"doc":"","value":["OpaqueTypeSpecification",[]]}}"# },
+    ]
+}
+
+/// The files with another text for `path`, or with one more file.
+priv fn with(files: Vec<TreeFile>, path: str, text: str) -> Vec<TreeFile> {
+    let out = without(files, path)
+    out.push(TreeFile { path: path.clone(), text: text.clone() })
+    out
+}
+
+priv fn without(files: Vec<TreeFile>, path: str) -> Vec<TreeFile> { files.filter { f => f.path != path } }
+
+/// The files with `old` replaced in the file `path`.
+priv fn edited(files: Vec<TreeFile>, path: str, old: str, new: str) -> Vec<TreeFile> {
+    let out: Vec<TreeFile> = []
+    for f in files {
+        if f.path == path { out.push(TreeFile { path: path.clone(), text: f.text.replace(old, new) }) } else { out.push(f.clone()) }
+    }
+    out
+}
+
+/// `ok` with each warning, or the code and the location of each problem.
+priv fn tree_outcome(files: Vec<TreeFile>) -> str { tree_outcome_with(files, ReadOptions {}) }
+
+priv fn tree_outcome_with(files: Vec<TreeFile>, options: ReadOptions) -> str {
+    let result = read_tree_files(files, options) catch {
+        TreeRefusal { problems } => {
+            let out: Vec<str> = []
+            for p in problems { out.push("${p.code.text()} at ${p.path}") }
+            return std.text.join(out, "; ")
+        }
+    }
+    let out: str = "ok"
+    for w in result.warnings { out.push("; ${w.code.text()} at ${w.path}") }
+    out
+}
+
+test "the trees of the IR specification are equal to their single files" {
+    provide { std.sys.Host } {
+        for (version, declared) in [("v3.1", "3"), ("v4", "4")] {
+            let result = read_tree_files(tree_fixture("acme-orders/$version/tree")?, ReadOptions {})?
+            let single = read(std.sys.Fs.read_text("morphir_ir/fixtures/trees/acme-orders/$version/single-file.json")?)?
+            assert result.file == single.file
+            assert result.file.version().to_json() == declared
+            assert result.warnings.len() == 0
+            assert result.path_budget == 4000
+        }
+    }
+}
+
+test "the order of the files has no effect, and the modules are sorted" {
+    let files = orders()
+    let reversed: Vec<TreeFile> = []
+    let i = files.len()
+    while i > 0 {
+        i -= 1
+        reversed.push(files[i].clone())
+    }
+    let result = read_tree_files(files, ReadOptions {})?
+    assert result == read_tree_files(reversed, ReadOptions {})?
+    let .V4 { body } = result.file.distribution() else { assert false; return }
+    let .Library { modules, dependencies } = body.contents else { assert false; return }
+    assert modules.len() == 2 && dependencies.len() == 1
+    assert modules[0].name.text() == "audit" && modules[0].access == Access.Private
+    assert modules[1].name.text() == "domain" && modules[1].access == Access.Public
+}
+
+test "Specs and Application trees" {
+    let specs = edited(orders(), "manifest.json", "Library", "Specs")
+    specs = without(without(without(specs, "pkg/acme/orders/audit/module.json"), "${DOMAIN}/total-in-_usd.value.json"), "${DOMAIN}/order.type.json")
+    specs = with(specs, "${DOMAIN}/module.json", r#"{"formatVersion":4,"path":"domain","types":[],"values":["total"]}"#)
+    specs = with(specs, "${DOMAIN}/total.value.json", r#"{"formatVersion":4,"name":"total","spec":{"doc":"The total.","output":"morphir/SDK:basics#int"}}"#)
+    let result = read_tree_files(specs, ReadOptions {})?
+    assert write(result.file)? == r#"{"formatVersion":4,"distribution":{"Specs":{"packageName":"acme/orders","dependencies":{"morphir/SDK":{"modules":{"basics":{"types":{"int":{"OpaqueTypeSpecification":{}}},"values":{}}}}},"spec":{"modules":{"domain":{"types":{},"values":{"total":{"doc":"The total.","output":"morphir/SDK:basics#int"}}}}}}}}"#
+
+    let app = with(orders(), "manifest.json", r#"{"formatVersion":4,"distribution":"Application","package":"acme/orders","pathBudget":4000,"dependencies":["morphir/SDK"],"entryPoints":{"start":{"target":"acme/orders:domain#total-in-USD","kind":"main"}}}"#)
+    // The dependencies of an Application are definitions.
+    assert tree_outcome(app) == "invalid_distribution_shape at deps/morphir/_sdk/@/basics/int.type#"
+    app = with(app, "deps/morphir/_sdk/@/basics/int.type.json", r#"{"formatVersion":4,"name":"int","def":{"Private":{"TypeAliasDefinition":{"typeParams":[],"typeExp":"a:b#c"}}}}"#)
+    let linked = read_tree_files(app, ReadOptions {})?
+    let .V4 { body } = linked.file.distribution() else { assert false; return }
+    let .Application { dependencies, entry_points, .. } = body.contents else { assert false; return }
+    assert dependencies[0].modules[0].types[0].access == Access.Private
+    assert entry_points[0].name == "start"
+}
+
+test "a classic Library tree is a file of version 3, and a Specs tree is a file of version 3.1" {
+    let library = read_tree_files(classic_orders(), ReadOptions {})?
+    assert write(library.file)? == r#"{"formatVersion":3,"distribution":["Library",[["acme"],["orders"]],[[[["morphir"],["s","d","k"]],{"modules":[[[["basics"]],{"types":[[["int"],{"doc":"","value":["OpaqueTypeSpecification",[]]}]],"values":[],"doc":null}]]}]],{"modules":[[[["domain"]],{"access":"Public","value":{"types":[[["order"],{"access":"Public","value":{"doc":"","value":["TypeAliasDefinition",[],["Unit",{}]]}}]],"values":[],"doc":null}}]]}]}"#
+    let specs = edited(classic_orders(), "manifest.json", "Library", "Specs")
+    assert tree_outcome(specs) == "invalid_distribution_shape at ${DOMAIN}/order.type#"
+    specs = with(specs, "${DOMAIN}/order.type.json", r#"{"formatVersion":"3.1.0","name":"order","spec":{"doc":"","value":["OpaqueTypeSpecification",[]]}}"#)
+    assert read_tree_files(specs, ReadOptions {})?.file.version().to_json() == "\"3.1.0\""
+}
+
+test "definitions and specifications in the file of a module" {
+    let expected = read_tree_files(orders(), ReadOptions {})?
+    let files = without(without(orders(), "${DOMAIN}/order.type.json"), "deps/morphir/_sdk/@/basics/int.type.json")
+    files = with(files, "${DOMAIN}/module.json", r#"{"formatVersion":4,"path":"domain","types":{"order":{"access":"Public","TypeAliasDefinition":{"typeParams":[],"typeExp":"morphir/SDK:basics#int"}}},"values":["total-in-USD"]}"#)
+    files = with(files, "deps/morphir/_sdk/@/basics/module.json", r#"{"formatVersion":4,"path":"basics","types":{"int":{"OpaqueTypeSpecification":{}}}}"#)
+    assert read_tree_files(files, ReadOptions {})?.file == expected.file
+    // A type that is in the file of the module has no other file.
+    assert tree_outcome(with(files, "${DOMAIN}/order.type.json", "{}")) == "invalid_distribution_shape at ${DOMAIN}/order.type#"
+
+    let classic = without(classic_orders(), "${DOMAIN}/order.type.json")
+    classic = with(classic, "${DOMAIN}/module.json", r#"{"formatVersion":"3.1.0","path":"domain","types":{"order":{"access":"Public","value":{"doc":"","value":["TypeAliasDefinition",[],["Unit",{}]]}}}}"#)
+    assert read_tree_files(classic, ReadOptions {})?.file == read_tree_files(classic_orders(), ReadOptions {})?.file
+}
+
+test "the version of a tree" {
+    for version in ["3", "\"3.0.0\"", "\"3.2.0\"", "\"3.1.1\""] {
+        assert tree_outcome(edited(classic_orders(), "manifest.json", "\"3.1.0\"", version)) == "version_mismatch at manifest#/formatVersion"
+    }
+    for (version, code) in [
+        ("1", "unsupported_format_version_major"), ("2", "unsupported_format_version_major"), ("5", "unsupported_format_version_major"),
+        ("\"4.1.0\"", "unsupported_format_version_minor"), ("\"4\"", "invalid_format_version_syntax"), ("true", "invalid_format_version_type"),
+    ] {
+        assert tree_outcome(edited(orders(), "manifest.json", "\"formatVersion\":4", "\"formatVersion\":$version")) == "$code at manifest#/formatVersion"
+    }
+    // A caller can permit fewer versions.
+    let only_3 = SupportTable { ranges: [VersionRange { from: FormatVersion { major: 3 }, to: FormatVersion { major: 4 } }] }
+    assert tree_outcome_with(orders(), ReadOptions { supported: only_3 }) == "unsupported_format_version_major at manifest#/formatVersion"
+
+    let order = "${DOMAIN}/order.type.json"
+    assert tree_outcome(edited(orders(), order, ":4", ":\"3.1.0\"")) == "version_mismatch at ${DOMAIN}/order.type#/formatVersion"
+    assert tree_outcome(edited(classic_orders(), order, "\"3.1.0\"", "3")) == "version_mismatch at ${DOMAIN}/order.type#/formatVersion"
+    // Two spellings of one version.
+    assert tree_outcome(edited(orders(), order, ":4", ":\"4.0.0\"")) == "ok"
+}
+
+test "a file that the tree does not have" {
+    assert tree_outcome([]) == "missing_member at manifest"
+    assert tree_outcome(without(orders(), "manifest.json")) == "missing_member at manifest"
+    assert tree_outcome(without(orders(), "${DOMAIN}/order.type.json")) == "missing_member at ${DOMAIN}/order.type"
+    // Without the file of the module, its types and values belong to nothing.
+    assert tree_outcome(without(orders(), "${DOMAIN}/module.json")) == "invalid_distribution_shape at ${DOMAIN}/order.type#; invalid_distribution_shape at ${DOMAIN}/total-in-_usd.value#"
+}
+
+test "each file belongs to the tree" {
+    for (path, logical) in [
+        ("pkg/acme/orders/domain/old.value.json", "pkg/acme/orders/domain/old.value"),
+        ("pkg/acme/orders/domain/order.type.yaml", "pkg/acme/orders/domain/order.type"),
+        ("pkg/acme/orders/domain/order.type.yml", "pkg/acme/orders/domain/order.type"),
+        ("pkg/acme/orders/domain/notes.json", "pkg/acme/orders/domain/notes"),
+        ("pkg/acme/orders/module.json", "pkg/acme/orders/module"),
+        ("pkg/acme/other/domain/module.json", "pkg/acme/other/domain/module"),
+        ("pkg/acme/package.json", "pkg/acme/package"),
+        ("deps/acme/tax/@/rates/module.json", "deps/acme/tax/@/rates/module"),
+        ("deps/morphir/_sdk/basics/module.json", "deps/morphir/_sdk/basics/module"),
+        ("deps/morphir/_sdk/@1.0.0/basics/module.json", "deps/morphir/_sdk/@1.0.0/basics/module"),
+    ] {
+        assert tree_outcome(with(orders(), path, "{}")) == "invalid_distribution_shape at $logical#"
+    }
+    for path in ["pkg/acme/orders/README.md", "morphir.json", "docs/manifest.json", "package.json", "session.yaml", "pkg/acme/orders/domain/order.type.json.bak"] {
+        assert tree_outcome(with(orders(), path, "{")) == "ok"
+    }
+    assert tree_outcome(with(orders(), "pkg/acme/orders/package.json", "{")) == "ok; tree_file_ignored at pkg/acme/orders/package#"
+    assert tree_outcome(with(orders(), "deps/morphir/_sdk/@/package.json", "{")) == "ok; tree_file_ignored at deps/morphir/_sdk/@/package#"
+}
+
+test "a tree with a YAML manifest" {
+    assert tree_outcome(with(orders(), "manifest.yaml", "")) == "invalid_distribution_shape at manifest#"
+    assert tree_outcome(with(without(orders(), "manifest.json"), "manifest.yml", "")) == "invalid_distribution_shape at manifest#"
+}
+
+test "a source that gives a file two times" {
+    let files = orders()
+    files.push(files[2].clone())
+    assert tree_outcome(files) == "invalid_distribution_shape at ${DOMAIN}/order.type#"
+}
+
+test "a dependency that the manifest does not have" {
+    let files = edited(orders(), "manifest.json", r#","dependencies":["morphir/SDK"]"#, "")
+    assert tree_outcome(files) == "invalid_distribution_shape at deps/morphir/_sdk/@/basics/int.type#; invalid_distribution_shape at deps/morphir/_sdk/@/basics/module#"
+}
+
+test "a dependency without files has no modules" {
+    let files = edited(orders(), "manifest.json", r#"["morphir/SDK"]"#, r#"["morphir/SDK","acme/tax"]"#)
+    let result = read_tree_files(files, ReadOptions {})?
+    let .V4 { body } = result.file.distribution() else { assert false; return }
+    let .Library { dependencies, .. } = body.contents else { assert false; return }
+    assert dependencies.len() == 2 && dependencies[1].modules.len() == 0
+}
+
+test "names and places" {
+    assert tree_outcome(edited(orders(), "${DOMAIN}/order.type.json", "\"order\"", "\"invoice\"")) == "invalid_distribution_shape at ${DOMAIN}/order.type#/name"
+    assert tree_outcome(edited(orders(), "${DOMAIN}/module.json", "\"domain\"", "\"sales\"")) == "invalid_distribution_shape at ${DOMAIN}/module#/path"
+    assert tree_outcome(edited(orders(), "${DOMAIN}/module.json", "\"path\":\"domain\"", "\"module\":\"sales\"")) == "invalid_distribution_shape at ${DOMAIN}/module#/module"
+    assert tree_outcome(edited(orders(), "${DOMAIN}/module.json", "\"path\"", "\"module\"")) == "ok"
+}
+
+test "one read gives the first problem of each file, in the order of the tree" {
+    let files = edited(orders(), "${DOMAIN}/order.type.json", "TypeAliasDefinition", "Alias")
+    files = edited(files, "${DOMAIN}/total-in-_usd.value.json", "ExpressionBody", "Body")
+    files = with(files, "deps/morphir/_sdk/@/basics/int.type.json", "{")
+    files = with(files, "deps/a/@/b/module.json", "{}")
+    read_tree_files(files, ReadOptions {}) catch {
+        TreeRefusal { problems } => {
+            assert problems.len() == 4
+            assert problems[0].path.starts_with("${DOMAIN}/order.type#/def")
+            assert problems[1].path.starts_with("${DOMAIN}/total-in-_usd.value#/def")
+            assert problems[2].path == "deps/morphir/_sdk/@/basics/int.type#" && problems[2].position is .Some(_)
+            assert problems[3].path == "deps/a/@/b/module#"
+            return
+        }
+    }
+    assert false
+}
+
+test "a wrong file of a module hides the files of its directory" {
+    let files = edited(orders(), "${DOMAIN}/module.json", "\"types\"", "\"kinds\"")
+    assert tree_outcome(files) == "unknown_member at ${DOMAIN}/module#/kinds"
+    // A problem in the manifest is the only problem.
+    assert tree_outcome(with(files, "manifest.json", "[]")) == "invalid_type at manifest#"
+}
+
+test "the nesting limit applies to each file" {
+    let deep: str = ""
+    for _ in 0..1000 { deep.push("[") }
+    for _ in 0..1000 { deep.push("]") }
+    // The object of the file is one more level.
+    assert tree_outcome(with(orders(), "${DOMAIN}/order.type.json", "{\"a\":$deep}")) == "nesting_too_deep at ${DOMAIN}/order.type#"
+    assert tree_outcome_with(orders(), ReadOptions { max_depth: 1 }).starts_with("nesting_too_deep at manifest#")
+}
+
+test "data of the manifest" {
+    let files = edited(orders(), "manifest.json", "\"pathBudget\":4000", "\"pathBudget\":200,\"version\":\"1.2.0\",\"created\":\"2026-01-15T12:00:00Z\",\"layout\":\"VfsMode\"")
+    assert tree_outcome(files) == "ok; manifest_member_dropped at manifest#/created"
+    let result = read_tree_files(files, ReadOptions {})?
+    assert result.path_budget == 200
+    let .V4 { body } = result.file.distribution() else { assert false; return }
+    assert body.package_version == Option<str>.Some("1.2.0")
+    let refused = false
+    write(result.file) catch { r => { refused = r.code == Code.UnsupportedPackageVersion; "" } }
+    assert refused
+    assert tree_outcome(edited(files, "manifest.json", "VfsMode", "Classic")) == "ok; manifest_member_dropped at manifest#/created; manifest_member_dropped at manifest#/layout"
+}
+
+test "a path that is longer than the path budget" {
+    // The longest path is pkg/acme/orders/domain/total-in-_usd.value.json with 47 characters.
+    let files = edited(orders(), "manifest.json", "4000", "64")
+    assert tree_outcome(files) == "ok"
+    let name = "customer-relationship-management-record"
+    files = with(files, "${DOMAIN}/module.json", "{\"formatVersion\":4,\"path\":\"domain\",\"types\":[\"order\",\"$name\"],\"values\":[\"total-in-USD\"]}")
+    files = with(files, "${DOMAIN}/$name.type.json", r#"{"formatVersion":4,"name":"NAME","def":{"Public":{"TypeAliasDefinition":{"typeParams":[],"typeExp":"a:b#c"}}}}"#.replace("NAME", name))
+    assert tree_outcome(files) == "invalid_distribution_shape at ${DOMAIN}/$name.type#"
+    // The same file with its short name.
+    let text = files[files.len() - 1].text.clone()
+    files = with(without(files, "${DOMAIN}/$name.type.json"), "${DOMAIN}/customer-relatio__44a101f8.type.json", text)
+    files = edited(files, "${DOMAIN}/module.json", "\"values\"", "\"fileNames\":{\"$name\":\"customer-relatio__44a101f8\"},\"values\"")
+    assert tree_outcome(files) == "ok"
+    for stem in ["customer-relatio__44a101f9", "order", "../../../x__44a101f8", name.clone()] {
+        assert tree_outcome(edited(files, "${DOMAIN}/module.json", "customer-relatio__44a101f8", stem)) == "invalid_distribution_shape at ${DOMAIN}/module#/fileNames/$name"
+    }
+}
+
+test "the warnings of a file have its path" {
+    let files = with(orders(), "${DOMAIN}/order.type.json", r#"{"name":"order","formatVersion":4,"def":{"Public":{"doc":"x","value":{"TypeAliasDefinition":{"typeParams":[],"typeExp":"a:b#c"}}}}}"#)
+    assert tree_outcome(files) == "ok; format_version_not_first at ${DOMAIN}/order.type#/formatVersion; legacy_spelling at ${DOMAIN}/order.type#/def/Public"
+}
+
+/// A source with an error in one file.
+priv layer BadDisk(files: view Vec<TreeFile>): TreeSource {
+    fn paths() -> Vec<str> { files.map { f => f.path.clone() } }
+    fn read(path: str) -> Vec<u8> fails { SourceError } {
+        if path.ends_with("order.type.json") { fail SourceError { path: path.clone(), message: "disk error" } }
+        for f in files {
+            if f.path == path {
+                let bytes: [u8] = f.text
+                return bytes.to_vec()
+            }
+        }
+        []
+    }
+}
+
+/// The path of the error that the source gives.
+priv fn source_error(files: Vec<TreeFile>) -> str {
+    provide { BadDisk(files) } { read_tree(ReadOptions {})? } catch {
+        SourceError { path, message } => { return "$path: $message" }
+        TreeRefusal { .. } => { return "refused" }
+    }
+    "ok"
+}
+
+test "an error of the source is not a problem of the tree" {
+    assert source_error(orders()) == "pkg/acme/orders/domain/order.type.json: disk error"
+    assert source_error(without(orders(), "manifest.json")) == "refused"
+}

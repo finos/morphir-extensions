@@ -1,0 +1,59 @@
+/// The content that differs between the versions. All other rules of a tree are the same.
+namespace morphir_ir.tree
+
+/// A type or a value of a module, with its name: a definition or a specification, classic or of
+/// version 4. The JSON of the content is the same as in one file.
+pub trait Entry {
+    fn read(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, name: morphir_ir.Name) -> Self fails { morphir_ir.Refusal };
+}
+
+/// Each value of a classic tree has its type.
+priv fn spelling() -> morphir_ir.classic.Spelling { morphir_ir.classic.Spelling.typed_of(.V31) }
+
+impl Entry for morphir_ir.classic.DefinitionEntry<morphir_ir.classic.TypeDefinition> {
+    fn read(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, name: morphir_ir.Name) -> Self fails { morphir_ir.Refusal } {
+        morphir_ir.classic.read_type_definition_entry(spelling(), mut r, n, name)?
+    }
+}
+
+impl Entry for morphir_ir.classic.DefinitionEntry<morphir_ir.classic.ValueDefinition> {
+    fn read(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, name: morphir_ir.Name) -> Self fails { morphir_ir.Refusal } {
+        morphir_ir.classic.read_value_definition_entry(spelling(), mut r, n, name)?
+    }
+}
+
+impl Entry for morphir_ir.classic.SpecificationEntry<morphir_ir.classic.TypeSpecification> {
+    fn read(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, name: morphir_ir.Name) -> Self fails { morphir_ir.Refusal } {
+        morphir_ir.classic.read_type_specification_entry(spelling(), mut r, n, name)?
+    }
+}
+
+impl Entry for morphir_ir.classic.SpecificationEntry<morphir_ir.classic.ValueSpecification> {
+    fn read(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, name: morphir_ir.Name) -> Self fails { morphir_ir.Refusal } {
+        morphir_ir.classic.read_value_specification_entry(spelling(), mut r, n, name)?
+    }
+}
+
+impl Entry for morphir_ir.v4.DefinitionEntry<morphir_ir.v4.TypeDefinition> {
+    fn read(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, name: morphir_ir.Name) -> Self fails { morphir_ir.Refusal } {
+        morphir_ir.v4.read_type_definition_entry(mut r, n, name)?
+    }
+}
+
+impl Entry for morphir_ir.v4.DefinitionEntry<morphir_ir.v4.ValueDefinition> {
+    fn read(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, name: morphir_ir.Name) -> Self fails { morphir_ir.Refusal } {
+        morphir_ir.v4.read_value_definition_entry(mut r, n, name)?
+    }
+}
+
+impl Entry for morphir_ir.v4.SpecificationEntry<morphir_ir.v4.TypeSpecification> {
+    fn read(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, name: morphir_ir.Name) -> Self fails { morphir_ir.Refusal } {
+        morphir_ir.v4.read_type_specification_entry(mut r, n, name)?
+    }
+}
+
+impl Entry for morphir_ir.v4.SpecificationEntry<morphir_ir.v4.ValueSpecification> {
+    fn read(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, name: morphir_ir.Name) -> Self fails { morphir_ir.Refusal } {
+        morphir_ir.v4.read_value_specification_entry(mut r, n, name)?
+    }
+}

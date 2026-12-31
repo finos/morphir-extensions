@@ -14,10 +14,10 @@ Bead `morphir-mcis` (label `repo:morphir-extensions`). The four groups can be on
 
 ## 2. Read a tree
 
-- [ ] 2.1 Read the manifest, module and entry files of both versions, with `version_mismatch` and
+- [x] 2.1 Read the manifest, module and entry files of both versions, with `version_mismatch` and
   `manifest_member_dropped` (TREE-3, TREE-4); verify with unit tests for each member and each refusal, and for
   the location of each problem.
-- [ ] 2.2 Add the service `TreeSource`, `read_tree` and `read_tree_files` (TREE-1, TREE-5, TREE-9); verify with the JSON tree fixtures from
+- [x] 2.2 Add the service `TreeSource`, `read_tree` and `read_tree_files` (TREE-1, TREE-5, TREE-9); verify with the JSON tree fixtures from
   finos/morphir (`acme-orders`, versions 3.1 and 4), compared with their single files, and with a test for
   each scenario of the specification and each row of the table in TREE-5.
 

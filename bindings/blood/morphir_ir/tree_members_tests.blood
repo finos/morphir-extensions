@@ -1,0 +1,169 @@
+/// One test case for each member of the files of a tree, and for each refusal of one file.
+namespace morphir_ir
+
+priv fn with_manifest(files: Vec<TreeFile>, members: str) -> str {
+    let version = if files[0].text.contains("3.1.0") { "\"3.1.0\"" } else { "4" }
+    tree_outcome(with(files, "manifest.json", "{\"formatVersion\":$version,$members}"))
+}
+
+priv fn with_module(files: Vec<TreeFile>, members: str) -> str {
+    let version = if files[0].text.contains("3.1.0") { "\"3.1.0\"" } else { "4" }
+    tree_outcome(with(files, "pkg/acme/orders/domain/module.json", "{\"formatVersion\":$version,$members}"))
+}
+
+priv fn with_dependency_module(files: Vec<TreeFile>, members: str) -> str {
+    let version = if files[0].text.contains("3.1.0") { "\"3.1.0\"" } else { "4" }
+    tree_outcome(with(files, "deps/morphir/_sdk/@/basics/module.json", "{\"formatVersion\":$version,$members}"))
+}
+
+priv fn with_order(files: Vec<TreeFile>, text: str) -> str { tree_outcome(with(files, "pkg/acme/orders/domain/order.type.json", text)) }
+
+const START: str = r#""distribution":"Library","package":"acme/orders","pathBudget":4000,"dependencies":["morphir/SDK"]"#
+
+test "the manifest of both versions" {
+    for files in [orders(), classic_orders()] {
+        assert with_manifest(files, START) == "ok"
+        assert with_manifest(files, "$START,\"$$meta\":{\"a\":1}") == "ok"
+        for (members, expected) in [
+            (r#""package":"acme/orders","pathBudget":4000"#, "missing_member at manifest#"),
+            (r#""distribution":"Library","pathBudget":4000"#, "missing_member at manifest#"),
+            (r#""distribution":"Library","package":"acme/orders""#, "missing_member at manifest#"),
+            (r#""distribution":"Bundle","package":"acme/orders","pathBudget":4000"#, "invalid_distribution_shape at manifest#/distribution"),
+            (r#""distribution":["Library"],"package":"acme/orders","pathBudget":4000"#, "invalid_type at manifest#/distribution"),
+            (r#""distribution":"Library","package":"Acme Orders","pathBudget":4000"#, "invalid_path at manifest#/package"),
+            (r#""distribution":"Library","package":[["acme"],["orders"]],"pathBudget":4000"#, "invalid_type at manifest#/package"),
+            (r#""distribution":"Library","package":"acme/orders","pathBudget":"4000""#, "invalid_type at manifest#/pathBudget"),
+            (r#""distribution":"Library","package":"acme/orders","pathBudget":63"#, "invalid_type at manifest#/pathBudget"),
+            (r#""distribution":"Library","package":"acme/orders","pathBudget":-1"#, "invalid_type at manifest#/pathBudget"),
+            (r#""distribution":"Library","package":"acme/orders","pathBudget":64.5"#, "invalid_type at manifest#/pathBudget"),
+            (r#""distribution":"Library","package":"acme/orders","pathBudget":4000,"dependencies":{}"#, "invalid_type at manifest#/dependencies"),
+            (r#""distribution":"Library","package":"acme/orders","pathBudget":4000,"dependencies":["a","B c"]"#, "invalid_path at manifest#/dependencies/1"),
+            (r#""distribution":"Library","package":"acme/orders","pathBudget":4000,"dependencies":["a","b","a"]"#, "duplicate_member at manifest#/dependencies/2"),
+            (r#""distribution":"Library","package":"acme/orders","pathBudget":4000,"entryPoints":{}"#, "unknown_member at manifest#/entryPoints"),
+            (r#""distribution":"Library","package":"acme/orders","pathBudget":4000,"license":"MIT""#, "unknown_member at manifest#/license"),
+            (r#""distribution":"Library","package":"acme/orders","pathBudget":4000,"package":"acme/orders""#, "duplicate_member at manifest#/package"),
+        ] {
+            assert with_manifest(files, members) == expected
+        }
+        assert tree_outcome(with(files, "manifest.json", "{}")) == "missing_format_version at manifest#"
+        assert tree_outcome(with(files, "manifest.json", "{\"formatVersion\"")) == "invalid_json at manifest#"
+    }
+}
+
+test "the members that only one version of the manifest has" {
+    for member in ["\"version\":\"1.2.0\"", "\"created\":\"2026-01-15T12:00:00Z\"", "\"layout\":\"VfsMode\"", "\"entryPoints\":{}"] {
+        let key = member.split("\"")[1].clone()
+        assert with_manifest(classic_orders(), "$START,$member") == "unknown_member at manifest#/$key"
+    }
+    for key in ["version", "created", "layout"] {
+        assert with_manifest(orders(), "$START,\"$key\":1") == "invalid_type at manifest#/$key"
+    }
+    let application = START.replace("Library", "Application")
+    assert with_manifest(classic_orders(), application) == "invalid_distribution_shape at manifest#/distribution"
+    assert with_manifest(orders(), application) == "missing_member at manifest#"
+    assert with_manifest(orders(), "$application,\"entryPoints\":{\"start\":{\"kind\":\"main\"}}") == "missing_member at manifest#/entryPoints/start"
+
+    // In version 3 a package cannot be its own dependency.
+    let own = START.replace("morphir/SDK", "acme/orders")
+    assert with_manifest(classic_orders(), own) == "invalid_distribution_shape at manifest#/dependencies/0"
+    assert !with_manifest(orders(), own).contains("manifest")
+}
+
+test "the file of a module in both versions" {
+    let at = "pkg/acme/orders/domain/module#"
+    for (files, values) in [(orders(), r#""values":["total-in-USD"]"#), (classic_orders(), r#""values":[]"#)] {
+        assert with_module(files, r#""path":"domain","access":"Private","doc":"Orders.","types":["order"],"#.concat(values)) == "ok"
+        assert with_module(files, r#""path":"domain","$meta":null,"doc":["Orders.",""],"types":["order"],"#.concat(values)) == "ok"
+        for (members, expected) in [
+            (r#""types":[]"#, "missing_member at $at"),
+            (r#""path":"Domain!""#, "invalid_path at $at/path"),
+            (r#""path":[["domain"]]"#, "invalid_type at $at/path"),
+            (r#""path":"domain","access":"Secret""#, "invalid_access at $at/access"),
+            (r#""path":"domain","access":true"#, "invalid_type at $at/access"),
+            (r#""path":"domain","doc":null"#, "invalid_type at $at/doc"),
+            (r#""path":"domain","doc":["a",1]"#, "invalid_type at $at/doc/1"),
+            (r#""path":"domain","types":"order""#, "invalid_type at $at/types"),
+            (r#""path":"domain","types":["order",["user"]]"#, "invalid_type at $at/types/1"),
+            (r#""path":"domain","types":["Or der"]"#, "invalid_name at $at/types/0"),
+            (r#""path":"domain","types":["order","order"]"#, "duplicate_name at $at/types/1"),
+            (r#""path":"domain","values":["a","b","a"]"#, "duplicate_name at $at/values/2"),
+            (r#""path":"domain","types":{"Or der":{}}"#, "invalid_name at $at/types/Or der"),
+            (r#""path":"domain","types":{"SDK":{"access":"Public","Unit":{}}}"#, "@"),
+            (r#""path":"domain","fileNames":[]"#, "invalid_type at $at/fileNames"),
+            (r#""path":"domain","fileNames":{"order":"o__44a101f8"}"#, "invalid_distribution_shape at $at/fileNames/order"),
+            (r#""path":"domain","types":["order"],"fileNames":{"order":1}"#, "invalid_type at $at/fileNames/order"),
+            (r#""path":"domain","annotations":[]"#, "unknown_member at $at/annotations"),
+            (r#""path":"domain","metadata":{}"#, "unknown_member at $at/metadata"),
+        ] {
+            let found = with_module(files, members)
+            // The codes for a wrong definition are different in the two versions.
+            if expected == "@" { assert found.contains(" at $at/types/SDK") } else { assert found == expected }
+        }
+    }
+    assert with_module(classic_orders(), r#""module":"domain""#) == "unknown_member at $at/module"
+    assert with_module(classic_orders(), r#""path":"domain","access":"pub""#) == "invalid_access at $at/access"
+    assert with_module(orders(), r#""path":"domain","module":"domain""#) == "unknown_member at $at/module"
+}
+
+test "the documentation of a module" {
+    for (text, expected) in [("\"One line.\"", "One line."), ("[\"First.\",\"Second.\"]", "First.\nSecond."), ("[]", ""), ("\"\"", "")] {
+        let files = with(orders(), "pkg/acme/orders/audit/module.json", "{\"formatVersion\":4,\"path\":\"audit\",\"doc\":$text}")
+        let result = read_tree_files(files, ReadOptions {})?
+        let .V4 { body } = result.file.distribution() else { assert false; return }
+        let .Library { modules, .. } = body.contents else { assert false; return }
+        assert modules[0].doc == Option<str>.Some(expected.clone())
+    }
+}
+
+test "a module with specifications" {
+    let at = "deps/morphir/_sdk/@/basics/module#"
+    for files in [orders(), classic_orders()] {
+        assert with_dependency_module(files, r#""path":"basics","types":["int"]"#) == "ok"
+        assert with_dependency_module(files, r#""path":"basics","access":"Public","types":["int"]"#) == "unknown_member at $at/access"
+        assert with_dependency_module(files, r#""path":"basics","types":{"int":{"access":"Public","value":{}}}"#) == "invalid_distribution_shape at $at/types/int"
+    }
+    assert with_dependency_module(orders(), r#""path":"basics","types":{"int":{"Public":{"OpaqueTypeSpecification":{}}}}"#) == "invalid_distribution_shape at $at/types/int"
+}
+
+test "the file of a type in version 4" {
+    let at = "pkg/acme/orders/domain/order.type#"
+    let content = r#"{"Public":{"TypeAliasDefinition":{"typeParams":[],"typeExp":"a:b#c"}}}"#
+    assert with_order(orders(), "{\"formatVersion\":4,\"name\":\"order\",\"$$meta\":{},\"def\":$content}") == "ok"
+    for (text, expected) in [
+        ("[]", "invalid_type at $at"),
+        ("{\"name\":\"order\",\"def\":$content}", "missing_format_version at $at"),
+        ("{\"formatVersion\":4,\"def\":$content}", "missing_member at $at"),
+        ("{\"formatVersion\":4,\"name\":[\"order\"],\"def\":$content}", "invalid_type at $at/name"),
+        ("{\"formatVersion\":4,\"name\":\"\",\"def\":$content}", "invalid_name at $at/name"),
+        ("{\"formatVersion\":4,\"name\":\"order\"}", "invalid_distribution_shape at $at"),
+        ("{\"formatVersion\":4,\"name\":\"order\",\"def\":$content,\"spec\":{}}", "invalid_distribution_shape at $at"),
+        ("{\"formatVersion\":4,\"name\":\"order\",\"spec\":{\"OpaqueTypeSpecification\":{}}}", "invalid_distribution_shape at $at"),
+        ("{\"formatVersion\":4,\"name\":\"order\",\"doc\":\"x\",\"def\":$content}", "unknown_member at $at/doc"),
+        ("{\"formatVersion\":4,\"name\":\"order\",\"def\":{\"Public\":{\"Alias\":{}}}}", "unknown_node at $at/def/Public"),
+        ("{\"formatVersion\":4,\"name\":\"order\",\"name\":\"order\",\"def\":$content}", "duplicate_member at $at/name"),
+    ] {
+        std.r#test.assert_eq(text, with_order(orders(), text), expected)
+    }
+}
+
+test "the file of a type or a value in version 3.1" {
+    let at = "pkg/acme/orders/domain/order.type#"
+    for (content, expected) in [
+        (r#"{"value":{"doc":"","value":["TypeAliasDefinition",[],["Unit",{}]]}}"#, "missing_member at $at/def"),
+        (r#"{"access":"Public","value":{"doc":"","value":["TypeAliasDefinition",[],["Unit",{}]]},"doc":""}"#, "unknown_member at $at/def/doc"),
+        (r#"{"access":"public","value":{"doc":"","value":["TypeAliasDefinition",[],["Unit",{}]]}}"#, "invalid_type at $at/def/access"),
+        (r#"{"access":"Public","value":{"doc":"","value":["TypeAliasDefinition",[],["Unit",null]]}}"#, "invalid_type at $at/def/value/value/2/1"),
+    ] {
+        std.r#test.assert_eq(content, with_order(classic_orders(), "{\"formatVersion\":\"3.1.0\",\"name\":\"order\",\"def\":$content}"), expected)
+    }
+    let files = with(classic_orders(), "deps/morphir/_sdk/@/basics/int.type.json", r#"{"formatVersion":"3.1.0","name":"int","spec":{"access":"Public","value":{"doc":"","value":["OpaqueTypeSpecification",[]]}}}"#)
+    assert tree_outcome(files) == "invalid_distribution_shape at deps/morphir/_sdk/@/basics/int.type#/spec"
+
+    // Each value of a definition must have its type, as in one file.
+    let module = r#"{"formatVersion":"3.1.0","path":"domain","types":["order"],"values":["one"]}"#
+    let value = r#"{"formatVersion":"3.1.0","name":"one","def":{"access":"Public","value":{"doc":"","value":{"inputTypes":[],"outputType":["Unit",{}],"body":["Unit",ATTRIBUTE]}}}}"#
+    for (attribute, expected) in [(r#"["Unit",{}]"#, "ok"), ("{}", "invalid_type at pkg/acme/orders/domain/one.value#/def/value/value/body/1")] {
+        let tree = with(with(classic_orders(), "pkg/acme/orders/domain/module.json", module), "pkg/acme/orders/domain/one.value.json", value.replace("ATTRIBUTE", attribute))
+        std.r#test.assert_eq(attribute, tree_outcome(tree), expected)
+    }
+}

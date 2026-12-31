@@ -23,6 +23,10 @@ return the modules in the sorted order of their directories, because a directory
 - **WHEN** a module file holds its types or values as an object with definitions, not as a list of names
 - **THEN** the binding reads them from the module file
 
+#### Scenario: Access of a module with specifications
+- **WHEN** the file of a module with specifications has the member `access`
+- **THEN** the binding refuses the tree with `unknown_member`, because a specification has no access
+
 #### Scenario: Other 3.x version
 - **WHEN** the manifest declares `3`, `"3.0.0"` or `"3.2.0"`
 - **THEN** the binding refuses the tree with `version_mismatch` at `manifest#/formatVersion`
@@ -51,6 +55,10 @@ outside these two directories, and, with a warning, a `package.json` directly in
 #### Scenario: Two formats
 - **WHEN** the tree has `manifest.json` and `manifest.yaml`
 - **THEN** the binding refuses the tree and does not select one of them
+
+#### Scenario: File that the source gives two times
+- **WHEN** a source gives the same path two times
+- **THEN** the binding refuses the tree and does not select one of the two texts
 
 #### Scenario: Notes beside the model
 - **WHEN** a package directory has a `README.md`

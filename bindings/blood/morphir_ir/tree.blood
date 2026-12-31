@@ -1,0 +1,84 @@
+/// Reads document trees: a distribution as a directory with one file for each type and value.
+///
+/// ```
+/// let result = morphir_ir.read_tree_files(files, morphir_ir.ReadOptions {})?
+/// let text = morphir_ir.write(result.file)?
+/// ```
+namespace morphir_ir
+
+/// Where a reader gets the files of one tree. It has no operation that changes something, thus a
+/// function that needs only this service cannot change or delete a file.
+///
+/// A path starts at the root of the tree, has `/` between its parts, and has its extension:
+/// `pkg/acme/orders/domain/order.type.json`.
+pub service TreeSource {
+    /// The path of each file, in any order.
+    fn paths() -> Vec<str> fails { SourceError };
+    /// The bytes of one file.
+    fn read(path: str) -> Vec<u8> fails { SourceError };
+}
+
+/// A source could not give its files, for example because of a disk error.
+@derive(Eq, Show)
+pub struct SourceError {
+    pub path: str
+    pub message: str
+}
+
+/// A file of a tree in memory. [[TreeSource]] gives the form of `path`.
+@derive(Eq, Show)
+pub struct TreeFile {
+    pub path: str
+    pub text: str
+}
+
+/// The file that a tree is equal to, with the warnings of its reader.
+@derive(Eq, Show)
+pub struct TreeResult {
+    pub file: File
+    pub warnings: Vec<Warning>
+    /// The path budget in the manifest. A [[File]] has no place for it.
+    pub path_budget: u64
+}
+
+/// Why a tree is refused. `problems` has the first problem of each file, and always at least one
+/// problem. The order is: the manifest, the package, its dependencies, the files that belong to
+/// nothing.
+@derive(Eq, Show)
+pub struct TreeRefusal {
+    pub problems: Vec<Refusal>
+}
+
+/// Reads a JSON tree of version 3.1 or 4.0. It opens one file at a time.
+///
+/// The modules are in the sorted order of their directories, because a directory has no order. A
+/// Library tree of version 3.1 gives a file of version 3. `options.max_depth` applies to each file.
+pub fn read_tree(options: ReadOptions) -> TreeResult needs { TreeSource } fails { TreeRefusal, SourceError } {
+    morphir_ir.tree.read_all(options)?
+}
+
+/// Reads a JSON tree from memory. See [[read_tree]].
+pub fn read_tree_files(files: Vec<TreeFile>, options: ReadOptions) -> TreeResult fails { TreeRefusal } {
+    let index: Map<str, u64> = Map.new()
+    for i in 0..files.len() { index.insert(files[i].path.clone(), i) }
+    provide { TreeSource.Memory(files, index) } { read_tree(options)? } catch {
+        SourceError { path, message } => {
+            // The source has each path that it lists, thus this does not occur.
+            fail TreeRefusal { problems: [Refusal { code: .MissingMember, path, message }] }
+        }
+        _ => ?
+    }
+}
+
+priv layer TreeSource.Memory(files: view Vec<TreeFile>, index: view Map<str, u64>): TreeSource {
+    fn paths() -> Vec<str> {
+        let out: Vec<str> = []
+        for f in files { out.push(f.path.clone()) }
+        out
+    }
+    fn read(path: str) -> Vec<u8> fails { SourceError } {
+        let .Some(i) = index.get_cloned(path) else { fail SourceError { path: path.clone(), message: "there is no such file" } }
+        let bytes: [u8] = files[i].text
+        bytes.to_vec()
+    }
+}

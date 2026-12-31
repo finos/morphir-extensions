@@ -206,6 +206,19 @@ message.</p>
 files that remain. A name that is in a module two times gives <code>duplicate_name</code>. A member <code>metadata</code> in a module gives
 <code>unknown_member</code>: one example in the specification shows it, but the schema does not have it, and the .NET CLI
 refuses it too.</p>
+<p>Three rules came from the implementation of the reader:</p>
+<ul>
+<li>A source that gives the same path two times is refused before the manifest is read, with
+<code>invalid_distribution_shape</code> at each such file. The library does not select one of the two texts.</li>
+<li>A module file with specifications that has <code>access</code> is refused with <code>unknown_member</code> in both versions.
+The version 3 page requires this. The version 4 page gives <code>access</code> only to the modules of a package definition, and the model
+has no place for it in a specification. The Rust reference implementation reads the member there and drops it.</li>
+<li>A problem with a complete file has the location <code>&lt;file&gt;#</code>, because the JSON Pointer of the root is the empty
+text (RFC 6901). The Rust implementation and the kit write <code>&lt;file&gt;#/</code>, and the kit adapter translates.</li>
+</ul>
+<p>The sorted order of the modules is the order of the escaped directories, as in the Rust reference implementation. Thus the module
+<code>fields/GSIB</code>, in the directory <code>fields/_gsib</code>, comes before <code>fields/collection</code>. The .NET CLI
+0.5.0-alpha.7 gives another order for such names when it reads the LCR tree. The modules are the same.</p>
 
 <h3 id="tree-6">TREE-6. Long names get a hash</h3>
 <p>With a budget of 64, this path is too long:</p>

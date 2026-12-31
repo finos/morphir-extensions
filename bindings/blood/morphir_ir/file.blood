@@ -61,11 +61,7 @@ pub fn read_with(text: [u8], options: ReadOptions) -> ReadResult fails { Refusal
     let r = morphir_ir.codec.Reader.new()
     r.object(root)?
     let version = read_version(mut r, root)?
-    match options.supported.check(version) {
-        .Supported => {}
-        .UnsupportedMajor => fail r.refuse_member("formatVersion", .UnsupportedFormatVersionMajor, unsupported(version, options.supported)),
-        .UnsupportedMinor => fail r.refuse_member("formatVersion", .UnsupportedFormatVersionMinor, unsupported(version, options.supported)),
-    }
+    check_supported(mut r, version, options.supported)?
     r.unique_members(root)?
     r.members(root, ["formatVersion", "distribution"], [])?
     let distribution: Distribution = match morphir_ir.classic.Version.of(version) {
@@ -85,13 +81,22 @@ pub fn read_with(text: [u8], options: ReadOptions) -> ReadResult fails { Refusal
     ReadResult { file: File { version, distribution }, warnings: r.warnings.clone() }
 }
 
+/// Refuses a version of the root object that is not in `table`.
+pub fn check_supported(mut r: morphir_ir.codec.Reader, version: FormatVersion, table: SupportTable) fails { Refusal } {
+    match table.check(version) {
+        .Supported => {}
+        .UnsupportedMajor => fail r.refuse_member("formatVersion", .UnsupportedFormatVersionMajor, unsupported(version, table)),
+        .UnsupportedMinor => fail r.refuse_member("formatVersion", .UnsupportedFormatVersionMinor, unsupported(version, table)),
+    }
+}
+
 priv fn unsupported(version: FormatVersion, table: SupportTable) -> str {
     "format version ${version.text()} is not in ${table.text()}"
 }
 
 /// Finds and recognizes `formatVersion`. It can be at any place in the root object, but must be
 /// there one time.
-priv fn read_version(mut r: morphir_ir.codec.Reader, root: std.json.DocNode) -> FormatVersion fails { Refusal } {
+pub fn read_version(mut r: morphir_ir.codec.Reader, root: std.json.DocNode) -> FormatVersion fails { Refusal } {
     let count: u64 = 0
     let first = true
     let it = root.fields()
