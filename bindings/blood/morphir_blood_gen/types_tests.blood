@@ -1,0 +1,174 @@
+namespace morphir_blood_gen
+
+/// The output for a package `acme/orders` with the modules in `modules`, a part of the JSON.
+priv fn generate_modules(modules: str) -> Outcome {
+    from_json("{\"formatVersion\":4,\"distribution\":{\"Library\":{\"packageName\":\"acme/orders\",\"dependencies\":{},\"def\":{\"modules\":{$modules}}}}}")
+}
+
+priv fn module_json(name: str, types: str) -> str { "\"$name\":{\"Public\":{\"types\":{$types},\"values\":{}}}" }
+
+/// The output for one module `m` with the types in `types`.
+priv fn generate_types(types: str) -> Outcome { generate_modules(module_json("m", types)) }
+
+priv fn alias_json(name: str, params: str, target: str) -> str {
+    "\"$name\":{\"Public\":{\"TypeAliasDefinition\":{\"typeParams\":[$params],\"typeExp\":$target}}}"
+}
+
+priv fn custom_json(name: str, params: str, constructors: str) -> str {
+    "\"$name\":{\"Public\":{\"CustomTypeDefinition\":{\"typeParams\":[$params],\"access\":\"Public\",\"constructors\":{$constructors}}}}"
+}
+
+priv fn record_json(fields: str) -> str { "{\"Record\":{\"fields\":{$fields}}}" }
+
+const INT: str = "\"morphir/SDK:basics#int\""
+const INT_LIST: str = "{\"Reference\":{\"fqname\":\"morphir/SDK:list#list\",\"args\":[\"morphir/SDK:basics#int\"]}}"
+const FUNCTION: str = "{\"Function\":{\"parameterType\":\"morphir/SDK:basics#int\",\"returnType\":\"morphir/SDK:basics#int\"}}"
+
+/// The code and the message of each diagnostic, without the name of the package.
+priv fn problems(outcome: Outcome) -> str {
+    let lines: Vec<str> = []
+    for d in outcome.diagnostics { lines.push("${d.code}: ${d.message.replace("acme/orders:", "")}") }
+    std.text.join(lines, "\n")
+}
+
+/// The code of the module `m`, without its header.
+priv fn code(types: str) -> str {
+    let outcome = generate_types(types)
+    if !outcome.succeeded() { return problems(outcome) }
+    for file in outcome.files {
+        if file.path == "acme_orders/m.blood" { return file.text.replace("// Generated from the Morphir module `acme/orders:m`. Do not edit.\nnamespace acme_orders.m\n", "").trim_start() }
+    }
+    "no file"
+}
+
+test "the output for the sample with each type form is complete" {
+    provide { std.sys.Host } {
+        let outcome = from_json(std.sys.Fs.read_text("samples/types/model.json")?)
+        assert problems(outcome) == ""
+        assert outcome.files.len() == 11 + sdk_sources().len()
+    }
+}
+
+test "two values in one name are not possible" {
+    let outcome = generate_types("${alias_json("in-USD", "", record_json("\"a\":$INT"))},${alias_json("in-usd", "", record_json("\"b\":$INT"))}")
+    assert outcome.files.is_empty()
+    assert problems(outcome) == "name_collision: m has the types `in-USD` and `in-usd`, which both become `InUsd`"
+    assert code(alias_json("r", "", record_json("\"in-USD\":$INT,\"in-usd\":$INT"))) == "name_collision: m#r has the fields `in-USD` and `in-usd`, which both become `in_usd`"
+    assert code(custom_json("c", "", "\"in-USD\":[],\"in-usd\":[]")) == "name_collision: m#c has the constructors `in-USD` and `in-usd`, which both become `InUsd`"
+    assert code(custom_json("c", "\"in-USD\",\"in-usd\"", "\"x\":[]")) == "name_collision: m#c has the type parameters `in-USD` and `in-usd`, which both become `InUsd`"
+    assert problems(generate_modules("${module_json("in-USD", "")},${module_json("in-usd", "")}")) == "name_collision: acme/orders has the modules `in-USD` and `in-usd`, which both become `acme_orders.in_usd`"
+}
+
+test "a package cannot have the name of a package that the output needs" {
+    for name in ["morphir/sdk", "std", "decimal"] {
+        let outcome = from_json("{\"formatVersion\":4,\"distribution\":{\"Library\":{\"packageName\":\"$name\",\"dependencies\":{},\"def\":{\"modules\":{}}}}}")
+        assert outcome.files.is_empty()
+        assert outcome.diagnostics[0].code == "name_collision"
+    }
+}
+
+test "an alias of another type is replaced by its target" {
+    let types = "${alias_json("rate", "", "\"morphir/SDK:basics#float\"")},${alias_json("rates", "\"a\"", "{\"Tuple\":{\"elements\":[\"a\",\"acme/orders:m#rate\"]}}")}"
+    let holder = alias_json("holder", "", record_json("\"x\":{\"Reference\":{\"fqname\":\"acme/orders:m#rates\",\"args\":[$INT]}}"))
+    assert code("$types,$holder") == "@derive(Eq, Show)\npub struct Holder {\n    pub x: (i64, f64)\n}\n"
+}
+
+test "records with the same fields use one struct" {
+    let point = alias_json("point", "", record_json("\"x\":$INT,\"y\":$INT_LIST"))
+    let position = alias_json("position", "", record_json("\"y\":$INT_LIST,\"x\":$INT"))
+    let holder = alias_json("holder", "", record_json("\"a\":\"acme/orders:m#point\",\"b\":\"acme/orders:m#position\",\"c\":${record_json("\"y\":$INT_LIST,\"x\":$INT")}"))
+    let struct_code = "@derive(Eq, Show)\npub struct Point {\n    pub x: i64\n    pub y: Vec<i64>\n}\n"
+    let holder_code = "@derive(Eq, Show)\npub struct Holder {\n    pub a: acme_orders.m.Point\n    pub b: acme_orders.m.Point\n    pub c: acme_orders.m.Point\n}\n"
+    assert code("$point,$position,$holder") == "$struct_code\n// `Position` has the same fields as `acme_orders.m.Point` and uses that struct.\n\n$holder_code"
+}
+
+test "a generic record comes before a record with fixed types" {
+    let count = alias_json("count", "", record_json("\"value\":$INT"))
+    let boxed = alias_json("boxed", "\"a\"", record_json("\"value\":\"a\""))
+    let holder = alias_json("holder", "", record_json("\"n\":\"acme/orders:m#count\""))
+    let text = code("$count,$boxed,$holder")
+    assert text.contains("// `Count` has the same fields as `acme_orders.m.Boxed` and uses that struct.\n")
+    assert text.contains("pub struct Boxed<A> {\n    pub value: A\n}\n")
+    assert text.contains("    pub n: acme_orders.m.Boxed<i64>\n")
+}
+
+test "a private type is priv until another module uses it" {
+    let secret = alias_json("secret", "", record_json("\"key\":$INT")).replace("Public", "Private")
+    assert code(secret).starts_with("@derive(Eq, Show)\npriv struct Secret {")
+    // A public alias with the same fields needs the struct.
+    assert code("$secret,${alias_json("open", "", record_json("\"key\":$INT"))}").contains("\npub struct Secret {")
+}
+
+test "a recursive argument in a tuple or a generic type has a box" {
+    let tree = custom_json("tree", "\"a\"", "\"leaf\":[],\"node\":[[\"both\",{\"Tuple\":{\"elements\":[{\"Reference\":{\"fqname\":\"acme/orders:m#tree\",\"args\":[\"a\"]}},\"a\"]}}],[\"next\",{\"Reference\":{\"fqname\":\"acme/orders:m#tree\",\"args\":[\"a\"]}}]]")
+    assert code(tree) == "@derive(Eq, Show)\npub enum Tree<A> {\n    Leaf\n    Node(Box<(acme_orders.m.Tree<A>, A)>, acme_orders.m.Tree<A>)\n}\n"
+}
+
+test "a type without values" {
+    let loop_type = custom_json("loop", "", "\"loop\":[[\"x\",\"acme/orders:m#loop\"]]")
+    assert code(loop_type) == "unsupported_type: m#loop has no value, because each constructor needs a value of the same type"
+    assert code(custom_json("never", "", "")) == "unsupported_type: m#never has no constructors"
+}
+
+test "a type that needs an unlimited number of types" {
+    let nested = custom_json("nested", "\"a\"", "\"flat\":[[\"x\",\"a\"]],\"nest\":[[\"x\",{\"Reference\":{\"fqname\":\"acme/orders:m#nested\",\"args\":[{\"Reference\":{\"fqname\":\"morphir/SDK:list#list\",\"args\":[\"a\"]}}]}}]]")
+    assert code(nested) == "unsupported_type: m#nested uses itself with type arguments that become larger without an end"
+}
+
+test "each type that cannot become Blood code is refused" {
+    let cases: Vec<(str, str)> = [
+        (FUNCTION, "unsupported_type: m#r has a problem in the field `x`: a function cannot be a part of data")
+        (record_json("\"y\":$INT"), "unsupported_type: m#r has a problem in the field `x`: a record type needs a name; add a type alias for it")
+        ("{\"ExtensibleRecord\":{\"variable\":\"a\",\"fields\":{\"y\":$INT}}}", "unsupported_type: m#r has a problem in the field `x`: Blood has no extensible records")
+        ("\"morphir/SDK:local-date#local-date\"", "unsupported_type: m#r has a problem in the field `x`: `morphir/SDK:local-date#local-date` has no Blood type")
+        ("\"acme/other:a#b\"", "unsupported_dependency: m#r has a problem in the field `x`: `acme/other:a#b` is in another package")
+        ("\"acme/orders:m#nothing\"", "unsupported_type: m#r has a problem in the field `x`: the Library has no complete type `m#nothing`")
+        ("\"morphir/SDK:list#list\"", "unsupported_type: m#r has a problem in the field `x`: `morphir/SDK:list#list` has 0 type arguments and needs 1")
+        ("{\"Tuple\":{\"elements\":[$INT]}}", "unsupported_type: m#r has a problem in the field `x`: a tuple with 1 elements has no Blood type")
+    ]
+    for case in cases { assert code(alias_json("r", "", record_json("\"x\":${case.0}"))) == case.1 }
+}
+
+test "an alias of a function is valid, but not in data" {
+    assert code(alias_json("f", "", FUNCTION)) == ""
+    let list = "{\"Reference\":{\"fqname\":\"morphir/SDK:list#list\",\"args\":[$FUNCTION]}}"
+    assert code(alias_json("f", "", list)) == "unsupported_type: m#f has a problem in its target: a function cannot be a part of data"
+}
+
+test "an alias that contains itself" {
+    let types = "${alias_json("a", "", "\"acme/orders:m#b\"")},${alias_json("b", "", "\"acme/orders:m#a\"")}"
+    assert code(types) == "unsupported_type: m#a has a problem in its target: the alias `m#b` contains itself\nunsupported_type: m#b has a problem in its target: the alias `m#a` contains itself"
+}
+
+test "aliases that make a model too large" {
+    let types: Vec<str> = [alias_json("t0", "", INT)]
+    for i in 1..40 {
+        types.push(alias_json("t$i", "", "{\"Tuple\":{\"elements\":[\"acme/orders:m#t${i - 1}\",\"acme/orders:m#t${i - 1}\"]}}"))
+    }
+    let outcome = generate_types(std.text.join(types, ","))
+    assert outcome.files.is_empty()
+    assert problems(outcome).starts_with("unsupported_type: m#t16 has a problem in its target: the type has more than 100000 parts after its aliases are replaced\n")
+}
+
+/// A list in a list, `count` times.
+priv fn lists(count: u64) -> str {
+    let out: str = INT.clone()
+    for _ in 0..count { out = "{\"Reference\":{\"fqname\":\"morphir/SDK:list#list\",\"args\":[$out]}}" }
+    out
+}
+
+test "a type with too many levels for Blood" {
+    assert code(alias_json("r", "", record_json("\"x\":${lists(32)}"))).starts_with("@derive")
+    assert code(alias_json("r", "", record_json("\"x\":${lists(33)}"))) == "unsupported_type: m#r has a problem in the field `x`: the Blood type has more than 32 levels"
+}
+
+test "a long chain of types" {
+    let types: Vec<str> = [custom_json("t0", "", "\"end0\":[]")]
+    for i in 1..2000 { types.push(custom_json("t$i", "", "\"c$i\":[[\"x\",\"acme/orders:m#t${i - 1}\"]]")) }
+    assert problems(generate_types(std.text.join(types, ","))) == ""
+}
+
+test "groups of nodes that reach each other" {
+    assert groups_of([[1], [2], [0], [0]]) == [0, 0, 0, 3]
+    assert groups_of([[1], [], [2]]).len() == 3
+}

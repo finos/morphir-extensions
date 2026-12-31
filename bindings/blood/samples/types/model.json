@@ -1,0 +1,1396 @@
+{
+  "formatVersion": 4,
+  "distribution": {
+    "Library": {
+      "packageName": "examples/types",
+      "dependencies": {},
+      "def": {
+        "modules": {
+          "geometry": {
+            "Public": {
+              "doc": "Points and shapes.",
+              "types": {
+                "rate": {
+                  "Public": {
+                    "doc": "A number for each unit.",
+                    "TypeAliasDefinition": {
+                      "typeParams": [],
+                      "typeExp": {
+                        "Reference": {
+                          "fqname": "morphir/SDK:basics#float"
+                        }
+                      }
+                    }
+                  }
+                },
+                "scale": {
+                  "Public": {
+                    "doc": "",
+                    "TypeAliasDefinition": {
+                      "typeParams": [],
+                      "typeExp": {
+                        "Reference": {
+                          "fqname": "examples/types:geometry#rate"
+                        }
+                      }
+                    }
+                  }
+                },
+                "pair": {
+                  "Public": {
+                    "doc": "",
+                    "TypeAliasDefinition": {
+                      "typeParams": [
+                        "a"
+                      ],
+                      "typeExp": {
+                        "Tuple": {
+                          "elements": [
+                            {
+                              "Variable": {
+                                "name": "a"
+                              }
+                            },
+                            {
+                              "Variable": {
+                                "name": "a"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                },
+                "point": {
+                  "Public": {
+                    "doc": "A point in the plane.\n\nThe axes have the same unit.",
+                    "TypeAliasDefinition": {
+                      "typeParams": [],
+                      "typeExp": {
+                        "Record": {
+                          "fields": {
+                            "x": {
+                              "Reference": {
+                                "fqname": "morphir/SDK:basics#float"
+                              }
+                            },
+                            "y": {
+                              "Reference": {
+                                "fqname": "examples/types:geometry#scale"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "corners": {
+                  "Public": {
+                    "doc": "",
+                    "TypeAliasDefinition": {
+                      "typeParams": [],
+                      "typeExp": {
+                        "Reference": {
+                          "fqname": "examples/types:geometry#pair",
+                          "args": [
+                            {
+                              "Reference": {
+                                "fqname": "examples/types:geometry#point"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                },
+                "shape": {
+                  "Public": {
+                    "doc": "A shape.",
+                    "CustomTypeDefinition": {
+                      "typeParams": [],
+                      "access": "Public",
+                      "constructors": {
+                        "circle": [
+                          [
+                            "center",
+                            {
+                              "Reference": {
+                                "fqname": "examples/types:geometry#point"
+                              }
+                            }
+                          ],
+                          [
+                            "radius",
+                            {
+                              "Reference": {
+                                "fqname": "morphir/SDK:basics#float"
+                              }
+                            }
+                          ]
+                        ],
+                        "polygon": [
+                          [
+                            "points",
+                            {
+                              "Reference": {
+                                "fqname": "morphir/SDK:list#list",
+                                "args": [
+                                  {
+                                    "Reference": {
+                                      "fqname": "examples/types:geometry#point"
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          ]
+                        ],
+                        "frame": [
+                          [
+                            "corners",
+                            {
+                              "Reference": {
+                                "fqname": "examples/types:geometry#corners"
+                              }
+                            }
+                          ]
+                        ],
+                        "nothing": []
+                      }
+                    }
+                  }
+                }
+              },
+              "values": {}
+            }
+          },
+          "collections": {
+            "Public": {
+              "types": {
+                "tree": {
+                  "Public": {
+                    "doc": "",
+                    "CustomTypeDefinition": {
+                      "typeParams": [
+                        "a"
+                      ],
+                      "access": "Public",
+                      "constructors": {
+                        "leaf": [],
+                        "node": [
+                          [
+                            "left",
+                            {
+                              "Reference": {
+                                "fqname": "examples/types:collections#tree",
+                                "args": [
+                                  {
+                                    "Variable": {
+                                      "name": "a"
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          ],
+                          [
+                            "value",
+                            {
+                              "Variable": {
+                                "name": "a"
+                              }
+                            }
+                          ],
+                          [
+                            "right",
+                            {
+                              "Reference": {
+                                "fqname": "examples/types:collections#tree",
+                                "args": [
+                                  {
+                                    "Variable": {
+                                      "name": "a"
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          ]
+                        ]
+                      }
+                    }
+                  }
+                },
+                "rose": {
+                  "Public": {
+                    "doc": "",
+                    "CustomTypeDefinition": {
+                      "typeParams": [
+                        "a"
+                      ],
+                      "access": "Public",
+                      "constructors": {
+                        "rose": [
+                          [
+                            "value",
+                            {
+                              "Variable": {
+                                "name": "a"
+                              }
+                            }
+                          ],
+                          [
+                            "children",
+                            {
+                              "Reference": {
+                                "fqname": "morphir/SDK:list#list",
+                                "args": [
+                                  {
+                                    "Reference": {
+                                      "fqname": "examples/types:collections#rose",
+                                      "args": [
+                                        {
+                                          "Variable": {
+                                            "name": "a"
+                                          }
+                                        }
+                                      ]
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          ]
+                        ]
+                      }
+                    }
+                  }
+                },
+                "boxed": {
+                  "Public": {
+                    "doc": "",
+                    "TypeAliasDefinition": {
+                      "typeParams": [
+                        "a"
+                      ],
+                      "typeExp": {
+                        "Record": {
+                          "fields": {
+                            "value": {
+                              "Variable": {
+                                "name": "a"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "count": {
+                  "Public": {
+                    "doc": "Has the same fields as a boxed Int.",
+                    "TypeAliasDefinition": {
+                      "typeParams": [],
+                      "typeExp": {
+                        "Record": {
+                          "fields": {
+                            "value": {
+                              "Reference": {
+                                "fqname": "morphir/SDK:basics#int"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "marked": {
+                  "Public": {
+                    "doc": "",
+                    "TypeAliasDefinition": {
+                      "typeParams": [
+                        "a",
+                        "unused"
+                      ],
+                      "typeExp": {
+                        "Record": {
+                          "fields": {
+                            "value": {
+                              "Variable": {
+                                "name": "a"
+                              }
+                            },
+                            "mark": {
+                              "Reference": {
+                                "fqname": "morphir/SDK:string#string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "folder": {
+                  "Public": {
+                    "doc": "",
+                    "CustomTypeDefinition": {
+                      "typeParams": [],
+                      "access": "Public",
+                      "constructors": {
+                        "folder": [
+                          [
+                            "content",
+                            {
+                              "Reference": {
+                                "fqname": "examples/types:collections#entry"
+                              }
+                            }
+                          ]
+                        ]
+                      }
+                    }
+                  }
+                },
+                "entry": {
+                  "Public": {
+                    "doc": "",
+                    "TypeAliasDefinition": {
+                      "typeParams": [],
+                      "typeExp": {
+                        "Record": {
+                          "fields": {
+                            "name": {
+                              "Reference": {
+                                "fqname": "morphir/SDK:string#string"
+                              }
+                            },
+                            "folders": {
+                              "Reference": {
+                                "fqname": "morphir/SDK:list#list",
+                                "args": [
+                                  {
+                                    "Reference": {
+                                      "fqname": "examples/types:collections#folder"
+                                    }
+                                  }
+                                ]
+                              }
+                            },
+                            "parent": {
+                              "Reference": {
+                                "fqname": "morphir/SDK:maybe#maybe",
+                                "args": [
+                                  {
+                                    "Reference": {
+                                      "fqname": "examples/types:collections#folder"
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "tag": {
+                  "Public": {
+                    "doc": "",
+                    "CustomTypeDefinition": {
+                      "typeParams": [
+                        "phantom"
+                      ],
+                      "access": "Public",
+                      "constructors": {
+                        "tag": [
+                          [
+                            "text",
+                            {
+                              "Reference": {
+                                "fqname": "morphir/SDK:string#string"
+                              }
+                            }
+                          ]
+                        ]
+                      }
+                    }
+                  }
+                },
+                "outcome": {
+                  "Public": {
+                    "doc": "",
+                    "TypeAliasDefinition": {
+                      "typeParams": [
+                        "a"
+                      ],
+                      "typeExp": {
+                        "Reference": {
+                          "fqname": "morphir/SDK:result#result",
+                          "args": [
+                            {
+                              "Reference": {
+                                "fqname": "morphir/SDK:string#string"
+                              }
+                            },
+                            {
+                              "Reference": {
+                                "fqname": "morphir/SDK:maybe#maybe",
+                                "args": [
+                                  {
+                                    "Variable": {
+                                      "name": "a"
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                },
+                "each-form": {
+                  "Public": {
+                    "doc": "",
+                    "TypeAliasDefinition": {
+                      "typeParams": [],
+                      "typeExp": {
+                        "Record": {
+                          "fields": {
+                            "yes": {
+                              "Reference": {
+                                "fqname": "morphir/SDK:basics#bool"
+                              }
+                            },
+                            "letter": {
+                              "Reference": {
+                                "fqname": "morphir/SDK:char#char"
+                              }
+                            },
+                            "nothing": {
+                              "Unit": {}
+                            },
+                            "triple": {
+                              "Tuple": {
+                                "elements": [
+                                  {
+                                    "Reference": {
+                                      "fqname": "morphir/SDK:basics#int"
+                                    }
+                                  },
+                                  {
+                                    "Reference": {
+                                      "fqname": "morphir/SDK:string#string"
+                                    }
+                                  },
+                                  {
+                                    "Reference": {
+                                      "fqname": "morphir/SDK:list#list",
+                                      "args": [
+                                        {
+                                          "Reference": {
+                                            "fqname": "morphir/SDK:basics#bool"
+                                          }
+                                        }
+                                      ]
+                                    }
+                                  }
+                                ]
+                              }
+                            },
+                            "outcome": {
+                              "Reference": {
+                                "fqname": "examples/types:collections#outcome",
+                                "args": [
+                                  {
+                                    "Reference": {
+                                      "fqname": "morphir/SDK:basics#int"
+                                    }
+                                  }
+                                ]
+                              }
+                            },
+                            "tree": {
+                              "Reference": {
+                                "fqname": "examples/types:collections#tree",
+                                "args": [
+                                  {
+                                    "Tuple": {
+                                      "elements": [
+                                        {
+                                          "Reference": {
+                                            "fqname": "morphir/SDK:string#string"
+                                          }
+                                        },
+                                        {
+                                          "Reference": {
+                                            "fqname": "morphir/SDK:basics#float"
+                                          }
+                                        }
+                                      ]
+                                    }
+                                  }
+                                ]
+                              }
+                            },
+                            "tag": {
+                              "Reference": {
+                                "fqname": "examples/types:collections#tag",
+                                "args": [
+                                  {
+                                    "Reference": {
+                                      "fqname": "morphir/SDK:basics#int"
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "values": {}
+            }
+          },
+          "recursion": {
+            "Public": {
+              "types": {
+                "expression": {
+                  "Public": {
+                    "doc": "",
+                    "CustomTypeDefinition": {
+                      "typeParams": [],
+                      "access": "Public",
+                      "constructors": {
+                        "literal": [
+                          [
+                            "value",
+                            {
+                              "Reference": {
+                                "fqname": "morphir/SDK:basics#int"
+                              }
+                            }
+                          ]
+                        ],
+                        "sum": [
+                          [
+                            "operands",
+                            {
+                              "Reference": {
+                                "fqname": "examples/types:recursion#operands"
+                              }
+                            }
+                          ]
+                        ],
+                        "both": [
+                          [
+                            "pair",
+                            {
+                              "Tuple": {
+                                "elements": [
+                                  {
+                                    "Reference": {
+                                      "fqname": "examples/types:recursion#expression"
+                                    }
+                                  },
+                                  {
+                                    "Reference": {
+                                      "fqname": "examples/types:recursion#expression"
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          ]
+                        ],
+                        "let-in": [
+                          [
+                            "bindings",
+                            {
+                              "Reference": {
+                                "fqname": "morphir/SDK:list#list",
+                                "args": [
+                                  {
+                                    "Tuple": {
+                                      "elements": [
+                                        {
+                                          "Reference": {
+                                            "fqname": "morphir/SDK:string#string"
+                                          }
+                                        },
+                                        {
+                                          "Reference": {
+                                            "fqname": "examples/types:recursion#expression"
+                                          }
+                                        }
+                                      ]
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          ],
+                          [
+                            "body",
+                            {
+                              "Reference": {
+                                "fqname": "examples/types:recursion#expression"
+                              }
+                            }
+                          ]
+                        ],
+                        "maybe": [
+                          [
+                            "value",
+                            {
+                              "Reference": {
+                                "fqname": "morphir/SDK:maybe#maybe",
+                                "args": [
+                                  {
+                                    "Tuple": {
+                                      "elements": [
+                                        {
+                                          "Reference": {
+                                            "fqname": "examples/types:recursion#expression"
+                                          }
+                                        },
+                                        {
+                                          "Reference": {
+                                            "fqname": "morphir/SDK:basics#int"
+                                          }
+                                        }
+                                      ]
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          ]
+                        ],
+                        "optional": [
+                          [
+                            "value",
+                            {
+                              "Reference": {
+                                "fqname": "morphir/SDK:maybe#maybe",
+                                "args": [
+                                  {
+                                    "Reference": {
+                                      "fqname": "examples/types:recursion#expression"
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          ]
+                        ],
+                        "labelled": [
+                          [
+                            "value",
+                            {
+                              "Reference": {
+                                "fqname": "examples/types:recursion#labelled",
+                                "args": [
+                                  {
+                                    "Reference": {
+                                      "fqname": "examples/types:recursion#expression"
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          ]
+                        ],
+                        "noted": [
+                          [
+                            "value",
+                            {
+                              "Reference": {
+                                "fqname": "examples/types:recursion#noted",
+                                "args": [
+                                  {
+                                    "Reference": {
+                                      "fqname": "examples/types:recursion#expression"
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          ]
+                        ]
+                      }
+                    }
+                  }
+                },
+                "operands": {
+                  "Public": {
+                    "doc": "",
+                    "TypeAliasDefinition": {
+                      "typeParams": [],
+                      "typeExp": {
+                        "Record": {
+                          "fields": {
+                            "left": {
+                              "Reference": {
+                                "fqname": "examples/types:recursion#expression"
+                              }
+                            },
+                            "right": {
+                              "Reference": {
+                                "fqname": "examples/types:recursion#expression"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "labelled": {
+                  "Public": {
+                    "doc": "",
+                    "TypeAliasDefinition": {
+                      "typeParams": [
+                        "a"
+                      ],
+                      "typeExp": {
+                        "Record": {
+                          "fields": {
+                            "label": {
+                              "Reference": {
+                                "fqname": "morphir/SDK:string#string"
+                              }
+                            },
+                            "content": {
+                              "Variable": {
+                                "name": "a"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "noted": {
+                  "Public": {
+                    "doc": "",
+                    "CustomTypeDefinition": {
+                      "typeParams": [
+                        "a"
+                      ],
+                      "access": "Public",
+                      "constructors": {
+                        "noted": [
+                          [
+                            "note",
+                            {
+                              "Reference": {
+                                "fqname": "morphir/SDK:string#string"
+                              }
+                            }
+                          ],
+                          [
+                            "content",
+                            {
+                              "Variable": {
+                                "name": "a"
+                              }
+                            }
+                          ]
+                        ]
+                      }
+                    }
+                  }
+                },
+                "even": {
+                  "Public": {
+                    "doc": "",
+                    "CustomTypeDefinition": {
+                      "typeParams": [
+                        "a"
+                      ],
+                      "access": "Public",
+                      "constructors": {
+                        "zero": [],
+                        "after-odd": [
+                          [
+                            "odd",
+                            {
+                              "Reference": {
+                                "fqname": "examples/types:recursion#odd",
+                                "args": [
+                                  {
+                                    "Variable": {
+                                      "name": "a"
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          ]
+                        ]
+                      }
+                    }
+                  }
+                },
+                "odd": {
+                  "Public": {
+                    "doc": "",
+                    "CustomTypeDefinition": {
+                      "typeParams": [
+                        "a"
+                      ],
+                      "access": "Public",
+                      "constructors": {
+                        "after-even": [
+                          [
+                            "even",
+                            {
+                              "Reference": {
+                                "fqname": "examples/types:recursion#even",
+                                "args": [
+                                  {
+                                    "Variable": {
+                                      "name": "a"
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          ],
+                          [
+                            "mark",
+                            {
+                              "Variable": {
+                                "name": "a"
+                              }
+                            }
+                          ]
+                        ]
+                      }
+                    }
+                  }
+                },
+                "box": {
+                  "Public": {
+                    "doc": "",
+                    "CustomTypeDefinition": {
+                      "typeParams": [],
+                      "access": "Public",
+                      "constructors": {
+                        "full": [
+                          [
+                            "content",
+                            {
+                              "Tuple": {
+                                "elements": [
+                                  {
+                                    "Reference": {
+                                      "fqname": "examples/types:recursion#box"
+                                    }
+                                  },
+                                  {
+                                    "Reference": {
+                                      "fqname": "morphir/SDK:basics#int"
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          ]
+                        ],
+                        "empty": []
+                      }
+                    }
+                  }
+                }
+              },
+              "values": {}
+            }
+          },
+          "names": {
+            "Public": {
+              "types": {
+                "option": {
+                  "Public": {
+                    "doc": "Has the name of a Blood type.",
+                    "CustomTypeDefinition": {
+                      "typeParams": [],
+                      "access": "Public",
+                      "constructors": {
+                        "none": [],
+                        "some": [
+                          [
+                            "value",
+                            {
+                              "Reference": {
+                                "fqname": "morphir/SDK:maybe#maybe",
+                                "args": [
+                                  {
+                                    "Reference": {
+                                      "fqname": "morphir/SDK:basics#int"
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          ]
+                        ]
+                      }
+                    }
+                  }
+                },
+                "vec": {
+                  "Public": {
+                    "doc": "",
+                    "TypeAliasDefinition": {
+                      "typeParams": [],
+                      "typeExp": {
+                        "Record": {
+                          "fields": {
+                            "items": {
+                              "Reference": {
+                                "fqname": "morphir/SDK:list#list",
+                                "args": [
+                                  {
+                                    "Reference": {
+                                      "fqname": "morphir/SDK:string#string"
+                                    }
+                                  }
+                                ]
+                              }
+                            },
+                            "result": {
+                              "Reference": {
+                                "fqname": "morphir/SDK:result#result",
+                                "args": [
+                                  {
+                                    "Reference": {
+                                      "fqname": "morphir/SDK:string#string"
+                                    }
+                                  },
+                                  {
+                                    "Reference": {
+                                      "fqname": "morphir/SDK:basics#int"
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "result": {
+                  "Public": {
+                    "doc": "",
+                    "CustomTypeDefinition": {
+                      "typeParams": [
+                        "option"
+                      ],
+                      "access": "Public",
+                      "constructors": {
+                        "ok": [
+                          [
+                            "a",
+                            {
+                              "Variable": {
+                                "name": "option"
+                              }
+                            }
+                          ],
+                          [
+                            "b",
+                            {
+                              "Reference": {
+                                "fqname": "morphir/SDK:maybe#maybe",
+                                "args": [
+                                  {
+                                    "Variable": {
+                                      "name": "option"
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          ]
+                        ],
+                        "err": []
+                      }
+                    }
+                  }
+                },
+                "eq": {
+                  "Public": {
+                    "doc": "",
+                    "CustomTypeDefinition": {
+                      "typeParams": [],
+                      "access": "Public",
+                      "constructors": {
+                        "show": [],
+                        "eq": []
+                      }
+                    }
+                  }
+                },
+                "self": {
+                  "Public": {
+                    "doc": "",
+                    "CustomTypeDefinition": {
+                      "typeParams": [],
+                      "access": "Public",
+                      "constructors": {
+                        "self": [],
+                        "string": [],
+                        "1st": []
+                      }
+                    }
+                  }
+                },
+                "string": {
+                  "Public": {
+                    "doc": "",
+                    "TypeAliasDefinition": {
+                      "typeParams": [],
+                      "typeExp": {
+                        "Record": {
+                          "fields": {
+                            "type": {
+                              "Reference": {
+                                "fqname": "morphir/SDK:string#string"
+                              }
+                            },
+                            "match": {
+                              "Reference": {
+                                "fqname": "morphir/SDK:basics#int"
+                              }
+                            },
+                            "self": {
+                              "Reference": {
+                                "fqname": "morphir/SDK:basics#bool"
+                              }
+                            },
+                            "1st": {
+                              "Reference": {
+                                "fqname": "morphir/SDK:basics#int"
+                              }
+                            },
+                            "value-in-USD": {
+                              "Reference": {
+                                "fqname": "morphir/SDK:basics#float"
+                              }
+                            },
+                            "std": {
+                              "Reference": {
+                                "fqname": "morphir/SDK:string#string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "values": {}
+            }
+          },
+          "rules/due-date": {
+            "Public": {
+              "types": {
+                "position": {
+                  "Public": {
+                    "doc": "Has the same fields as a point.",
+                    "TypeAliasDefinition": {
+                      "typeParams": [],
+                      "typeExp": {
+                        "Record": {
+                          "fields": {
+                            "y": {
+                              "Reference": {
+                                "fqname": "morphir/SDK:basics#float"
+                              }
+                            },
+                            "x": {
+                              "Reference": {
+                                "fqname": "morphir/SDK:basics#float"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "path": {
+                  "Public": {
+                    "doc": "",
+                    "TypeAliasDefinition": {
+                      "typeParams": [],
+                      "typeExp": {
+                        "Reference": {
+                          "fqname": "morphir/SDK:list#list",
+                          "args": [
+                            {
+                              "Reference": {
+                                "fqname": "examples/types:rules/due-date#position"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                },
+                "handler": {
+                  "Public": {
+                    "doc": "",
+                    "TypeAliasDefinition": {
+                      "typeParams": [],
+                      "typeExp": {
+                        "Function": {
+                          "parameterType": {
+                            "Reference": {
+                              "fqname": "morphir/SDK:basics#int"
+                            }
+                          },
+                          "returnType": {
+                            "Function": {
+                              "parameterType": {
+                                "Function": {
+                                  "parameterType": {
+                                    "Reference": {
+                                      "fqname": "morphir/SDK:basics#int"
+                                    }
+                                  },
+                                  "returnType": {
+                                    "Reference": {
+                                      "fqname": "morphir/SDK:string#string"
+                                    }
+                                  }
+                                }
+                              },
+                              "returnType": {
+                                "Reference": {
+                                  "fqname": "morphir/SDK:basics#bool"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "secret": {
+                  "Private": {
+                    "doc": "Only for this module.",
+                    "TypeAliasDefinition": {
+                      "typeParams": [],
+                      "typeExp": {
+                        "Record": {
+                          "fields": {
+                            "key": {
+                              "Reference": {
+                                "fqname": "morphir/SDK:string#string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "secrets": {
+                  "Public": {
+                    "doc": "",
+                    "TypeAliasDefinition": {
+                      "typeParams": [],
+                      "typeExp": {
+                        "Reference": {
+                          "fqname": "morphir/SDK:list#list",
+                          "args": [
+                            {
+                              "Reference": {
+                                "fqname": "examples/types:rules/due-date#secret"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                },
+                "local": {
+                  "Private": {
+                    "doc": "",
+                    "TypeAliasDefinition": {
+                      "typeParams": [],
+                      "typeExp": {
+                        "Record": {
+                          "fields": {
+                            "only-here": {
+                              "Reference": {
+                                "fqname": "morphir/SDK:basics#int"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "token": {
+                  "Public": {
+                    "doc": "",
+                    "CustomTypeDefinition": {
+                      "typeParams": [],
+                      "access": "Private",
+                      "constructors": {
+                        "token": [
+                          [
+                            "text",
+                            {
+                              "Reference": {
+                                "fqname": "morphir/SDK:string#string"
+                              }
+                            }
+                          ]
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "values": {}
+            }
+          },
+          "package": {
+            "Public": {
+              "types": {
+                "holder": {
+                  "Public": {
+                    "doc": "",
+                    "TypeAliasDefinition": {
+                      "typeParams": [],
+                      "typeExp": {
+                        "Record": {
+                          "fields": {
+                            "secrets": {
+                              "Reference": {
+                                "fqname": "examples/types:rules/due-date#secrets"
+                              }
+                            },
+                            "path": {
+                              "Reference": {
+                                "fqname": "examples/types:rules/due-date#path"
+                              }
+                            },
+                            "local": {
+                              "Tuple": {
+                                "elements": [
+                                  {
+                                    "Reference": {
+                                      "fqname": "morphir/SDK:basics#int"
+                                    }
+                                  },
+                                  {
+                                    "Reference": {
+                                      "fqname": "morphir/SDK:basics#int"
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "values": {}
+            }
+          },
+          "loan-tests": {
+            "Private": {
+              "types": {
+                "loan": {
+                  "Public": {
+                    "doc": "",
+                    "TypeAliasDefinition": {
+                      "typeParams": [],
+                      "typeExp": {
+                        "Record": {
+                          "fields": {
+                            "amount": {
+                              "Reference": {
+                                "fqname": "morphir/SDK:basics#float"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "values": {}
+            }
+          },
+          "match": {
+            "Public": {
+              "types": {
+                "rule": {
+                  "Public": {
+                    "doc": "",
+                    "TypeAliasDefinition": {
+                      "typeParams": [],
+                      "typeExp": {
+                        "Record": {
+                          "fields": {
+                            "loan": {
+                              "Reference": {
+                                "fqname": "examples/types:loan-tests#loan"
+                              }
+                            },
+                            "token": {
+                              "Reference": {
+                                "fqname": "examples/types:rules/due-date#token"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "values": {}
+            }
+          },
+          "empty": {
+            "Public": {
+              "types": {},
+              "values": {}
+            }
+          }
+        }
+      }
+    }
+  }
+}

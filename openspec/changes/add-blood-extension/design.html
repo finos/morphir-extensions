@@ -191,6 +191,18 @@ type <code>Option</code> beside the one of Blood.</li>
 module and private constructors stay visible in Blood, because other modules of the package
 can use them. A comment marks them.</li>
 </ul>
+<p>Task group 2 added these rules. They were decided by agents, pending Damian review:</p>
+<ul>
+<li>A private type is <code>pub</code>, with a comment, when another module of the output needs
+it. This occurs when a public alias in a different module has a private type as a part.</li>
+<li>A name that starts with a digit gets <code>_</code> before it. The type name
+<code>Self</code>, which Blood does not permit, becomes <code>Self_</code>.</li>
+<li>A module <code>package</code> or <code>…-tests</code> gets a file name with <code>_</code>
+at the end, because <code>package.blood</code> and <code>*_tests.blood</code> have a special
+function. Its namespace does not change.</li>
+<li>A package that becomes <code>std</code>, <code>morphir_sdk</code> or <code>decimal</code>
+has the code <code>name_collision</code>.</li>
+</ul>
 <p>Morphir documentation becomes <code>///</code> comments.</p>
 
 <h3 id="typ-1">TYP-1. Types</h3>
@@ -211,6 +223,22 @@ can use them. A comment marks them.</li>
 always different. The generator therefore writes one struct, for the first alias in module
 order, and uses it for the others. <code>Dict</code> and <code>Set</code> are sorted, as in
 Elm. The <code>Map</code> of Blood keeps the insertion order, so it is not correct here.</p>
+<p>Task group 2 added these rules. They were decided by agents, pending Damian review:</p>
+<ul>
+<li>If one of the equal records is generic, its struct is used, because it also fits the others.
+A type parameter that no field of a record uses is not in the struct.</li>
+<li>Blood permits a recursive enum without more code when the recursion is an argument of a
+constructor. It refuses recursion in a tuple or in the arguments of a generic type. The
+generator then writes <code>Box&lt;…&gt;</code> around the argument.</li>
+<li>Three forms have the code <code>unsupported_type</code>, because Blood cannot have them: a
+type for which no value can exist, a type that uses itself with larger and larger type
+arguments, and an alias that contains itself.</li>
+<li>One type can have 100,000 parts and 250 levels after its aliases are replaced. Aliases can
+make a small file very large, and the module must not stop because of a model. The Blood type
+can have 32 levels, the limit of Blood 0.0.27.</li>
+<li>Not checked: <code>blood check</code> also refuses a chain of more than 64 custom types in
+which each one contains the next. The README will state it (task 6.3).</li>
+</ul>
 
 <h3 id="typ-2">TYP-2. The generator knows the type of each value</h3>
 <p>Blood needs some types that a Morphir file does not always state. For example, the Morphir

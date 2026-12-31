@@ -1,0 +1,151 @@
+/// Replaces the aliases in a type by their targets.
+namespace morphir_blood_gen
+
+/// Limits for one definition. Aliases can make a small model very large.
+priv const MAX_NODES: u64 = 100000
+priv const MAX_LEVELS: u64 = 250
+
+/// Why a type cannot become Blood code. `code` is the code of the diagnostic.
+struct Unsupported {
+    code: str
+    reason: str
+}
+
+fn unsupported(reason: str) -> Unsupported { Unsupported { code: "unsupported_type", reason: reason.clone() } }
+
+struct Alias {
+    params: Vec<morphir_ir.Name>
+    target: morphir_ir.v4.Type
+}
+
+/// The aliases of the Library by their full Morphir name.
+struct Expander {
+    aliases: Map<str, Alias>
+    /// The targets that contain no alias, for the aliases that were necessary until now.
+    priv done: Map<str, morphir_ir.v4.Type>
+    /// The aliases whose targets are in work, to find an alias that contains itself.
+    priv active: Vec<str>
+    priv nodes: u64
+}
+
+fn Expander.new() -> Expander { Expander { aliases: Map.new(), done: Map.new(), active: [], nodes: 0 } }
+
+/// The type without aliases and without attributes. The fields of each record are sorted by name,
+/// so two equal types in Morphir give two equal results.
+fn Expander.expand(mut e: Expander, tpe: morphir_ir.v4.Type) -> morphir_ir.v4.Type fails { Unsupported } {
+    e.active.clear()
+    e.nodes = 0
+    e.step(tpe, 1)?
+}
+
+priv fn Expander.count(mut e: Expander, level: u64) fails { Unsupported } {
+    e.nodes += 1
+    if e.nodes > MAX_NODES { fail unsupported("the type has more than $MAX_NODES parts after its aliases are replaced") }
+    if level > MAX_LEVELS { fail unsupported("the type has more than $MAX_LEVELS levels after its aliases are replaced") }
+}
+
+priv fn plain(node: morphir_ir.v4.TypeNode) -> morphir_ir.v4.Type { morphir_ir.v4.Type { node: node.clone() } }
+
+priv fn Expander.step(mut e: Expander, tpe: morphir_ir.v4.Type, level: u64) -> morphir_ir.v4.Type fails { Unsupported } {
+    e.count(level)?
+    match tpe.node {
+        .Reference { name, args } => {
+            let full: Vec<morphir_ir.v4.Type> = []
+            for arg in args { full.push(e.step(arg, level + 1)?) }
+            let key = name.text()
+            if !e.aliases.contains(key) { return plain(.Reference { name: name.clone(), args: full }) }
+            let target = e.target(key, level)?
+            let params: Vec<morphir_ir.Name> = match e.aliases.get_view(key) { .Some(alias) => alias.params.clone(), .None => [] }
+            if params.len() != full.len() { fail unsupported("`$key` has ${full.len()} type arguments and needs ${params.len()}") }
+            e.fill(target, params, full, level)?
+        }
+        .Tuple { elements } => {
+            let out: Vec<morphir_ir.v4.Type> = []
+            for element in elements { out.push(e.step(element, level + 1)?) }
+            plain(.Tuple { elements: out })
+        }
+        .Record { fields } => {
+            let out: Vec<morphir_ir.v4.NamedType> = []
+            for field in fields { out.push(morphir_ir.v4.NamedType { name: field.name.clone(), tpe: e.step(field.tpe, level + 1)? }) }
+            out.sort_by { a, b => a.name.cmp(b.name) }
+            plain(.Record { fields: out })
+        }
+        .Function { parameter, result } => {
+            let left = e.step(parameter.view(), level + 1)?
+            let right = e.step(result.view(), level + 1)?
+            plain(.Function { parameter: Box.new(left), result: Box.new(right) })
+        }
+        .ExtensibleRecord { .. } => fail unsupported("Blood has no extensible records"),
+        .Variable { .. } | .Unit => plain(tpe.node),
+    }
+}
+
+/// The target of an alias, without aliases.
+priv fn Expander.target(mut e: Expander, key: str, level: u64) -> morphir_ir.v4.Type fails { Unsupported } {
+    if e.done.get_cloned(key) is .Some(found) { return found }
+    if e.active.contains(key) { fail unsupported("the alias `$key` contains itself") }
+    e.active.push(key.clone())
+    let source: Option<morphir_ir.v4.Type> = match e.aliases.get_view(key) { .Some(alias) => .Some(alias.target.clone()), .None => .None }
+    let source_type = source ?? fail unsupported("`$key` is not an alias")
+    let out = e.step(source_type, level + 1)?
+    e.active.truncate(e.active.len() - 1)
+    e.done.insert(key.clone(), out.clone())
+    out
+}
+
+/// Copies the target of an alias and puts `args` in the place of `params`.
+priv fn Expander.fill(mut e: Expander, tpe: morphir_ir.v4.Type, params: Vec<morphir_ir.Name>, args: Vec<morphir_ir.v4.Type>, level: u64) -> morphir_ir.v4.Type fails { Unsupported } {
+    e.count(level)?
+    match tpe.node {
+        .Variable { name } => {
+            for i in 0..params.len() {
+                // The copy counts the parts of the argument.
+                if params[i] == name { return e.fill(args[i], [], [], level)? }
+            }
+            tpe.clone()
+        }
+        .Reference { name, args: inner } => {
+            let out: Vec<morphir_ir.v4.Type> = []
+            for arg in inner { out.push(e.fill(arg, params, args, level + 1)?) }
+            plain(.Reference { name: name.clone(), args: out })
+        }
+        .Tuple { elements } => {
+            let out: Vec<morphir_ir.v4.Type> = []
+            for element in elements { out.push(e.fill(element, params, args, level + 1)?) }
+            plain(.Tuple { elements: out })
+        }
+        .Record { fields } => {
+            let out: Vec<morphir_ir.v4.NamedType> = []
+            for field in fields {
+                out.push(morphir_ir.v4.NamedType { name: field.name.clone(), tpe: e.fill(field.tpe, params, args, level + 1)? })
+            }
+            plain(.Record { fields: out })
+        }
+        .Function { parameter, result } => {
+            let left = e.fill(parameter.view(), params, args, level + 1)?
+            let right = e.fill(result.view(), params, args, level + 1)?
+            plain(.Function { parameter: Box.new(left), result: Box.new(right) })
+        }
+        .ExtensibleRecord { .. } | .Unit => tpe.clone(),
+    }
+}
+
+/// True when the variable `name` is in the type.
+fn has_variable(tpe: morphir_ir.v4.Type, name: morphir_ir.Name) -> bool {
+    match tpe.node {
+        .Variable { name: found } => found == name,
+        .Reference { args, .. } => any_has_variable(args, name),
+        .Tuple { elements } => any_has_variable(elements, name),
+        .Record { fields } | .ExtensibleRecord { fields, .. } => {
+            for field in fields { if has_variable(field.tpe, name) { return true } }
+            false
+        }
+        .Function { parameter, result } => has_variable(parameter.view(), name) || has_variable(result.view(), name),
+        .Unit => false,
+    }
+}
+
+priv fn any_has_variable(types: Vec<morphir_ir.v4.Type>, name: morphir_ir.Name) -> bool {
+    for tpe in types { if has_variable(tpe, name) { return true } }
+    false
+}

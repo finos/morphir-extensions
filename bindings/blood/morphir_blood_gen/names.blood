@@ -1,22 +1,83 @@
 /// Blood names for Morphir names.
 namespace morphir_blood_gen
 
-/// The name of a value, a field, a module or a package: `value-in-USD` gives `value_in_usd`.
-fn snake(name: str) -> str { name.lower().replace("-", "_").replace("/", "_") }
+/// The words that Blood 0.0.27 reserves. With `r#` each one is an ordinary name.
+priv const KEYWORDS: [str; 66] = [
+    "all", "as", "assert", "break", "buf", "bundle", "catch", "const", "continue", "copy", "default", "defer", "dyn",
+    "else", "enum", "errdefer", "extern", "fail", "fails", "false", "fn", "for", "fork", "from", "if", "impl", "in",
+    "is", "layer", "let", "linear", "loop", "match", "move", "mut", "namespace", "needs", "priv", "prop", "provide",
+    "pub", "quote", "race", "race_ok", "recur", "region", "requires", "ensures", "return", "scope", "self", "service",
+    "shareable", "simd", "struct", "test", "trait", "true", "try", "type", "view", "where", "while", "with_timeout",
+    "String", "Substring",
+]
 
-/// The name of a type or a constructor: `value-in-USD` gives `ValueInUsd`.
-fn camel(name: str) -> str {
+/// The names that Windows reserves for devices, so they cannot be a file or a folder.
+priv const DEVICES: [str; 4] = ["con", "prn", "aux", "nul"]
+
+priv fn one_of(words: [str], text: str) -> bool {
+    for word in words {
+        if word == text { return true }
+    }
+    false
+}
+
+/// `value-in-USD` gives `value_in_usd`. A name cannot start with a digit in Blood, so `1st` gives
+/// `_1st`.
+priv fn snake(name: str) -> str { start(name.lower().replace("-", "_").replace("/", "_")) }
+
+priv fn start(text: str) -> str { if std.text.is_ascii_digit(text.byte(0)) { "_$text" } else { text.clone() } }
+
+/// `value-in-USD` gives `ValueInUsd`.
+priv fn camel(name: str) -> str {
     let out: str = ""
     for word in name.lower().split("-") {
         out.push(word[..1].upper())
         out.push(word[1..])
     }
+    start(out)
+}
+
+priv fn raw(text: str) -> str { if one_of(KEYWORDS, text) { "r#$text" } else { text.clone() } }
+
+/// The name of a value, a field or a parameter.
+fn value_name(name: morphir_ir.Name) -> str { raw(snake(name.text())) }
+
+/// The name of a type, a constructor or a type parameter. Blood does not permit `Self`.
+fn type_name(name: morphir_ir.Name) -> str {
+    let text = camel(name.text())
+    if text == "Self" { "Self_" } else { raw(text) }
+}
+
+/// The name of the package: `acme/due-date` gives `acme_due_date`.
+fn package_name(package: morphir_ir.Path) -> str {
+    let text = snake(package.text())
+    if is_device(text) { "${text}_" } else { text }
+}
+
+/// The namespace of a module: `rules/due-date` in the package `acme` gives `acme.rules.due_date`.
+fn namespace_name(package: morphir_ir.Path, module: morphir_ir.Path) -> str {
+    let out = raw(package_name(package))
+    for name in module.names() { out.push(".${value_name(name)}") }
     out
 }
 
-/// The names of a module path: `rules/due-date` gives `rules` and `due_date`.
-fn segments(module: morphir_ir.Path) -> Vec<str> {
-    let out: Vec<str> = []
-    for name in module.names() { out.push(snake(name.text())) }
+/// The file of a module. The namespace is in the file, so the name of the file can be different: a
+/// module `package` must not replace `package.blood`, and Blood treats `*_tests.blood` as tests.
+/// No other module can give a name with `_` at the end.
+fn file_path(package: morphir_ir.Path, module: morphir_ir.Path) -> str {
+    let out = package_name(package)
+    let names = module.names()
+    for i in 0..names.len() {
+        let part = snake(names[i].text())
+        let last = i + 1 == names.len()
+        out.push("/$part")
+        if is_device(part) || (last && (part == "package" || part == "tests" || part.ends_with("_tests"))) { out.push("_") }
+    }
+    out.push(".blood")
     out
+}
+
+priv fn is_device(part: str) -> bool {
+    if one_of(DEVICES, part) { return true }
+    part.len() == 4 && (part.starts_with("com") || part.starts_with("lpt")) && std.text.is_ascii_digit(part.byte(3))
 }

@@ -22,15 +22,15 @@ Bead `morphir-k4gf` (label `repo:morphir-extensions`).
 
 ## 2. Names and types
 
-- [ ] 2.1 Map names, keywords and visibility, and refuse collisions (NAME-1), also with the
+- [x] 2.1 Map names, keywords and visibility, and refuse collisions (NAME-1), also with the
   files of the output: a package that becomes `morphir_sdk`, and a module that becomes
   `package.blood` or a test file (`*_tests.blood`); verify with unit tests for each rule and
   the code `name_collision`.
-- [ ] 2.2 Generate structs, enums, type parameters and recursive types, and replace aliases
+- [x] 2.2 Generate structs, enums, type parameters and recursive types, and replace aliases
   (TYP-1); verify with a sample that has each form and passes `blood check`.
-- [ ] 2.3 Use one struct for aliases with the same fields; verify with the `Point` and
+- [x] 2.3 Use one struct for aliases with the same fields; verify with the `Point` and
   `Position` scenario.
-- [ ] 2.4 Collect all problems and return no files when there is one (ERR-1); verify with one
+- [x] 2.4 Collect all problems and return no files when there is one (ERR-1); verify with one
   small model for each type refusal, and one model with two problems.
 
 ## 3. SDK for simple rules
@@ -48,7 +48,8 @@ Bead `morphir-k4gf` (label `repo:morphir-extensions`).
   a version 4 model without type attributes, and the code `type_unknown`.
 - [ ] 4.2 Generate literals, operators, calls, records, fields, tuples, lists, `let`, `if` and
   constructors, with the copies that ownership needs (OWN-1); verify with a sample whose
-  functions the tests call.
+  functions the tests call, also the function of the `Point` and `Position` scenario and the
+  constructors with a `Box`.
 - [ ] 4.3 Generate matches without list patterns, then list patterns as guards (PAT-1); verify
   with tests for each pattern kind, nested patterns and an empty list.
 - [ ] 4.4 Refuse native and external bodies, holes, integer literals out of range and content
