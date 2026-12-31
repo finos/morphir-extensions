@@ -17,7 +17,7 @@ Bead `morphir-k4gf` (label `repo:morphir-extensions`).
   kernel.
 - [x] 1.5 Update AGENTS.md: the packages, the commands, the location rule and the Git
   dependency rule for Blood; verify that each documented command runs.
-- [ ] 1.6 Plan the CI step through the build-master skill and add it to the `Blood binding`
+- [x] 1.6 Plan the CI step through the build-master skill and add it to the `Blood binding`
   job (CI-1); verify with `actionlint` and the job time on the pull request.
 
 ## 2. Names and types
