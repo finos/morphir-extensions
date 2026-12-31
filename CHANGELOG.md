@@ -56,8 +56,15 @@ Each extension has its own version and release tag `extension/<short-id>/v<versi
 
 ## morphir-blood 0.1.0 - 2026-12-31
 
-Release `extension/blood/v0.1.0`, the first release of an extension that is written in Blood.
-Its README is `bindings/blood/morphir_blood_extension/README.md`.
+Release `extension/blood/v0.1.0`, the first release of an extension that is written in Blood:
+an attested bundle built from `308c954` (finos/morphir-extensions#44). Qualified on the MoonBit
+worker host, native and Node, before the tag; the released files are equal to the qualified
+files. Its README is `bindings/blood/morphir_blood_extension/README.md`.
+
+| File | SHA-256 |
+| --- | --- |
+| `morphir-blood-0.1.0.wasm` | `4c89a818b4bedbe89d76072d37e2190baae9f6ac9649ae022a3659b6cf6bd2c6` |
+| `morphir-blood-0.1.0.release.json` | `7f1648ed44e4f171e0a8817b09de99f843a955a9a2c3cd6e4d88924a9b605814` |
 
 ### Added
 
