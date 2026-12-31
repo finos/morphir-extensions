@@ -1,0 +1,107 @@
+/// The expected dates come from the same calls in Elm, except where the README of `morphir_sdk` lists a
+/// difference.
+namespace morphir_sdk.local_date
+
+priv fn d(text: str) -> std.time.Date { from_iso(text) ?? morphir_sdk.basics.stop("not a date: $text") }
+
+priv fn read(text: str) -> str {
+    match from_iso(text) {
+        .Some(date) => to_iso_string(date)
+        .None => "Nothing"
+    }
+}
+
+test "make a date" {
+    assert to_iso_string(from_calendar_date(2018, .September, 26)) == "2018-09-26"
+    assert from_calendar_date(2023, .December, 39) == d("2023-12-31") && from_calendar_date(2023, .February, 30) == d("2023-02-28")
+    assert from_calendar_date(2024, .February, 30) == d("2024-02-29") && from_calendar_date(2023, .May, -4) == d("2023-05-01")
+    assert from_ordinal_date(2023, 15) == d("2023-01-15") && from_ordinal_date(2023, 366) == d("2023-12-31")
+    assert from_ordinal_date(2024, 366) == d("2024-12-31") && from_ordinal_date(2024, 0) == d("2024-01-01")
+    assert from_parts(2020, 1, 1) == .Some(d("2020-01-01")) && from_parts(2024, 2, 29) == .Some(d("2024-02-29"))
+    for (y, m, day) in [(2020i64, 13i64, 1i64), (2020, 0, 1), (2020, 2, 30), (2023, 2, 29), (1900, 2, 29), (2020, 4, 31), (2020, 1, 0), (2020, 1, -1), (3000000000, 1, 1), (-3000000000, 1, 1)] {
+        assert from_parts(y, m, day) == .None
+    }
+}
+
+test "read a text" {
+    for text in ["2018-09-26", "20180926", "2018-W39-3", "2018W393", "2018-269", "2018269"] { assert read(text) == "2018-09-26" }
+    // A week can begin or end in another year.
+    assert read("2020-W01-1") == "2019-12-30" && read("2020-W53-7") == "2021-01-03" && read("2015W537") == "2016-01-03"
+    assert read("2020-366") == "2020-12-31" && read("2000-02-29") == "2000-02-29"
+    assert read("0000-02-29") == "0000-02-29" && read("-0001-12-31") == "-0001-12-31" && read("9999-12-31") == "9999-12-31"
+    // Elm uses the first day of the year, the month or the week for these.
+    for text in ["2018", "2018-09", "201809", "2018-W39", "2018W39"] { assert read(text) == "Nothing" }
+    let refused = [
+        "", "-", "2020-01 hello", "2020-01-55", "2018-02-29", "2018-13-01", "2018-00-10", "2018-9-26", "18-09-26", "2018-09-26T10:00:00", "2018-09-26 "
+        " 2018-09-26", "+2018-09-26", "12018-09-26", "2018-0926", "201809-26", "2018-366", "2018-000", "2018-W53-1", "2018-W00-1", "2018-W39-0"
+        "2018-W39-8", "2018-W393", "2018W39-3", "2018-w39-3", "2018/09/26", "2018-09-2٣", "２018-09-26", "--018-09-26", "2018-26９"
+    ]
+    for text in refused { assert read(text) == "Nothing" }
+}
+
+test "write a text" {
+    assert to_iso_string(d("0033-01-02")) == "0033-01-02" && to_iso_string(add_days(1, d("9999-12-31"))) == "10000-01-01"
+    assert to_iso_string(add_days(-1, d("0000-01-01"))) == "-0001-12-31"
+}
+
+test "parts of a date" {
+    let date = d("2024-02-29")
+    assert year(date) == 2024 && month(date) == .February && month_number(date) == 2 && day(date) == 29 && day_of_week(date) == .Thursday
+    assert year(d("-0004-03-01")) == -4
+    let monday = d("2024-01-01")
+    let days: Vec<morphir_sdk.local_date.DayOfWeek> = []
+    let weekend: Vec<bool> = []
+    for i in 0i64..7 {
+        let next = add_days(i, monday)
+        days.push(day_of_week(next))
+        weekend.push(is_weekend(next))
+        assert is_weekday(next) != is_weekend(next)
+    }
+    let expected: Vec<morphir_sdk.local_date.DayOfWeek> = [.Monday, .Tuesday, .Wednesday, .Thursday, .Friday, .Saturday, .Sunday]
+    assert days == expected
+    assert weekend == [false, false, false, false, false, true, true].to_vec()
+}
+
+test "months" {
+    for i in 1i64..=12 {
+        let m = int_to_month(i) ?? morphir_sdk.basics.stop("no month $i")
+        assert month_to_int(m) == i && month(from_calendar_date(2023, m, 31)) == m
+        if i > 1 { assert int_to_month(i - 1) < int_to_month(i) }
+    }
+    assert int_to_month(0) == .None && int_to_month(13) == .None && int_to_month(-1) == .None
+}
+
+test "add" {
+    assert add_days(1, d("2020-01-01")) == d("2020-01-02") && add_days(-1, d("2020-01-02")) == d("2020-01-01")
+    assert add_weeks(1, d("2020-01-07")) == d("2020-01-14") && add_weeks(-1, d("2020-01-14")) == d("2020-01-07")
+    assert add_months(1, d("2020-01-01")) == d("2020-02-01") && add_months(-1, d("2020-02-01")) == d("2020-01-01")
+    assert add_years(1, d("2020-01-01")) == d("2021-01-01") && add_years(-1, d("2020-02-01")) == d("2019-02-01")
+    // The last day of a month that is shorter.
+    assert add_months(1, d("2024-01-31")) == d("2024-02-29") && add_months(1, d("2023-01-31")) == d("2023-02-28")
+    assert add_months(6, d("2023-08-31")) == d("2024-02-29") && add_months(-3, d("2024-05-31")) == d("2024-02-29")
+    assert add_years(1, d("2024-02-29")) == d("2025-02-28") && add_years(4, d("2024-02-29")) == d("2028-02-29")
+    assert add_months(-1, d("0000-01-31")) == d("-0001-12-31") && add_months(-13, d("2024-01-15")) == d("2022-12-15")
+}
+
+test "differences" {
+    let start = d("2023-06-09")
+    let end = d("2023-06-19")
+    assert diff_in_days(start, end) == 10 && diff_in_weeks(start, end) == 1 && diff_in_months(start, end) == 0
+    assert diff_in_years(start, d("2024-06-19")) == 1 && diff_in_years(start, d("2024-06-08")) == 0
+    assert diff_in_months(d("2024-01-31"), d("2024-02-01")) == 0 && diff_in_months(d("2024-01-15"), d("2024-02-15")) == 1
+    assert diff_in_months(d("2024-01-31"), d("2024-02-29")) == 0 && diff_in_months(d("2024-02-29"), d("2025-02-28")) == 11
+    // The second date is earlier.
+    assert diff_in_days(end, start) == -10 && diff_in_weeks(d("2024-01-20"), d("2024-01-07")) == -1
+    assert diff_in_months(d("2024-02-01"), d("2024-01-31")) == 0 && diff_in_months(d("2024-02-15"), d("2024-01-15")) == -1
+    assert diff_in_years(d("2024-06-09"), d("2023-06-10")) == 0 && diff_in_years(d("2024-06-09"), d("2023-06-09")) == -1
+    // Elm gives 11999, because it calculates with fractions of a month.
+    assert diff_in_months(d("1951-02-02"), d("2951-02-02")) == 12000 && diff_in_years(d("1951-02-02"), d("2951-02-02")) == 1000
+}
+
+test "the first and the last date" {
+    let first = std.time.civil_from_days(std.time.CIVIL_MIN_DAY)
+    let last = std.time.civil_from_days(std.time.CIVIL_MAX_DAY)
+    assert from_calendar_date(-2147483648, .January, 1) == first && from_calendar_date(2147483647, .December, 31) == last
+    assert from_parts(2147483647, 12, 31) == .Some(last) && from_ordinal_date(-2147483648, 1) == first
+    assert add_days(diff_in_days(first, last), first) == last && add_months(diff_in_months(first, last), first) < last
+}

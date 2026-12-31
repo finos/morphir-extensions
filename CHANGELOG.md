@@ -19,6 +19,11 @@ Each extension has its own version and release tag `extension/<short-id>/v<versi
   Blood: `bindings/blood/extensions.toml` declares it. `qualify:moonbit` accepts
   `--model <file>` to replace its fixtures.
 
+- `morphir-blood` 0.2.0, not released yet: the SDK module `LocalDate`, with `Month` and
+  `DayOfWeek` (OpenSpec change `add-blood-local-date`). A `LocalDate` is a date of the Blood
+  standard library. `fromISO` refuses a text without a day, such as `2018-09`, and the
+  differences count full months and years.
+
 ### Changed
 
 - The Blood binding uses Blood 0.0.28.
@@ -36,6 +41,8 @@ Each extension has its own version and release tag `extension/<short-id>/v<versi
   `.agents/skills/`. On Windows, clone with `core.symlinks` set to `true` to get
   the links. mise resolves tool releases through the GitHub API
   (`use_versions_host = false`).
+- Archive the OpenSpec change `add-blood-local-date`; its rules for dates are now in
+  `openspec/specs/blood-code-generation`.
 - Archive the OpenSpec change `add-blood-extension`; its specs `blood-extension` and
   `blood-code-generation`, and its rule for the release tag of a Blood extension, are now in
   `openspec/specs/`.
@@ -51,8 +58,15 @@ Each extension has its own version and release tag `extension/<short-id>/v<versi
 
 ## morphir-blood 0.1.0 - 2026-12-31
 
-Release `extension/blood/v0.1.0`, the first release of an extension that is written in Blood.
-Its README is `bindings/blood/morphir_blood_extension/README.md`.
+Release `extension/blood/v0.1.0`, the first release of an extension that is written in Blood:
+an attested bundle built from `308c954` (finos/morphir-extensions#44). Qualified on the MoonBit
+worker host, native and Node, before the tag; the released files are equal to the qualified
+files. Its README is `bindings/blood/morphir_blood_extension/README.md`.
+
+| File | SHA-256 |
+| --- | --- |
+| `morphir-blood-0.1.0.wasm` | `4c89a818b4bedbe89d76072d37e2190baae9f6ac9649ae022a3659b6cf6bd2c6` |
+| `morphir-blood-0.1.0.release.json` | `7f1648ed44e4f171e0a8817b09de99f843a955a9a2c3cd6e4d88924a9b605814` |
 
 ### Added
 

@@ -1061,6 +1061,187 @@ pub fn left_join<A: std.Clone, B: std.Clone>(list_b: Vec<B>, list_a: Vec<A>, f: 
     out
 }
 "# }
+        SourceFile { path: "morphir_sdk/local_date.blood", text: r#"/// The Morphir SDK module `LocalDate`, on the date type of the Blood standard library. The calendar is
+/// the Gregorian calendar for all years. A year has 32 bits, and a result outside these years stops the
+/// program.
+namespace morphir_sdk.local_date
+
+@derive(Eq, Ord, Show, Copy)
+pub enum Month { January, February, March, April, May, June, July, August, September, October, November, December }
+
+@derive(Eq, Ord, Show, Copy)
+pub enum DayOfWeek { Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday }
+
+priv const YEAR_MIN: i64 = -2147483648
+priv const YEAR_MAX: i64 = 2147483647
+
+/// The days from 1970-01-01 to `date`.
+priv fn number(date: std.time.Date) -> i64 { std.time.days_from_civil(date) }
+
+priv fn from_number(n: i64) -> std.time.Date {
+    if n < std.time.CIVIL_MIN_DAY || n > std.time.CIVIL_MAX_DAY { return morphir_sdk.basics.stop("the year of the date is too large") }
+    std.time.civil_from_days(n)
+}
+
+/// The first day of a month, where `months` is 12 times the year, plus the number of the month from 0.
+priv fn month_start(months: i64) -> std.time.Date {
+    let year = (months - morphir_sdk.basics.mod_by(12, months)) / 12
+    if year < YEAR_MIN || year > YEAR_MAX { return morphir_sdk.basics.stop("the year of the date is too large") }
+    std.time.Date { year: year.to_i32(), month: std.time.Month((months - 12 * year + 1).to_u8()), day: std.time.Day(1u8) }
+}
+
+priv fn months_of(date: std.time.Date) -> i64 { 12 * date.year.to_i64() + date.month.to_i64() - 1 }
+
+/// The day `day` of the month, or the nearest day that the month has.
+priv fn day_of_month(start: std.time.Date, day: i64) -> std.time.Date {
+    let last = std.time.days_in_month(start.year, start.month).to_i64()
+    std.time.Date { year: start.year, month: start.month, day: std.time.Day(morphir_sdk.basics.clamp(1, last, day).to_u8()) }
+}
+
+priv fn days_in_year(year: i64) -> i64 { if std.time.days_in_month(year.to_i32(), std.time.Month(2u8)) == 29u8 { 366 } else { 365 } }
+
+pub fn from_calendar_date(y: i64, m: morphir_sdk.local_date.Month, d: i64) -> std.time.Date {
+    day_of_month(month_start(12 * y + month_to_int(m) - 1), d)
+}
+
+pub fn from_ordinal_date(y: i64, day_of_year: i64) -> std.time.Date {
+    let start = month_start(12 * y)
+    from_number(number(start) + morphir_sdk.basics.clamp(1, days_in_year(y), day_of_year) - 1)
+}
+
+/// There is no date when the month or the day does not exist.
+pub fn from_parts(year: i64, month: i64, day: i64) -> Option<std.time.Date> {
+    if year < YEAR_MIN || year > YEAR_MAX || month < 1 || month > 12 { return .None }
+    let date = day_of_month(month_start(12 * year + month - 1), day)
+    if date.day.to_i64() == day { .Some(date) } else { .None }
+}
+
+/// The date of an ISO 8601 text: a calendar date, a week date or an ordinal date, with or without the
+/// hyphens. A text that names only a year, a month or a week is not a date.
+pub fn from_iso(iso: str) -> Option<std.time.Date> {
+    let is_negative = iso.starts_with("-")
+    let text = if is_negative { iso[1..] } else { iso[..] }
+    let digits = digits_of(text, 0, 4)?
+    let year = if is_negative { -digits } else { digits }
+    let rest = text[4..]
+    match rest.len() {
+        // -MM-DD
+        6 if rest.byte(0) == '-' && rest.byte(3) == '-' => from_parts(year, digits_of(rest, 1, 2)?, digits_of(rest, 4, 2)?)
+        // -Www-D
+        6 if rest.starts_with("-W") && rest.byte(4) == '-' => from_week(year, digits_of(rest, 2, 2)?, digits_of(rest, 5, 1)?)
+        // -DDD
+        4 if rest.byte(0) == '-' => from_day(year, digits_of(rest, 1, 3)?)
+        // Www and the day
+        4 if rest.byte(0) == 'W' => from_week(year, digits_of(rest, 1, 2)?, digits_of(rest, 3, 1)?)
+        // MMDD
+        4 => from_parts(year, digits_of(rest, 0, 2)?, digits_of(rest, 2, 2)?)
+        // DDD
+        3 => from_day(year, digits_of(rest, 0, 3)?)
+        _ => .None
+    }
+}
+
+/// The number of `count` digits from the position `at`.
+priv fn digits_of(text: str, at: u64, count: u64) -> Option<i64> {
+    if text.len() < at + count { return .None }
+    let n: i64 = 0
+    for i in at..at + count {
+        let b = text.byte(i)
+        if b < '0' || b > '9' { return .None }
+        n = 10 * n + (b - '0').to_i64()
+    }
+    .Some(n)
+}
+
+priv fn from_day(year: i64, day: i64) -> Option<std.time.Date> {
+    if day < 1 || day > days_in_year(year) { .None } else { .Some(from_ordinal_date(year, day)) }
+}
+
+/// The Monday of week 1, which is the week with 4 January.
+priv fn first_monday(year: i64) -> i64 {
+    let fourth = from_ordinal_date(year, 4)
+    number(fourth) - weekday_number(fourth)
+}
+
+priv fn from_week(year: i64, week: i64, day: i64) -> Option<std.time.Date> {
+    if week < 1 || day < 1 || day > 7 { return .None }
+    let monday = first_monday(year) + 7 * (week - 1)
+    if monday >= first_monday(year + 1) { .None } else { .Some(from_number(monday + day - 1)) }
+}
+
+/// `YYYY-MM-DD`.
+pub fn to_iso_string(date: std.time.Date) -> str { "$date" }
+
+pub fn year(local_date: std.time.Date) -> i64 { local_date.year.to_i64() }
+
+pub fn month(local_date: std.time.Date) -> morphir_sdk.local_date.Month {
+    int_to_month(month_number(local_date)) ?? .December
+}
+
+pub fn month_number(local_date: std.time.Date) -> i64 { local_date.month.to_i64() }
+
+pub fn day(local_date: std.time.Date) -> i64 { local_date.day.to_i64() }
+
+pub fn month_to_int(m: morphir_sdk.local_date.Month) -> i64 {
+    match m {
+        .January => 1, .February => 2, .March => 3, .April => 4, .May => 5, .June => 6
+        .July => 7, .August => 8, .September => 9, .October => 10, .November => 11, .December => 12
+    }
+}
+
+pub fn int_to_month(i: i64) -> Option<morphir_sdk.local_date.Month> {
+    match i {
+        1 => .Some(.January), 2 => .Some(.February), 3 => .Some(.March), 4 => .Some(.April)
+        5 => .Some(.May), 6 => .Some(.June), 7 => .Some(.July), 8 => .Some(.August)
+        9 => .Some(.September), 10 => .Some(.October), 11 => .Some(.November), 12 => .Some(.December)
+        _ => .None
+    }
+}
+
+pub fn day_of_week(local_date: std.time.Date) -> morphir_sdk.local_date.DayOfWeek {
+    match std.time.weekday(local_date) {
+        .Mon => .Monday, .Tue => .Tuesday, .Wed => .Wednesday, .Thu => .Thursday
+        .Fri => .Friday, .Sat => .Saturday, .Sun => .Sunday
+    }
+}
+
+/// The days after Monday.
+priv fn weekday_number(date: std.time.Date) -> i64 {
+    match std.time.weekday(date) { .Mon => 0, .Tue => 1, .Wed => 2, .Thu => 3, .Fri => 4, .Sat => 5, .Sun => 6 }
+}
+
+pub fn is_weekend(local_date: std.time.Date) -> bool { weekday_number(local_date) >= 5 }
+
+pub fn is_weekday(local_date: std.time.Date) -> bool { !is_weekend(local_date) }
+
+pub fn add_days(offset: i64, start_date: std.time.Date) -> std.time.Date { from_number(number(start_date) + offset) }
+
+pub fn add_weeks(offset: i64, start_date: std.time.Date) -> std.time.Date { add_days(7 * offset, start_date) }
+
+/// The same day of another month, or the last day of that month when it is shorter.
+pub fn add_months(offset: i64, start_date: std.time.Date) -> std.time.Date {
+    day_of_month(month_start(months_of(start_date) + offset), day(start_date))
+}
+
+pub fn add_years(offset: i64, start_date: std.time.Date) -> std.time.Date { add_months(12 * offset, start_date) }
+
+/// The days from `date_1` to `date_2`.
+pub fn diff_in_days(date_1: std.time.Date, date_2: std.time.Date) -> i64 { number(date_2) - number(date_1) }
+
+/// The full weeks.
+pub fn diff_in_weeks(date_1: std.time.Date, date_2: std.time.Date) -> i64 { diff_in_days(date_1, date_2) / 7 }
+
+/// The full months: a month is full when the day of the month is reached.
+pub fn diff_in_months(date_1: std.time.Date, date_2: std.time.Date) -> i64 {
+    let months = months_of(date_2) - months_of(date_1)
+    if months > 0 && date_2.day < date_1.day { return months - 1 }
+    if months < 0 && date_2.day > date_1.day { return months + 1 }
+    months
+}
+
+/// The full years.
+pub fn diff_in_years(date_1: std.time.Date, date_2: std.time.Date) -> i64 { diff_in_months(date_1, date_2) / 12 }
+"# }
         SourceFile { path: "morphir_sdk/maybe.blood", text: r#"/// The Morphir SDK module `Maybe`. A Morphir `Maybe` is an `Option` in Blood.
 namespace morphir_sdk.maybe
 

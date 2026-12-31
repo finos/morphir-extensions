@@ -2,7 +2,7 @@
 /// `unify` closes it when two types must be equal.
 namespace morphir_blood_gen
 
-/// What Elm permits for a type variable whose name starts with `number`, `comparable`,
+/// What Morphir permits for a type variable whose name starts with `number`, `comparable`,
 /// `appendable` or `compappend`.
 @derive(Copy, Eq, Show)
 struct Class {
@@ -96,6 +96,7 @@ fn Terms.copies_itself(t: Terms, term: u64) -> bool {
         .Unit => true
         .Named { name, .. } => match name.text() {
             "morphir/SDK:basics#int" | "morphir/SDK:basics#float" | "morphir/SDK:basics#bool" | "morphir/SDK:basics#order" => true
+            "morphir/SDK:local-date#local-date" | "morphir/SDK:local-date#month" | "morphir/SDK:local-date#day-of-week" => true
             "morphir/SDK:int#int-8" | "morphir/SDK:int#int-16" | "morphir/SDK:int#int-32" | "morphir/SDK:int#int-64" => true
             _ => false
         }
@@ -275,7 +276,8 @@ fn Terms.restrict(mut t: Terms, term: u64, class: Class) -> bool {
         .Named { name, args } => match name.text() {
             "morphir/SDK:basics#int" | "morphir/SDK:basics#float" => !class.is_appendable,
             "morphir/SDK:string#string" => !class.is_number,
-            "morphir/SDK:char#char" => !class.is_number && !class.is_appendable,
+            // Elm has no order for a date, but a date has one.
+            "morphir/SDK:char#char" | "morphir/SDK:local-date#local-date" => !class.is_number && !class.is_appendable,
             "morphir/SDK:list#list" => !class.is_number && (!class.is_comparable || t.restrict_all(args)),
             _ => false,
         },

@@ -100,7 +100,7 @@ A guest may import only `extism:host/env`. `rust:wasm` fails on any other import
 | `morphir_sdk_check` | Tests of `morphir_sdk` that stop a program; they need a C capability |
 
 The extension generates the types and functions of a Library. It refuses functions in data
-and the SDK modules that `morphir_sdk` does not have, for example `LocalDate`. Its release
+and the SDK modules that `morphir_sdk` does not have, for example `LocalTime`. Its release
 tags are `extension/blood/v*`; the other packages have no release.
 
 Blood tools are in `.config/mise/config.blood.toml`; select them with

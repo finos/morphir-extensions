@@ -1,0 +1,47 @@
+/// Calls the functions of the sample. The expected texts come from the same calls in Elm.
+namespace acme_bonds
+
+priv fn d(text: str) -> std.time.Date { morphir_sdk.local_date.from_iso(text) ?? morphir_sdk.basics.stop("not a date: $text") }
+priv fn joined<A>(items: Vec<A>, text: A -> str) -> str { std.text.join(morphir_sdk.list.map(items, text), ",") }
+priv fn dates(items: Vec<std.time.Date>) -> str { joined(items, { date => "$date" }) }
+
+test "coupons" {
+    let bond = acme_bonds.coupons.Bond { issued: d("2023-08-31"), maturity: d("2025-09-15"), coupon_months: 6 }
+    assert dates(acme_bonds.coupons.coupons(bond)) == "2024-02-29,2024-08-31,2025-02-28,2025-08-31"
+    assert acme_bonds.coupons.coupon_count(bond) == 4
+}
+
+test "business days" {
+    let start = d("2024-03-28")
+    let days = morphir_sdk.list.map(morphir_sdk.list.range(0, 6), { n => acme_bonds.coupons.following(morphir_sdk.local_date.add_days(n, start)) })
+    assert dates(days) == "2024-03-28,2024-03-29,2024-04-01,2024-04-01,2024-04-01,2024-04-02,2024-04-03"
+    assert acme_bonds.coupons.settle(start, .AfterDays(2)) == d("2024-04-01")
+    assert acme_bonds.coupons.settle(start, .OnDate(d("2024-W14-7"))) == d("2024-04-08")
+    assert acme_bonds.coupons.settle(d("2024-12-30"), .AfterDays(2)) == d("2025-01-01")
+}
+
+test "a match on a month" {
+    let quarters: Vec<str> = []
+    for text in ["2024-01-01", "2024-03-31", "2024-04-01", "2024-08-15", "2024-12-31", "2024-275"] {
+        let acme_bonds.coupons.Quarter.Quarter(year, month) = acme_bonds.coupons.quarter(d(text))
+        quarters.push("$year/${morphir_sdk.local_date.month_to_int(month)}")
+    }
+    assert std.text.join(quarters, ",") == "2024/1,2024/1,2024/4,2024/7,2024/10,2024/10"
+    let ends: Vec<str> = []
+    for text in ["2024-12-31", "2024-366", "2023-365", "2024-365", "2024-01-31"] { ends.push(if acme_bonds.coupons.is_year_end(d(text)) { "1" } else { "0" }) }
+    assert std.text.join(ends, ",") == "1,1,1,0,0"
+}
+
+test "texts" {
+    let texts: Vec<str> = ["2024-03-05", "20240318", "2024-02-30", "2024-W10-1", "x", "2023-12-31"]
+    let counts = morphir_sdk.dict.to_list(acme_bonds.coupons.trades_by_month(texts))
+    assert joined(counts, { entry => "${entry.0}=${entry.1}" }) == "2023-12=1,2024-03=3"
+    assert acme_bonds.coupons.describe(2024, 2, 29) == "2024-02-29"
+    assert acme_bonds.coupons.describe(2023, 2, 29) == "no date" && acme_bonds.coupons.describe(2024, 13, 1) == "no date"
+}
+
+test "differences" {
+    let ages = acme_bonds.coupons.ages(d("2024-01-31"), d("2026-03-30"))
+    ages.append_move(acme_bonds.coupons.ages(d("2024-02-15"), d("2023-02-16")))
+    assert joined(ages, { n => "$n" }) == "789,112,25,2,-364,-52,-11,0"
+}

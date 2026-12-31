@@ -120,7 +120,7 @@ test "each type that cannot become Blood code is refused" {
         (FUNCTION, "unsupported_type: m#r has a problem in the field `x`: a function cannot be a part of data")
         (record_json("\"y\":$INT"), "unsupported_type: m#r has a problem in the field `x`: a record type needs a name; add a type alias for it")
         ("{\"ExtensibleRecord\":{\"variable\":\"a\",\"fields\":{\"y\":$INT}}}", "unsupported_type: m#r has a problem in the field `x`: Blood has no extensible records")
-        ("\"morphir/SDK:local-date#local-date\"", "unsupported_type: m#r has a problem in the field `x`: `morphir/SDK:local-date#local-date` has no Blood type")
+        ("\"morphir/SDK:local-time#local-time\"", "unsupported_type: m#r has a problem in the field `x`: `morphir/SDK:local-time#local-time` has no Blood type")
         ("\"acme/other:a#b\"", "unsupported_dependency: m#r has a problem in the field `x`: `acme/other:a#b` is in another package")
         ("\"acme/orders:m#nothing\"", "unsupported_type: m#r has a problem in the field `x`: the Library has no complete type `m#nothing`")
         ("\"morphir/SDK:list#list\"", "unsupported_type: m#r has a problem in the field `x`: `morphir/SDK:list#list` has 0 type arguments and needs 1")

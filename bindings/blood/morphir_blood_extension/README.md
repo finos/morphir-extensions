@@ -127,6 +127,8 @@ copy only the folders of the packages.
 | `Maybe a`, `Result e a`, `List a` | `Option<A>`, `Result<A, E>`, `Vec<A>` |
 | `( a, b )`, `()` | `(A, B)`, `()` |
 | `Decimal` | `morphir_sdk.decimal.Decimal` |
+| `LocalDate` | `std.time.Date` |
+| `Month`, `DayOfWeek` | `morphir_sdk.local_date.Month`, `morphir_sdk.local_date.DayOfWeek` |
 | `Dict k v`, `Set a` | `morphir_sdk.dict.Dict<K, V>`, `morphir_sdk.set.Set<A>` |
 | `Aggregator a k` | `Vec<A>`, the items of a group |
 | A type variable `a` | A type parameter `A` with `std.Eq`, `std.Ord`, `std.Clone` and `std.Storable` |
@@ -148,6 +150,7 @@ and each difference from morphir-elm. The important ones are:
 - `Decimal` has about 28 digits. It rounds the digits after the point that do not fit, and a number that
   is too large stops the program.
 - `Dict` and `Set` are sorted, and a change makes a copy.
+- `LocalDate.fromISO` reads only a full date. `2018-09` gives `Nothing`.
 
 ### Money
 
@@ -171,6 +174,18 @@ and `19.995` becomes `20`.
 `value`, which has the type `decimal.Decimal`: `"${total.value}"`. If your package depends on the Blood
 package `decimal`, it can also use the other rounding modes of that type, a fixed number of places
 (`rescale`), or a division of an amount into parts without a lost cent (`allocate`).
+
+### Dates
+
+Version 0.1.0 does not have `LocalDate`; version 0.2.0 has it. A `LocalDate` is a date of the Blood standard library, so your own code can make one with `std.time.date`
+or `std.time.parse_date`.
+
+- `addMonths` and `addYears` keep the day of the month. When the month is shorter, the result is its last
+  day: 1 month after 31 January 2024 is 29 February 2024.
+- The differences count full units. From 31 January to 1 February is 0 months, and from 15 January to 15
+  February is 1 month.
+
+[`samples/dates`](../samples/dates) has a model with the coupons of a bond.
 
 ## Use the module in a host
 
@@ -201,7 +216,7 @@ is an error, it writes no files. It does not leave out a definition.
 | `unsupported_distribution` | The file has Specs or an Application, and not a Library |
 | `unsupported_type` | Blood cannot have the type: an extensible record, a record without an alias, a function in data, a type without a value |
 | `unsupported_value` | Blood cannot have the value: a function that is not an argument of a call, a native or external body, a definition that is not complete, an expression with too many levels |
-| `unsupported_sdk_function` | `morphir_sdk` does not have the function, for example the functions of `LocalDate` |
+| `unsupported_sdk_function` | `morphir_sdk` does not have the function, for example the functions of `LocalTime` |
 | `unsupported_dependency` | The definition uses another package than the Morphir SDK |
 | `type_unknown` | The types in the file do not give one Blood type |
 | `number_out_of_range` | An `Int`, `Float` or `Decimal` literal does not fit in the Blood type |

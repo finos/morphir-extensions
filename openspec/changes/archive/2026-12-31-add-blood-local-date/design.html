@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>add-blood-local-date: design</title>
+<meta name="color-scheme" content="light dark">
+<style>
+:root { color-scheme: light dark; --bg: #fafafa; --fg: #18212f; --muted: #526071;
+  --line: #cbd5e1; --panel: #eef2f6; --link: #075caa; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #111827; --fg: #e5e7eb; --muted: #b0bdce;
+    --line: #475569; --panel: #1e293b; --link: #8cc8ff; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg);
+  font: 1rem/1.6 system-ui, sans-serif; }
+main { max-width: 70rem; margin: auto; padding: clamp(1rem, 4vw, 3rem); }
+h1, h2, h3 { line-height: 1.25; overflow-wrap: anywhere; }
+h2 { margin-top: 2rem; border-bottom: 1px solid var(--line); padding-bottom: .4rem; }
+a { color: var(--link); }
+a:focus-visible { outline: 3px solid var(--link); outline-offset: 3px; }
+.meta { color: var(--muted); }
+.toc, pre, details { background: var(--panel); border: 1px solid var(--line);
+  border-radius: .4rem; padding: 1rem; }
+code { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+pre { overflow-x: auto; } pre code { overflow-wrap: normal; }
+table { border-collapse: collapse; width: 100%; }
+th, td { border: 1px solid var(--line); padding: .6rem; text-align: left;
+  overflow-wrap: anywhere; }
+svg { max-width: 100%; height: auto; }
+@media print { main { max-width: none; padding: 0; } pre, tr { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<main>
+<h1>add-blood-local-date: design</h1>
+<p class="meta">OpenSpec change | 2026-12-31 | DATE-1 to DATE-5 approved by Damian</p>
+
+<nav class="toc" aria-label="Contents">
+<ul>
+<li><a href="#context">Context</a></li>
+<li><a href="#goals">Goals and non-goals</a></li>
+<li><a href="#decisions">Decisions</a></li>
+<li><a href="#risks">Risks and trade-offs</a></li>
+<li><a href="#migration">Migration plan</a></li>
+</ul>
+</nav>
+
+<h2 id="context">Context</h2>
+<p>See <a href="proposal.md">proposal.md</a> for the reason. This page follows one model, a bond with a
+maturity date:</p>
+<pre><code class="language-elm">type alias Bond =
+    { maturity : LocalDate, issued : LocalDate }
+
+monthsToMaturity : LocalDate -&gt; Bond -&gt; Int
+monthsToMaturity today bond =
+    LocalDate.diffInMonths today bond.maturity
+
+nextCoupon : Bond -&gt; LocalDate
+nextCoupon bond =
+    LocalDate.addMonths 6 bond.issued</code></pre>
+<p>The Morphir SDK documents these functions in short comments. The behavior is in the libraries of each
+runtime, and they do not agree:</p>
+<table>
+<thead><tr><th>Question</th><th>morphir-elm (<code>justinmimbs/date</code> 3.2.1)</th><th>morphir-scala</th><th>morphir-dotnet</th></tr></thead>
+<tbody>
+<tr><td>Months from 31 January to 1 February</td><td>0</td><td>1</td><td>No such function</td></tr>
+<tr><td><code>fromISO "2018-W39-3"</code></td><td>26 September 2018</td><td>26 September 2018</td><td>None</td></tr>
+<tr><td><code>fromISO "20180926"</code></td><td>26 September 2018</td><td>Nothing</td><td>None</td></tr>
+<tr><td><code>fromISO "2018-09"</code></td><td>1 September 2018</td><td>Nothing</td><td>None</td></tr>
+</tbody>
+</table>
+<p>The table comes from the source of each repository on 2026-12-31. The code was read, and not run.</p>
+
+<h2 id="goals">Goals and non-goals</h2>
+<p><strong>Goals:</strong> each function of the SDK module, with a result that is correct for each date
+that Blood can have; a rule in the specification where the runtimes do not agree.</p>
+<p><strong>Non-goals:</strong> <code>LocalTime</code> and <code>Instant</code>; calendars of business
+days; a schema or a JSON form of a date.</p>
+
+<h2 id="decisions">Decisions</h2>
+<p><strong>Decided by agents and approved by Damian on 2026-12-31:</strong> DATE-1 to DATE-5.</p>
+
+<h3 id="date-1">DATE-1. A <code>LocalDate</code> is <code>std.time.Date</code></h3>
+<p>The record becomes a struct with the date type of the Blood standard library:</p>
+<pre><code class="language-blood">pub struct Bond { pub maturity: std.time.Date, pub issued: std.time.Date }</code></pre>
+<p>This type has an order, a copy without cost and the text <code>2024-02-29</code>. A small program showed
+that it works in structs and as a type argument, and that the years -1, 33 and 10000 have the same text as
+in Elm. A Blood program that calls the generated code can use its own dates without a conversion. The generator
+accepts <code>&lt;</code>, <code>List.sort</code> and dictionary keys with dates, which the Elm compiler
+refuses. The
+standard library also converts a date to a day number and back, so we write no leap-year table.</p>
+<p>Alternative: a struct of our own around the date, as for <code>Decimal</code>. <code>Decimal</code>
+needs it because its text is different from the text of the Blood package. A date does not.</p>
+<p>The years are those of an <code>i32</code>, about 2 billion before and after year 0. A larger result
+stops the program, and <code>fromParts</code> gives <code>Nothing</code>.</p>
+
+<h3 id="date-2">DATE-2. <code>Month</code> and <code>DayOfWeek</code> are our enums</h3>
+<p>A model can have a <code>case</code> on a month. The standard library has a month as a number, which has
+no names for a match, and its weekdays have short names. Thus <code>morphir_sdk.local_date</code> has two
+enums with the names of Morphir: <code>January</code> to <code>December</code> and <code>Monday</code> to
+<code>Sunday</code>. Their order is the order of the calendar.</p>
+
+<h3 id="date-3">DATE-3. Full months, and the last day of a short month</h3>
+<p><code>nextCoupon</code> of a bond from 31 August 2023 is 29 February 2024: the day does not exist, so the
+result is the last day of the month. The three runtimes agree on this rule.</p>
+<p><code>monthsToMaturity</code> counts full months. From 31 January to 1 February is 0 months, because
+one day is not one month. morphir-elm gives this result, and so does the usual calculation of Java
+(<code>ChronoUnit.MONTHS</code>). morphir-scala subtracts only the month numbers and gives 1. We do not
+copy that.</p>
+<pre><code class="language-text">months = 12 * (y2 - y1) + (m2 - m1)
+months &gt; 0 and d2 &lt; d1:  months - 1
+months &lt; 0 and d2 &gt; d1:  months + 1
+years  = months / 12, without the remainder</code></pre>
+<p>morphir-elm calculates this with <code>Float</code> (the day is a hundredth of a month) and cuts off the
+fraction. The result can be 1 too small: from 2 February 1951 to 2 February 2951 it gives 11999 months and
+not 12000. A check of its formula found no error for equal days when
+the first date is from 1900 to 2100 and the time is 100 years or less. We use integers, so each result is exact.</p>
+<p>The finished module was compared with <code>Morphir.SDK.LocalDate</code> in Elm: 20,000 different pairs of
+texts, with years below 0 too, and 16 results for each pair. 19,978 pairs give the same results. The other 22
+have only this difference in the months, and 5 of them also in the years; the shortest time is 7193 months.</p>
+
+<h3 id="date-4">DATE-4. <code>fromISO</code> reads each full ISO 8601 date</h3>
+<table>
+<thead><tr><th>Text</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td><code>2018-09-26</code>, <code>20180926</code></td><td>26 September 2018</td></tr>
+<tr><td><code>2018-W39-3</code>, <code>2018W393</code></td><td>26 September 2018</td></tr>
+<tr><td><code>2018-269</code>, <code>2018269</code></td><td>26 September 2018</td></tr>
+<tr><td><code>2018</code>, <code>2018-09</code>, <code>201809</code>, <code>2018-W39</code></td><td><code>Nothing</code></td></tr>
+<tr><td><code>2018-02-29</code>, <code>2018-9-26</code>, <code>2018-09-26T10:00</code>, a text with a space at the end</td><td><code>Nothing</code></td></tr>
+</tbody>
+</table>
+<p>The only difference from morphir-elm is in the fourth row, the texts without a day: morphir-elm fills in the first day
+of the year, the month or the week. A text without a day is not a date. A program that takes
+<code>2018-09</code> as 1 September can hide an error in the data, and the function has a way to say so:
+<code>Nothing</code>. morphir-scala and morphir-dotnet also refuse these texts.</p>
+<p>Alternative: accept them as morphir-elm does. A model then gives the same result in both, also for data
+that is not complete.</p>
+<p>A year has four digits, with an optional <code>-</code> before it, as in morphir-elm. Thus
+<code>toISOString</code> writes a year above 9999 with more digits, and <code>fromISO</code> does not read
+that text.</p>
+
+<h3 id="date-5">DATE-5. <code>intToMonth</code> is available</h3>
+<p>The Elm source of the SDK has <code>intToMonth : Int -&gt; Maybe Month</code>, but the list of the SDK
+functions for the IR (<code>Morphir.IR.SDK.LocalDate</code>) does not have it. This looks like an
+omission. <code>blood:sdk-spec</code> reads that list, so the task adds this one function, with a comment
+that gives the reason. We propose the correction to finos/morphir together with the rules of DATE-3 and
+DATE-4, after the maintainer agrees to the text of the issue.</p>
+
+<h2 id="risks">Risks and trade-offs</h2>
+<table>
+<thead><tr><th>Risk</th><th>Mitigation</th></tr></thead>
+<tbody>
+<tr><td>A model gives other results in morphir-scala (months) or morphir-elm (texts without a day)</td>
+<td>The README of <code>morphir_sdk</code> lists each difference, and the issue proposes one rule for all</td></tr>
+<tr><td><code>std.time</code> changes in a later Blood version</td>
+<td>The version is pinned, and the unit tests have the dates of the specification</td></tr>
+<tr><td>The generated workspace gets larger for a model without dates</td>
+<td>One small file. The copy of <code>morphir_sdk</code> is always complete</td></tr>
+</tbody>
+</table>
+
+<h2 id="migration">Migration plan</h2>
+<p>A model that 0.1.0 accepts has no dates, so its code does not change. The change goes into version
+0.2.0. To go back, use the release of 0.1.0.</p>
+
+</main>
+</body>
+</html>

@@ -2,7 +2,7 @@
 namespace morphir_blood_extension
 
 /// The version in `package.blood`; a test compares them.
-const VERSION: str = "0.1.0"
+const VERSION: str = "0.2.0"
 /// The versions of the protocol that this extension speaks, the preferred one first.
 const PROTOCOL_VERSIONS: [str; 2] = [MODEL_PROTOCOL, PLAIN_PROTOCOL]
 /// The version with model envelopes.
