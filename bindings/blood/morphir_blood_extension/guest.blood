@@ -1,0 +1,32 @@
+/// The Extism guest. The host calls `handle` for each request and keeps the state of the session.
+namespace morphir_blood_extension
+
+priv const SESSION: str = "session"
+
+priv fn load() -> Session needs { extism_pdk.Vars } {
+    match extism_pdk.Vars.get(SESSION) {
+        .Some(state) => if state == std.bytes.of_str("ready") { .Ready } else { .Ended },
+        .None => .New,
+    }
+}
+
+priv fn store(session: Session) needs { extism_pdk.Vars } {
+    match session {
+        .New => extism_pdk.Vars.remove(SESSION),
+        .Ready => extism_pdk.Vars.set_text(SESSION, "ready"),
+        .Ended => extism_pdk.Vars.set_text(SESSION, "ended"),
+    }
+}
+
+fn run() -> i32 needs { extism_pdk.Host, extism_pdk.Vars } {
+    extism_pdk.run_bytes({ request =>
+        let before = load()
+        let result = answer(request, before)
+        if result.session != before { store(result.session) }
+        let output: Result<Vec<u8>, str> = .Ok(std.bytes.of_str(result.text))
+        output
+    })
+}
+
+@export("handle")
+pub fn handle() -> i32 { provide { extism_pdk.Live } { run() } }

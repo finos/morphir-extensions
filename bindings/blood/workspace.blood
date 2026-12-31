@@ -1,4 +1,11 @@
 Workspace {
-    members: ["morphir_ir", "morphir_mck_adapter", "morphir_wasm_check"]
+    members: [
+        "morphir_ir"
+        "morphir_mck_adapter"
+        "morphir_wasm_check"
+        "morphir_sdk"
+        "morphir_blood_gen"
+        "morphir_blood_extension"
+    ]
     toolchain: "0.0.27"
 }

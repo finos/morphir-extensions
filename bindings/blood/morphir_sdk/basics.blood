@@ -1,0 +1,5 @@
+/// The functions of the Morphir SDK module `Basics` that Blood has no operator for.
+namespace morphir_sdk.basics
+
+/// Morphir `a // b`: the quotient without its fraction, and 0 when `b` is 0.
+pub fn integer_divide(a: i64, b: i64) -> i64 { if b == 0 { 0 } else { a / b } }

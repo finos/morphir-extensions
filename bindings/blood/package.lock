@@ -1,0 +1,12 @@
+Lock {
+  deps: [
+    LockedDep {
+      name: "extism_pdk"
+      url: "https://github.com/Eleven19/extism-blood-pdk.git"
+      version: "0.3.0"
+      commit: "a4618ee4c2717a42198a6e9523bd2ce9dbde8438"
+      hash: "blake3:808008d95071c3937a421ce2d453cea70c1bd59e92b166ef12c501ce368486f0"
+      allow_ffi: true
+    }
+  ]
+}

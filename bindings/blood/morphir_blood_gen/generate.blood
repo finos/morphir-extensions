@@ -1,0 +1,113 @@
+/// Generates a Blood workspace from a Morphir Library.
+namespace morphir_blood_gen
+
+/// The Blood version that the output is tested with.
+priv const TOOLCHAIN: str = "0.0.27"
+
+/// One run: the package, and the problems that it found. An error is the only kind of diagnostic here.
+struct Generator {
+    package: morphir_ir.Path
+    diagnostics: Vec<Diagnostic>
+}
+
+/// Generates from the JSON text of a Morphir IR file of version 3 or 4.
+pub fn from_json(text: [u8]) -> Outcome {
+    let options = morphir_ir.ReadOptions { supported: morphir_ir.SupportTable.from_version_3() }
+    let result = morphir_ir.read_with(text, options) catch { r => { return refused(r) } }
+    with_warnings(result.warnings, from_file(result.file))
+}
+
+/// Generates from a file that the library read or built. Equal models give equal files, whatever
+/// version the file has.
+pub fn from_file(file: morphir_ir.File) -> Outcome {
+    let result = morphir_ir.convert_to(file, morphir_ir.FormatVersion { major: 4 }) catch { r => { return refused(r) } }
+    let outcome: Outcome = match result.file.distribution() {
+        .V4 { body } => match body.contents {
+            .Library { modules, .. } => from_library(body.package, modules),
+            .Specs { .. } => unsupported_distribution("Specs"),
+            .Application { .. } => unsupported_distribution("Application"),
+        },
+        .Classic { .. } => unsupported_distribution("classic"),
+    }
+    with_warnings(result.warnings, outcome)
+}
+
+priv fn from_library(package: morphir_ir.Path, modules: Vec<morphir_ir.v4.ModuleDefinition>) -> Outcome {
+    let g = Generator { package: package.clone(), diagnostics: [] }
+    let files = g.workspace(modules)
+    if !g.diagnostics.is_empty() { files = [] }
+    Outcome { files, diagnostics: g.diagnostics.clone() }
+}
+
+priv fn unsupported_distribution(kind: str) -> Outcome {
+    let message = "a $kind distribution cannot become Blood code; use a Library"
+    let place: Place = .Input { pointer: "/distribution" }
+    Outcome { files: [], diagnostics: [Diagnostic { severity: .Error, code: "unsupported_distribution", message, place }] }
+}
+
+priv fn refused(r: morphir_ir.Refusal) -> Outcome {
+    let place: Place = .Input { pointer: r.path.clone() }
+    Outcome { files: [], diagnostics: [Diagnostic { severity: .Error, code: r.code.text(), message: r.message.clone(), place }] }
+}
+
+/// Puts the warnings of the library before the diagnostics of `outcome`.
+priv fn with_warnings(warnings: Vec<morphir_ir.Warning>, outcome: Outcome) -> Outcome {
+    let diagnostics: Vec<Diagnostic> = []
+    for w in warnings {
+        let place: Place = .Input { pointer: w.path.clone() }
+        diagnostics.push(Diagnostic { severity: .Warning, code: w.code.text(), message: w.message.clone(), place })
+    }
+    diagnostics.append_cloned(outcome.diagnostics)
+    Outcome { files: outcome.files.clone(), diagnostics }
+}
+
+/// Records a problem of one definition.
+fn Generator.problem(mut g: Generator, code: str, definition: str, message: str) {
+    let place: Place = .Definition { name: definition.clone() }
+    g.diagnostics.push(Diagnostic { severity: .Error, code: code.clone(), message: "$definition $message", place })
+}
+
+priv fn Generator.workspace(mut g: Generator, modules: Vec<morphir_ir.v4.ModuleDefinition>) -> Vec<SourceFile> {
+    let package = snake(g.package.text())
+    let files: Vec<SourceFile> = [
+        SourceFile { path: "workspace.blood", text: workspace_text(package) }
+        SourceFile { path: "$package/package.blood", text: package_text(g.package.text(), package) }
+    ]
+    for module in modules {
+        let path = segments(module.name)
+        files.push(SourceFile { path: "$package/${std.text.join(path, "/")}.blood", text: g.module(module, "$package.${std.text.join(path, ".")}") })
+    }
+    files.append_move(sdk_sources())
+    files
+}
+
+priv fn workspace_text(package: str) -> str {
+    "Workspace {\n    members: [\"$package\", \"morphir_sdk\"]\n    toolchain: \"$TOOLCHAIN\"\n}\n"
+}
+
+priv fn package_text(origin: str, package: str) -> str {
+    "/// Generated from the Morphir package `$origin`. Do not edit.\nPackage {\n    name: \"$package\"\n    src: \".\"\n    caps: []\n    deps: [Dep { name: \"morphir_sdk\" }]\n}\n"
+}
+
+priv fn Generator.module(mut g: Generator, module: morphir_ir.v4.ModuleDefinition, namespace_name: str) -> str {
+    let origin = "${g.package.text()}:${module.name.text()}"
+    let out: str = "// Generated from the Morphir module `$origin`. Do not edit.\n"
+    if module.doc is .Some(doc) { push_doc(mut out, doc, "") }
+    out.push("namespace $namespace_name\n")
+    for entry in module.types {
+        out.push(g.type_definition(entry, "$origin#${entry.name.text()}"))
+    }
+    for entry in module.values {
+        g.problem("unsupported_value", "$origin#${entry.name.text()}", "is a value; this version generates only types")
+    }
+    out
+}
+
+/// Writes documentation as `///` lines.
+fn push_doc(mut out: str, doc: str, indent: str) {
+    if doc.trim().is_empty() { return }
+    for line in doc.trim().split("\n") {
+        let text = line.trim_end()
+        out.push(if text.is_empty() { "$indent///\n" } else { "$indent/// $text\n" })
+    }
+}

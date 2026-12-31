@@ -1,0 +1,48 @@
+/// What the generator gives: files, or the problems that it found.
+namespace morphir_blood_gen
+
+/// A file of the output. `path` starts at the output folder and has `/` between its parts.
+@derive(Eq, Show)
+pub struct SourceFile {
+    pub path: str
+    pub text: str
+}
+
+@derive(Copy, Eq, Show)
+pub enum Severity {
+    Error
+    Warning
+}
+
+/// The part of the input that a diagnostic is about.
+@derive(Eq, Show)
+pub enum Place {
+    /// A JSON Pointer into the input. It is empty for the whole input.
+    Input { pointer: str }
+    /// A definition, for example `acme/orders:pricing#line`.
+    Definition { name: str }
+}
+
+@derive(Eq, Show)
+pub struct Diagnostic {
+    pub severity: Severity
+    /// A stable code, for example `unsupported_type`.
+    pub code: str
+    pub message: str
+    pub place: Place
+}
+
+/// The result of one run. `files` is empty when there is an error in `diagnostics`.
+@derive(Eq, Show)
+pub struct Outcome {
+    pub files: Vec<SourceFile>
+    pub diagnostics: Vec<Diagnostic>
+}
+
+/// True when the output is complete.
+pub fn Outcome.succeeded(o: Outcome) -> bool {
+    for d in o.diagnostics {
+        if d.severity == .Error { return false }
+    }
+    true
+}

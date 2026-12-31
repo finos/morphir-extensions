@@ -1,0 +1,109 @@
+namespace morphir_blood_extension
+
+priv const HOST: str = r#"{"protocolVersions":["0.2.0-draft.1","0.1"],"host":{"name":"test","version":"1"}}"#
+priv const NOT_ALLOWED: str = r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32014,"message":"Request is not allowed before initialization or after shutdown"}}"#
+
+priv fn request(method: str, params: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$method\",\"params\":$params}" }
+
+/// The JSON text of a result.
+priv fn success(result: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":$result}" }
+
+/// The answer to one request in the state `.Ready`.
+priv fn ready(method: str, params: str) -> str { answer(request(method, params), .Ready).text }
+
+test "describe gives the claims and does not start a session" {
+    let found = answer(request("morphir.extension.describe", HOST), .New)
+    assert found.session == Session.New
+    assert found.text == success(claims())
+    assert claims() == r#"{"claimsVersion":"0.1.0-draft.2","protocolVersions":["0.1"],"extension":{"id":"morphir-blood","name":"Morphir Blood","version":"0.1.0","description":"Generates Blood source code from a Morphir Library","author":"FINOS","homepage":"https://github.com/finos/morphir-extensions","license":"Apache-2.0","types":["backend"]},"capabilities":{"backend":{"targets":["blood"],"irVersions":["3","4"],"generate":true},"cancellation":false,"incremental":false,"progress":false,"streaming":false}}"#
+}
+
+test "the version is that of the package" {
+    provide { std.sys.Host } {
+        assert std.sys.Fs.read_text("morphir_blood_extension/package.blood")?.contains("version: \"$VERSION\"")
+    }
+}
+
+test "initialize starts the session on a version that both know" {
+    let found = answer(request("morphir.initialize", HOST), .New)
+    assert found.session == Session.Ready
+    assert found.text == success(initialized())
+    assert found.text.contains("\"protocolVersion\":\"0.1\"")
+}
+
+test "initialize without a common version" {
+    let found = answer(request("morphir.initialize", r#"{"protocolVersions":["9"],"host":{"name":"test","version":"1"}}"#), .New)
+    assert found.session == Session.New
+    assert found.text.contains("\"code\":-32011")
+    assert found.text.contains(r#""data":{"hostVersions":["9"],"extensionVersions":["0.1"]}"#)
+}
+
+test "initialize with parameters that are not valid" {
+    for params in ["{}", "[]", r#"{"protocolVersions":"0.1"}"#, r#"{"protocolVersions":[1]}"#, r#"{"protocolVersions":["0.1"]}"#, r#"{"protocolVersions":["0.1"],"host":{"name":"x"}}"#] {
+        let found = answer(request("morphir.initialize", params), .New)
+        assert found.session == Session.New
+        assert found.text.contains("\"code\":-32602")
+    }
+}
+
+test "the state of the session limits the methods" {
+    assert answer(request("morphir.backend.generate", "{}"), .New).text == NOT_ALLOWED
+    assert answer(request("morphir.ping", "{}"), .New).text == success("{\"ok\":true}")
+    assert ready("morphir.initialize", HOST).contains("\"code\":-32600,\"message\":\"Extension is already initialized\"")
+    let ended = answer(request("morphir.shutdown", "{}"), .Ready)
+    assert ended.session == Session.Ended
+    assert ended.text == success("{}")
+    assert answer(request("morphir.ping", "{}"), .Ended).text == NOT_ALLOWED
+    assert answer(request("morphir.exit", "{}"), .Ended).text == success("{}")
+}
+
+test "the id comes back without a change" {
+    for id in ["0", "18446744073709551615", "\"\"", "\"\\u00e9 \u{1F600}\"", "null"] {
+        let text = answer("{\"id\": $id, \"jsonrpc\":\"2.0\",\"method\":\"morphir.ping\"}", .New).text
+        assert text == "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"ok\":true}}"
+    }
+}
+
+test "requests that are not valid" {
+    let cases: Vec<(str, str)> = [
+        ("{", "\"id\":null,\"error\":{\"code\":-32700")
+        ("[]", "\"id\":null,\"error\":{\"code\":-32600")
+        (r#"{"id":1,"method":"morphir.ping"}"#, "\"id\":1,\"error\":{\"code\":-32600")
+        (r#"{"jsonrpc":"2.0","id":{},"method":"morphir.ping"}"#, "\"id\":null,\"error\":{\"code\":-32600")
+        (r#"{"jsonrpc":"2.0","id":1,"method":7}"#, "\"id\":1,\"error\":{\"code\":-32600")
+    ]
+    for case in cases { assert answer(case.0, .New).text.contains(case.1) }
+    let bytes: Vec<u8> = [0x22, 0xff, 0x22]
+    assert answer(bytes, .New).text.contains("\"code\":-32700")
+    assert ready("morphir.compile", "{}").contains("\"code\":-32601,\"message\":\"Method not found: morphir.compile\"")
+}
+
+test "generate gives the files" {
+    provide { std.sys.Host } {
+        let ir = std.sys.Fs.read_text("samples/customer/model.json")?
+        let text = ready("morphir.backend.generate", "{\"ir\":$ir,\"target\":\"blood\",\"options\":{}}")
+        assert text.starts_with(r#"{"jsonrpc":"2.0","id":1,"result":{"success":true,"artifacts":[{"path":"workspace.blood","content":"Workspace {\n"#)
+        assert text.ends_with("\"binary\":false}],\"diagnostics\":[]}}")
+        assert ready("morphir.backend.generate", "{\"ir\":$ir,\"target\":\"blood\"}") == text
+    }
+}
+
+test "a problem in the model is a diagnostic" {
+    let text = ready("morphir.backend.generate", r#"{"ir":{"formatVersion":7},"target":"blood"}"#)
+    assert text.starts_with(r#"{"jsonrpc":"2.0","id":1,"result":{"success":false,"artifacts":[],"diagnostics":[{"severity":"error","code":"unsupported_format_version_major","message":""#)
+    assert text.ends_with(r#","data":{"pointer":"/formatVersion"}}]}}"#)
+}
+
+test "an unknown target and unknown options are diagnostics" {
+    let text = ready("morphir.backend.generate", r#"{"ir":{},"target":"rust","options":{"a":1,"b":2}}"#)
+    assert text.contains("\"success\":false")
+    assert text.contains(r#""code":"unknown_target","message":"the target \"rust\" is not known"#)
+    assert text.contains(r#""code":"unknown_option","message":"the option \"a\" is not known"#)
+    assert text.contains(r#""code":"unknown_option","message":"the option \"b\" is not known"#)
+}
+
+test "generate with parameters that are not valid" {
+    for params in ["{}", r#"{"ir":{}}"#, r#"{"ir":{},"target":1}"#, r#"{"ir":{},"target":"blood","options":[]}"#] {
+        assert ready("morphir.backend.generate", params).contains("\"code\":-32602")
+    }
+}

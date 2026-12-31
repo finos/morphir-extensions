@@ -10,6 +10,10 @@ in WebAssembly.
 | [`morphir_ir/`](morphir_ir/README.md) | The library |
 | `morphir_mck_adapter/` | The adapter for the Morphir Compatibility Kit. For tests only |
 | `morphir_wasm_check/` | A WebAssembly module that tests the library at the depth limit. For tests only |
+| `morphir_blood_extension/` | A Morphir extension that generates Blood code. In development, no release |
+| `morphir_blood_gen/` | The generator of the extension |
+| `morphir_sdk/` | The Morphir SDK functions for generated code |
+| `samples/` | Morphir models for the tests of the generator |
 
 ## Development
 
@@ -22,9 +26,10 @@ MISE_ENV=blood mise run blood:check   # types, ownership and lint
 MISE_ENV=blood mise run blood:test    # unit tests
 MISE_ENV=blood mise run blood:mck     # Morphir Compatibility Kit
 MISE_ENV=blood mise run blood:wasm    # WebAssembly build, import check and depth limit
+MISE_ENV=blood mise run blood:extension   # build and run the extension, and check its output
 ```
 
-`blood:wasm` also needs `clang` and `wasm-ld` of the same LLVM version, 18 or later:
+`blood:wasm` and `blood:extension` also need `clang` and `wasm-ld` of the same LLVM version, 18 or later:
 `brew install llvm@22 lld@22` on macOS, or `apt-get install clang-18 lld-18` on Ubuntu. For
 another location, set `BLOOD_CC` and `BLOOD_WASM_LD`.
 

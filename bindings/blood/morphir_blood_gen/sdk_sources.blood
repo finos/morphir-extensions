@@ -1,0 +1,22 @@
+// Written by `mise run blood:sdk-sources`. Do not edit.
+/// The sources of `morphir_sdk`, which are a part of each output.
+namespace morphir_blood_gen
+
+fn sdk_sources() -> Vec<SourceFile> {
+    [
+        SourceFile { path: "morphir_sdk/basics.blood", text: r#"/// The functions of the Morphir SDK module `Basics` that Blood has no operator for.
+namespace morphir_sdk.basics
+
+/// Morphir `a // b`: the quotient without its fraction, and 0 when `b` is 0.
+pub fn integer_divide(a: i64, b: i64) -> i64 { if b == 0 { 0 } else { a / b } }
+"# }
+        SourceFile { path: "morphir_sdk/package.blood", text: r#"/// `morphir_sdk`: the functions of the Morphir SDK that generated Blood code calls. The Blood
+/// extension writes a copy of this package beside each generated package.
+Package {
+    name: "morphir_sdk"
+    src: "."
+    caps: []
+}
+"# }
+    ]
+}

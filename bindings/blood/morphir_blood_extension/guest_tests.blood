@@ -1,0 +1,13 @@
+namespace morphir_blood_extension
+
+test "the guest keeps the session state between calls" {
+    let shutdown: str = r#"{"jsonrpc":"2.0","id":1,"method":"morphir.shutdown"}"#
+    provide { extism_pdk.Host.Capture(shutdown), extism_pdk.Vars.Memory } {
+        store(.Ready)
+        assert run() == 0
+        assert extism_pdk.Captured.output_text()? == r#"{"jsonrpc":"2.0","id":1,"result":{}}"#
+        assert load() == Session.Ended
+        assert run() == 0
+        assert extism_pdk.Captured.output_text()?.contains("-32014")
+    }
+}

@@ -1,0 +1,231 @@
+/// The Morphir Extension Protocol: JSON-RPC text in, JSON-RPC text out. Pure, so the tests need no
+/// host.
+namespace morphir_blood_extension
+
+/// The state that the host session is in.
+@derive(Copy, Eq, Show)
+enum Session {
+    New
+    Ready
+    Ended
+}
+
+/// The answer to one request, and the state after it.
+struct Answer {
+    text: str
+    session: Session
+}
+
+/// The result of one method as JSON, and the state after it.
+priv struct Reply {
+    result: str
+    session: Session
+}
+
+/// A JSON-RPC error. `data` is JSON.
+@derive(Eq, Show)
+priv struct Failure {
+    code: i64
+    message: str
+    data: Option<str> = .None
+}
+
+/// The request has more levels than the model in it. The library refuses a model that is too deep
+/// and gives its location, so the limit here is much higher.
+priv const MAX_DEPTH: u64 = 10000
+
+/// Answers one request. A request that fails does not end the session.
+fn answer(request: [u8], session: Session) -> Answer {
+    let doc = std.json.Doc.parse_bytes_with(request, std.json.ParseOptions { max_depth: MAX_DEPTH }) catch {
+        e => { return Answer { text: error_text("null", Failure { code: -32700, message: "the request is not valid JSON: ${e.format_in(request)}" }), session } }
+    }
+    let root = doc.root()
+    let id = request_id(root)
+    let reply = respond(root, session) catch { e => { return Answer { text: error_text(id, e), session } } }
+    Answer { text: "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":${reply.result}}", session: reply.session }
+}
+
+priv fn error_text(id: str, failure: Failure) -> str {
+    let out = morphir_ir.codec.Out.new()
+    out.open_object()
+    text_member(mut out, "jsonrpc", "2.0")
+    out.key("id")
+    out.raw(id)
+    out.key("error")
+    out.open_object()
+    out.key("code")
+    out.raw("${failure.code}")
+    text_member(mut out, "message", failure.message)
+    if failure.data is .Some(data) {
+        out.key("data")
+        out.raw(data)
+    }
+    out.close_object()
+    out.close_object()
+    out.finish()
+}
+
+/// The JSON text of the id, unchanged. It is `null` when the request has no valid id.
+priv fn request_id(root: std.json.DocNode) -> str {
+    match root.get("id") {
+        .Some(id) => match id.kind() {
+            .Str | .Number => std.text.from_utf8_slice(id.raw_bytes()) ?? "null",
+            _ => "null",
+        },
+        .None => "null",
+    }
+}
+
+priv fn invalid_request(message: str) -> Failure { Failure { code: -32600, message: message.clone() } }
+priv fn invalid_params(message: str) -> Failure { Failure { code: -32602, message: message.clone() } }
+
+priv fn respond(root: std.json.DocNode, session: Session) -> Reply fails { Failure } {
+    if !root.is_object() { fail invalid_request("the request is not an object") }
+    if text_of(root, "jsonrpc") != Option.Some("2.0") { fail invalid_request("the member \"jsonrpc\" is not \"2.0\"") }
+    if root.get("id") is .Some(id) {
+        match id.kind() {
+            .Str | .Number | .Null => (),
+            _ => fail invalid_request("the id is not text, a number or null"),
+        }
+    }
+    let method = text_of(root, "method") ?? fail invalid_request("the member \"method\" is not text")
+    allow(method, session)?
+    match method {
+        "morphir.extension.describe" => {
+            offered_version(params_of(root)?)?
+            Reply { result: claims(), session }
+        }
+        "morphir.initialize" => {
+            let params = params_of(root)?
+            offered_version(params)?
+            check_host(params)?
+            Reply { result: initialized(), session: .Ready }
+        }
+        "morphir.ping" => Reply { result: "{\"ok\":true}", session },
+        "morphir.extension.info" => Reply { result: extension_info(), session },
+        "morphir.extension.capabilities" => Reply { result: capabilities(), session },
+        "morphir.backend.generate" => Reply { result: generate(params_of(root)?)?, session },
+        "morphir.shutdown" | "morphir.exit" => Reply { result: "{}", session: .Ended },
+        _ => fail Failure { code: -32601, message: "Method not found: $method" },
+    }
+}
+
+/// Refuses a method that the state of the session does not permit.
+priv fn allow(method: str, session: Session) fails { Failure } {
+    let allowed = match session {
+        .New => method == "morphir.initialize" || method == "morphir.extension.describe" || method == "morphir.ping" || method == "morphir.exit",
+        .Ready => {
+            if method == "morphir.initialize" { fail invalid_request("Extension is already initialized") }
+            true
+        }
+        .Ended => method == "morphir.exit",
+    }
+    if !allowed { fail Failure { code: -32014, message: "Request is not allowed before initialization or after shutdown" } }
+}
+
+priv fn text_of(n: std.json.DocNode, key: str) -> Option<str> {
+    match n.get(key) {
+        .Some(v) => match v.as_str() {
+            .Some(text) => .Some(text.clone()),
+            .None => .None,
+        },
+        .None => .None,
+    }
+}
+
+priv fn params_of(root: std.json.DocNode) -> std.json.DocNode from { root } fails { Failure } {
+    root.get("params") ?? fail invalid_params("the request has no \"params\"")
+}
+
+priv fn member(params: std.json.DocNode, key: str) -> std.json.DocNode from { params } fails { Failure } {
+    params.get(key) ?? fail invalid_params("\"params\" has no member \"$key\"")
+}
+
+/// Refuses an offer without the protocol version of this extension.
+priv fn offered_version(params: std.json.DocNode) fails { Failure } {
+    let offer = member(params, "protocolVersions")?
+    if !offer.is_array() { fail invalid_params("\"protocolVersions\" is not a list") }
+    let found = false
+    let it = offer.elems()
+    while it.next(offer) is .Some(v) {
+        let version = v.as_str() ?? fail invalid_params("\"protocolVersions\" has an item that is not text")
+        if version == PROTOCOL_VERSION { found = true }
+    }
+    if found { return }
+    let out = morphir_ir.codec.Out.new()
+    out.open_object()
+    out.key("hostVersions")
+    out.node(offer)
+    text_list(mut out, "extensionVersions", [PROTOCOL_VERSION])
+    out.close_object()
+    fail Failure {
+        code: -32011
+        message: "No compatible Morphir Extension Protocol version. The extension supports $PROTOCOL_VERSION"
+        data: .Some(out.finish())
+    }
+}
+
+priv fn check_host(params: std.json.DocNode) fails { Failure } {
+    let host = member(params, "host")?
+    if text_of(host, "name") is .None || text_of(host, "version") is .None {
+        fail invalid_params("\"host\" has no name or no version")
+    }
+}
+
+/// The result of `morphir.backend.generate`.
+priv fn generate(params: std.json.DocNode) -> str fails { Failure } {
+    let ir = member(params, "ir")?
+    let target = member(params, "target")?.as_str() ?? fail invalid_params("\"target\" is not text")
+    let problems: Vec<morphir_blood_gen.Diagnostic> = []
+    if target != TARGET { problems.push(request_problem("unknown_target", "the target \"$target\" is not known; use \"$TARGET\"")) }
+    if params.get("options") is .Some(options) {
+        if !options.is_object() { fail invalid_params("\"options\" is not an object") }
+        let it = options.fields()
+        while it.next(options) is .Some(option) {
+            problems.push(request_problem("unknown_option", "the option \"${option.key_str()}\" is not known; this extension has no options"))
+        }
+    }
+    if !problems.is_empty() { return outcome_text(morphir_blood_gen.Outcome { files: [], diagnostics: problems }) }
+    outcome_text(morphir_blood_gen.from_json(ir.raw_bytes()))
+}
+
+priv fn request_problem(code: str, message: str) -> morphir_blood_gen.Diagnostic {
+    morphir_blood_gen.Diagnostic { severity: .Error, code: code.clone(), message: message.clone(), place: .Input { pointer: "" } }
+}
+
+priv fn outcome_text(outcome: morphir_blood_gen.Outcome) -> str {
+    let out = morphir_ir.codec.Out.new()
+    out.open_object()
+    out.key("success")
+    out.bool(outcome.succeeded())
+    out.key("artifacts")
+    out.open_array()
+    for file in outcome.files {
+        out.open_object()
+        text_member(mut out, "path", file.path)
+        text_member(mut out, "content", file.text)
+        out.key("binary")
+        out.bool(false)
+        out.close_object()
+    }
+    out.close_array()
+    out.key("diagnostics")
+    out.open_array()
+    for d in outcome.diagnostics {
+        out.open_object()
+        text_member(mut out, "severity", if d.severity == .Error { "error" } else { "warning" })
+        text_member(mut out, "code", d.code)
+        text_member(mut out, "message", d.message)
+        out.key("data")
+        out.open_object()
+        match d.place {
+            .Input { pointer } => text_member(mut out, "pointer", pointer),
+            .Definition { name } => text_member(mut out, "definition", name),
+        }
+        out.close_object()
+        out.close_object()
+    }
+    out.close_array()
+    out.close_object()
+    out.finish()
+}
