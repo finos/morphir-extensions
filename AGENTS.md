@@ -127,7 +127,10 @@ MISE_ENV=blood mise run blood:sdk-spec      # after a change of the morphir-elm 
 - Give each new node kind with children its own `@inline(never)` function in the
   readers, writers and conversion. One large function uses too much stack at the
   depth limit.
-- `workspace.blood` and `config.blood.toml` pin the same Blood version.
+- `workspace.blood` and `config.blood.toml` pin the same Blood version. Use the latest Blood
+  release: before new Blood work, move both pins, `TOOLCHAIN` in
+  `morphir_blood_gen/generate.blood` and the plug-in kit in one small pull request, and run
+  `blood:lcr`.
 
 ## Development
 

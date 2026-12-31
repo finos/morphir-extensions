@@ -28,7 +28,7 @@ Not in this change:
 - Reading Blood code into Morphir IR.
 - A release. The tag `extension/blood/v0.1.0` needs maintainer approval.
 - YAML and document trees, and the Blood CLI.
-- A move to Blood 0.0.28. That is a separate pull request.
+- The move to each new Blood release. That is always a separate pull request.
 
 ## Capabilities
 
@@ -54,7 +54,7 @@ maintainer selected the purpose, generate types and functions, and approved this
 - New code: three packages in `bindings/blood/` (`morphir_sdk`, `morphir_blood_gen`,
   `morphir_blood_extension`) and the generated samples that the tests compare.
 - New dependencies, in Blood only:
-  [Eleven19/extism-blood-pdk](https://github.com/Eleven19/extism-blood-pdk) v0.3.0, which
+  [Eleven19/extism-blood-pdk](https://github.com/Eleven19/extism-blood-pdk) v0.3.1, which
   contains C code, and the official Blood package `decimal`.
 - CI: new steps in the existing `Blood binding` job. No new job.
 - Release: `.github/workflows/extension-release.yml`, its scripts and their tests.

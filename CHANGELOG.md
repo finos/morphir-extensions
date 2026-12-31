@@ -27,6 +27,7 @@ Each extension has its own version and release tag `extension/<short-id>/v<versi
 
 ### Changed
 
+- The Blood binding and extension use Blood 0.0.28 and `extism-blood-pdk` 0.3.1.
 - CI jobs no longer download tools that they do not use, so the OpenSpec job does not
   fail on the anonymous GitHub API rate limit.
 - OpenSpec moves from 1.14.3 to 2.2.0, and `mission-control-tools` from 0.1.0 to

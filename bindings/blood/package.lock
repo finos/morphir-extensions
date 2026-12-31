@@ -3,9 +3,9 @@ Lock {
     LockedDep {
       name: "extism_pdk"
       url: "https://github.com/Eleven19/extism-blood-pdk.git"
-      version: "0.3.0"
-      commit: "a4618ee4c2717a42198a6e9523bd2ce9dbde8438"
-      hash: "blake3:808008d95071c3937a421ce2d453cea70c1bd59e92b166ef12c501ce368486f0"
+      version: "0.3.1"
+      commit: "6b8069ab056bf9a207cfe732d3a1d3462e0036e5"
+      hash: "blake3:b0478e2b7e1c6a02505bf3a36a906286f58fabaa384135f4c99fb3318d3fd2e5"
       allow_ffi: true
     }
   ]
