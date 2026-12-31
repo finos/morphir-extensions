@@ -27,6 +27,7 @@ pub enum Code {
     FormatVersionOutOfRange
     UnsupportedFormatVersionMajor
     UnsupportedFormatVersionMinor
+    VersionMismatch
     SpecsBefore31
     UnsupportedV4Downgrade
     UnsupportedAttributesDowngrade
@@ -38,6 +39,8 @@ pub enum Code {
     InputAttributesDropped
     PackageVersionDropped
     SourceLocationDropped
+    ManifestMemberDropped
+    TreeFileIgnored
 }
 
 /// The stable spelling of a code, for example `invalid_type`.
@@ -64,6 +67,7 @@ pub fn Code.text(c: Code) -> str {
         .FormatVersionOutOfRange => "format_version_out_of_range",
         .UnsupportedFormatVersionMajor => "unsupported_format_version_major",
         .UnsupportedFormatVersionMinor => "unsupported_format_version_minor",
+        .VersionMismatch => "version_mismatch",
         .SpecsBefore31 => "specs_before_3_1",
         .UnsupportedV4Downgrade => "unsupported_v4_downgrade",
         .UnsupportedAttributesDowngrade => "unsupported_attributes_downgrade",
@@ -75,13 +79,17 @@ pub fn Code.text(c: Code) -> str {
         .InputAttributesDropped => "input_attributes_dropped",
         .PackageVersionDropped => "package_version_dropped",
         .SourceLocationDropped => "source_location_dropped",
+        .ManifestMemberDropped => "manifest_member_dropped",
+        .TreeFileIgnored => "tree_file_ignored",
     }
 }
 
 /// Why an operation stopped.
 ///
 /// `path` is an RFC 6901 JSON Pointer to the value with the problem; the empty text is the whole
-/// document. `position` is present only when the text is not acceptable JSON, because then there
+/// document. In a document tree, the logical path of the file and `#` come first, for example
+/// `pkg/acme/orders/domain/order.type#/def`; for a file that is not there, `path` is only the
+/// logical path. `position` is present only when the text is not acceptable JSON, because then there
 /// is no value to point to.
 @derive(Eq, Show)
 pub struct Refusal {

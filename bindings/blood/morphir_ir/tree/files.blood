@@ -1,0 +1,359 @@
+/// The three kinds of files of a tree. These functions read one file and know nothing about the
+/// others.
+namespace morphir_ir.tree
+
+/// The distribution that a tree holds.
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    Library
+    Specs
+    /// Only in version 4.
+    Application
+}
+
+pub fn Kind.text(k: Kind) -> str {
+    match k {
+        .Library => "Library",
+        .Specs => "Specs",
+        .Application => "Application",
+    }
+}
+
+/// What the files of a package hold.
+@derive(Copy, Eq, Show)
+pub enum Role { Definition, Specification }
+
+/// The role of the files in `pkg/` or `deps/`.
+pub fn role(kind: Kind, root: Root) -> Role {
+    match kind {
+        .Application => .Definition,
+        .Specs => .Specification,
+        .Library => if root == Root.Package { .Definition } else { .Specification },
+    }
+}
+
+/// The content of the file `manifest`.
+@derive(Eq, Show)
+pub struct Manifest {
+    pub version: morphir_ir.FormatVersion
+    pub kind: Kind
+    pub package: morphir_ir.Path
+    /// Only in version 4.
+    pub package_version: Option<str> = .None
+    pub path_budget: u64
+    pub dependencies: Vec<morphir_ir.Path> = []
+    /// Only for an Application.
+    pub entry_points: Vec<morphir_ir.v4.EntryPoint> = []
+}
+
+/// The types or the values in the file of a module.
+@derive(Eq, Show)
+pub enum Listing<T> {
+    /// Each name has its own file.
+    Names { names: Vec<morphir_ir.Name> }
+    /// The entries are in the file of the module.
+    Entries { entries: Vec<T> }
+}
+
+/// The content of a file `module`. `T` is a type with its name, and `V` is a value with its name.
+@derive(Eq, Show)
+pub struct ModuleFile<T, V> {
+    pub path: morphir_ir.Path
+    pub access: morphir_ir.Access = .Public
+    pub doc: Option<str> = .None
+    pub types: Listing<T>
+    pub values: Listing<V>
+    pub short: Vec<ShortName> = []
+}
+
+/// The only version of a classic tree.
+pub const CLASSIC: morphir_ir.FormatVersion = morphir_ir.FormatVersion { major: 3, minor: 1, patch: 0 }
+
+// Parts that the files share ------------------------------------------------------------------
+
+/// Parses the text of the file `logical`. A problem has the path of the file.
+pub fn open_file(logical: str, text: [u8], max_depth: u64) -> std.json.Doc from { text } fails { morphir_ir.Refusal } {
+    morphir_ir.codec.open(text, max_depth) catch {
+        morphir_ir.Refusal { code, message, position, .. } => {
+            fail morphir_ir.Refusal { code, path: "${logical}#", message, position }
+        }
+    }
+}
+
+/// Reads the version of a file, and refuses one that is not the version of the manifest. Two
+/// spellings of one version are equal.
+priv fn check_version(mut r: morphir_ir.codec.Reader, root: std.json.DocNode, expected: morphir_ir.FormatVersion) fails { morphir_ir.Refusal } {
+    r.object(root)?
+    let version = morphir_ir.read_version(mut r, root)?
+    if version != expected {
+        fail r.refuse_member("formatVersion", .VersionMismatch, "the file has version ${version.text()}, but the manifest has version ${expected.text()}")
+    }
+    r.unique_members(root)?
+}
+
+/// The names in the files are canonical text in both versions. A tree of version 3 cannot have a
+/// name such as `S3`: its words `s`, `3` are a different name in the content of the files.
+priv fn name_of(r: morphir_ir.codec.Reader, n: std.json.DocNode, is_classic: bool) -> morphir_ir.Name fails { morphir_ir.Refusal } {
+    parse_name(r, r.text(n)?, is_classic)?
+}
+
+priv fn parse_name(r: morphir_ir.codec.Reader, text: str, is_classic: bool) -> morphir_ir.Name fails { morphir_ir.Refusal } {
+    let name = morphir_ir.Name.parse(text) catch { morphir_ir.Refusal { code, message, .. } => { fail r.refuse(code, message) } }
+    if is_classic && !name.has_classic_form() { fail r.refuse(.InvalidName, "the name $text has no classic form") }
+    name
+}
+
+priv fn path_of(r: morphir_ir.codec.Reader, n: std.json.DocNode, is_classic: bool) -> morphir_ir.Path fails { morphir_ir.Refusal } {
+    let path = morphir_ir.Path.parse(r.text(n)?) catch { morphir_ir.Refusal { code, message, .. } => { fail r.refuse(code, message) } }
+    if is_classic && !path.has_classic_form() { fail r.refuse(.InvalidName, "the path ${path.text()} has no classic form") }
+    path
+}
+
+// The manifest --------------------------------------------------------------------------------
+
+/// Reads the file `manifest`. It decides the version of the tree.
+pub fn read_manifest(mut r: morphir_ir.codec.Reader, root: std.json.DocNode, supported: morphir_ir.SupportTable) -> Manifest fails { morphir_ir.Refusal } {
+    r.object(root)?
+    let version = morphir_ir.read_version(mut r, root)?
+    if version.major < 3 {
+        fail r.refuse_member("formatVersion", .UnsupportedFormatVersionMajor, "version ${version.major} has no document trees")
+    }
+    if version.major == 3 && version != CLASSIC {
+        fail r.refuse_member("formatVersion", .VersionMismatch, "a document tree of version 3 must have version ${CLASSIC.text()}, found ${version.text()}")
+    }
+    morphir_ir.check_supported(mut r, version, supported)?
+    r.unique_members(root)?
+    let is_classic = version.major == 3
+    let optional: Vec<str> = ["dependencies", "$$meta"]
+    if !is_classic {
+        for key in ["entryPoints", "version", "created", "layout"] { optional.push(key.clone()) }
+    }
+    r.members(root, ["formatVersion", "distribution", "package", "pathBudget"], optional)?
+    let kind = r.at(root, "distribution") { c, n => read_kind(c, n, is_classic)? }?
+    let package = r.at(root, "package") { c, n => path_of(c, n, is_classic)? }?
+    let path_budget = r.at(root, "pathBudget") { c, n => read_path_budget(c, n)? }?
+    let dependencies: Vec<morphir_ir.Path> = if root.get("dependencies") is .None { [] } else {
+        r.at(root, "dependencies") { c, n => read_dependency_names(mut c, n, package, is_classic)? }?
+    }
+    let entry_points: Vec<morphir_ir.v4.EntryPoint> = []
+    if kind == Kind.Application {
+        entry_points = r.at(root, "entryPoints", morphir_ir.v4.read_entry_points)?
+    } else if root.get("entryPoints") is .Some(_) {
+        fail r.refuse_member("entryPoints", .UnknownMember, "only an Application has entry points")
+    }
+    let package_version: Option<str> = optional_member(mut r, root, "version")?
+    if optional_member(mut r, root, "created")? is .Some(_) {
+        dropped(mut r, "created", "the model has no place for the time of creation")
+    }
+    if optional_member(mut r, root, "layout")? is .Some(layout) && layout != "VfsMode" {
+        dropped(mut r, "layout", "the model has no place for the layout ${std.text.fmt_quoted(layout)}")
+    }
+    Manifest { version, kind, package, package_version, path_budget, dependencies, entry_points }
+}
+
+priv fn read_kind(r: morphir_ir.codec.Reader, n: std.json.DocNode, is_classic: bool) -> Kind fails { morphir_ir.Refusal } {
+    let text = r.text(n)?
+    match text {
+        "Library" => .Library,
+        "Specs" => .Specs,
+        "Application" => {
+            if is_classic { fail r.refuse(.InvalidDistributionShape, "version 3 has no distribution Application") }
+            .Application
+        }
+        _ => fail r.refuse(.InvalidDistributionShape, "unknown distribution ${std.text.fmt_quoted(text)}"),
+    }
+}
+
+priv fn read_path_budget(r: morphir_ir.codec.Reader, n: std.json.DocNode) -> u64 fails { morphir_ir.Refusal } {
+    if !n.is_number() { fail r.refuse(.InvalidType, "expected a number, found ${morphir_ir.codec.describe(n)}") }
+    let .Some(budget) = n.as_u64() else {
+        fail r.refuse(.InvalidType, "the path budget must be a whole number, found ${morphir_ir.codec.number_text(n)}")
+    }
+    check_path_budget(budget) catch { morphir_ir.Refusal { code, message, .. } => { fail r.refuse(code, message) } }
+    budget
+}
+
+/// In version 3, the package of the tree cannot be a dependency.
+priv fn read_dependency_names(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, own: morphir_ir.Path, is_classic: bool) -> Vec<morphir_ir.Path> fails { morphir_ir.Refusal } {
+    let seen: Set<str> = Set.new()
+    r.items(n) { c, v =>
+        let name = path_of(c, v, is_classic)?
+        if is_classic && own == name { fail c.refuse(.InvalidDistributionShape, "a package cannot be its own dependency") }
+        if !seen.insert(name.text()) { fail c.refuse(.DuplicateMember, "the dependency ${name.text()} is there two times") }
+        name
+    }?
+}
+
+priv fn optional_member(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, key: str) -> Option<str> fails { morphir_ir.Refusal } {
+    if n.get(key) is .None { return .None }
+    .Some(r.at(n, key) { c, v => c.text(v)? }?)
+}
+
+priv fn dropped(mut r: morphir_ir.codec.Reader, key: str, message: str) {
+    let mark = r.enter(key)
+    r.warn(.ManifestMemberDropped, message)
+    r.leave(mark)
+}
+
+// The file of a module ------------------------------------------------------------------------
+
+/// Reads the file of a module.
+pub fn read_module_file<T: Entry, V: Entry>(
+    mut r: morphir_ir.codec.Reader,
+    root: std.json.DocNode,
+    version: morphir_ir.FormatVersion,
+    role: Role,
+) -> ModuleFile<T, V> fails { morphir_ir.Refusal } {
+    check_version(mut r, root, version)?
+    let is_classic = version.major == 3
+    let optional: Vec<str> = ["path", "doc", "types", "values", "fileNames", "$$meta"]
+    if role == Role.Definition { optional.push("access") }
+    if !is_classic { optional.push("module") }
+    r.members(root, ["formatVersion"], optional)?
+    if root.get("path") is .Some(_) && root.get("module") is .Some(_) {
+        fail r.refuse_member("module", .UnknownMember, "\"module\" is another spelling of \"path\"; use only one of them")
+    }
+    let path = r.at(root, if root.get("module") is .Some(_) { "module" } else { "path" }) { c, n => path_of(c, n, is_classic)? }?
+    let access: morphir_ir.Access = if root.get("access") is .None { .Public } else {
+        r.at(root, "access") { c, n => if is_classic { classic_access(c, n)? } else { morphir_ir.v4.read_access(c, n)? } }?
+    }
+    let doc = read_doc(mut r, root)?
+    let listed: Set<str> = Set.new()
+    let types = read_listing(mut r, root, "types", role, is_classic, mut listed)?
+    let values = read_listing(mut r, root, "values", role, is_classic, mut listed)?
+    let short: Vec<ShortName> = if root.get("fileNames") is .None { [] } else {
+        r.at(root, "fileNames") { c, n => read_short_names(mut c, n, listed, is_classic)? }?
+    }
+    ModuleFile { path, access, doc, types, values, short }
+}
+
+priv fn classic_access(r: morphir_ir.codec.Reader, n: std.json.DocNode) -> morphir_ir.Access fails { morphir_ir.Refusal } {
+    let text = r.text(n)?
+    match text {
+        "Public" => .Public,
+        "Private" => .Private,
+        _ => fail r.refuse(.InvalidAccess, "unknown access ${std.text.fmt_quoted(text)}"),
+    }
+}
+
+/// Text, or an array with one text for each line.
+priv fn read_doc(mut r: morphir_ir.codec.Reader, root: std.json.DocNode) -> Option<str> fails { morphir_ir.Refusal } {
+    if root.get("doc") is .None { return .None }
+    .Some(r.at(root, "doc") { c, n =>
+        if n.is_array() { std.text.join(c.items(n) { d, line => d.text(line)? }?, "\n") } else { c.text(n)? }
+    }?)
+}
+
+/// Reads `types` or `values`. An absent member is an empty list. It adds each name to `listed`.
+priv fn read_listing<T: Entry>(
+    mut r: morphir_ir.codec.Reader,
+    root: std.json.DocNode,
+    key: str,
+    role: Role,
+    is_classic: bool,
+    mut listed: Set<str>,
+) -> Listing<T> fails { morphir_ir.Refusal } {
+    let .Some(n) = root.get(key) else { return .Names { names: [] } }
+    let mark = r.enter(key)
+    let seen: Set<str> = Set.new()
+    if n.is_array() {
+        let names: Vec<morphir_ir.Name> = []
+        let index: u64 = 0
+        let it = n.elems()
+        while it.next(n) is .Some(v) {
+            let item = r.enter_item(index)
+            let name = name_of(r, v, is_classic)?
+            first_time(r, mut seen, name)?
+            listed.insert(name.text())
+            names.push(name)
+            r.leave(item)
+            index += 1
+        }
+        r.leave(mark)
+        return .Names { names }
+    }
+    if !n.is_object() {
+        fail r.refuse(.InvalidType, "expected an array of names or an object with entries, found ${morphir_ir.codec.describe(n)}")
+    }
+    let entries: Vec<T> = []
+    let it = n.fields()
+    while it.next(n) is .Some(f) {
+        let member = r.enter(f.key_str())
+        let name = parse_name(r, f.key_str(), is_classic)?
+        first_time(r, mut seen, name)?
+        listed.insert(name.text())
+        if role == Role.Specification { check_specification(r, f.value)? }
+        entries.push(T.read(mut r, f.value, name)?)
+        r.leave(member)
+    }
+    r.leave(mark)
+    .Entries { entries }
+}
+
+priv fn first_time(r: morphir_ir.codec.Reader, mut seen: Set<str>, name: morphir_ir.Name) fails { morphir_ir.Refusal } {
+    if !seen.insert(name.text()) { fail r.refuse(.DuplicateName, "the name ${name.text()} is there two times") }
+}
+
+/// Refuses a definition where a specification must be. Without this check, a reader of
+/// specifications gives a message about an unknown node or member.
+priv fn check_specification(r: morphir_ir.codec.Reader, n: std.json.DocNode) fails { morphir_ir.Refusal } {
+    if !n.is_object() { return }
+    let wrapped = n.len() == 1 && (n.get("Public") is .Some(_) || n.get("Private") is .Some(_))
+    if wrapped || n.get("access") is .Some(_) {
+        fail r.refuse(.InvalidDistributionShape, "expected a specification, found a definition with an access")
+    }
+}
+
+/// Reads `fileNames`. It accepts only the short form of a name, so that no text of the file can
+/// lead a program to another directory.
+priv fn read_short_names(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, listed: Set<str>, is_classic: bool) -> Vec<ShortName> fails { morphir_ir.Refusal } {
+    r.object(n)?
+    let out: Vec<ShortName> = []
+    let seen: Set<str> = Set.new()
+    let it = n.fields()
+    while it.next(n) is .Some(f) {
+        let mark = r.enter(f.key_str())
+        let name = parse_name(r, f.key_str(), is_classic)?
+        first_time(r, mut seen, name)?
+        if !listed.contains(name.text()) {
+            fail r.refuse(.InvalidDistributionShape, "the name ${name.text()} is not in \"types\" or \"values\"")
+        }
+        let stem = r.text(f.value)?
+        if !is_short_form(stem, escape(name)) {
+            fail r.refuse(.InvalidDistributionShape, "${std.text.fmt_quoted(stem)} is not a short file name of ${name.text()}")
+        }
+        out.push(ShortName { name, stem })
+        r.leave(mark)
+    }
+    out
+}
+
+// The file of a type or a value ---------------------------------------------------------------
+
+/// Reads the file of the type or value `name`. The name in the file must be the same.
+pub fn read_entry_file<T: Entry>(
+    mut r: morphir_ir.codec.Reader,
+    root: std.json.DocNode,
+    version: morphir_ir.FormatVersion,
+    role: Role,
+    name: morphir_ir.Name,
+) -> T fails { morphir_ir.Refusal } {
+    check_version(mut r, root, version)?
+    r.members(root, ["formatVersion", "name"], ["def", "spec", "$$meta"])?
+    let found = r.at(root, "name") { c, n => name_of(c, n, version.major == 3)? }?
+    let key: str = if root.get("def") is .Some(_) { "def" } else { "spec" }
+    if (root.get("def") is .Some(_)) == (root.get("spec") is .Some(_)) {
+        fail r.refuse(.InvalidDistributionShape, "expected exactly one of the members \"def\" and \"spec\"")
+    }
+    if role == Role.Definition && key == "spec" { fail r.refuse(.InvalidDistributionShape, "expected a file with a definition, found a specification") }
+    if role == Role.Specification && key == "def" { fail r.refuse(.InvalidDistributionShape, "expected a file with a specification, found a definition") }
+    let mark = r.enter(key)
+    let .Some(content) = root.get(key) else { fail r.refuse(.MissingMember, "missing member \"${key}\"") }
+    if role == Role.Specification { check_specification(r, content)? }
+    let out: T = T.read(mut r, content, name)?
+    r.leave(mark)
+    if found != name {
+        fail r.refuse_member("name", .InvalidDistributionShape, "expected the name ${name.text()} from the file of the module, found ${found.text()}")
+    }
+    out
+}

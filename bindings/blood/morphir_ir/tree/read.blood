@@ -1,0 +1,364 @@
+/// Reads all files of a tree: which files there are, the order of the checks, and the files that
+/// belong to nothing.
+namespace morphir_ir.tree
+
+/// A read in progress.
+priv struct Reading {
+    options: morphir_ir.ReadOptions
+    version: morphir_ir.FormatVersion
+    path_budget: u64
+    /// The logical paths of the JSON files, sorted.
+    documents: Vec<str>
+    known: Set<str>
+    /// The files that a module or the manifest names.
+    used: Set<str>
+    /// The directories of modules with a problem. Their types and values are not known.
+    hidden: Set<str>
+    problems: Vec<morphir_ir.Refusal>
+    warnings: Vec<morphir_ir.Warning>
+}
+
+/// A module with all its types and values.
+priv struct Module<T, V> {
+    path: morphir_ir.Path
+    access: morphir_ir.Access
+    doc: Option<str>
+    types: Vec<T>
+    values: Vec<V>
+}
+
+priv fn shape(logical: str, message: str) -> morphir_ir.Refusal {
+    morphir_ir.Refusal { code: .InvalidDistributionShape, path: "${logical}#", message: message.clone() }
+}
+
+priv fn missing(logical: str, message: str) -> morphir_ir.Refusal {
+    morphir_ir.Refusal { code: .MissingMember, path: logical.clone(), message: message.clone() }
+}
+
+/// The content of a tree.
+pub struct Content {
+    /// The version of the file that is equal to the tree.
+    pub version: morphir_ir.FormatVersion
+    pub distribution: morphir_ir.Distribution
+    pub path_budget: u64
+    pub warnings: Vec<morphir_ir.Warning>
+}
+
+/// Reads the tree. `morphir_ir.read_tree` is the function for programs.
+pub fn read_all(options: morphir_ir.ReadOptions) -> Content needs { morphir_ir.TreeSource } fails { morphir_ir.TreeRefusal, morphir_ir.SourceError } {
+    let documents: Vec<str> = []
+    let yaml: Vec<str> = []
+    let twice: Vec<morphir_ir.Refusal> = []
+    let known: Set<str> = Set.new()
+    let paths = morphir_ir.TreeSource.paths()?
+    paths.sort()
+    let last: Option<str> = .None
+    for path in paths {
+        let .Some(d) = document(path) else { continue }
+        let at = place(d.logical)
+        if at == Place.Outside { continue }
+        if last is .Some(l) && l == path {
+            twice.push(shape(d.logical, "the source gives the file ${path} two times"))
+            continue
+        }
+        last = .Some(path.clone())
+        match d.format {
+            .Json => {
+                known.insert(d.logical.clone())
+                documents.push(d.logical)
+            }
+            .Yaml => {
+                if at == Place.Manifest {
+                    fail morphir_ir.TreeRefusal { problems: [shape(MANIFEST, "the tree has the file ${path}, but this library reads JSON trees, with only the file manifest.json")] }
+                }
+                yaml.push(path.clone())
+            }
+        }
+    }
+    if twice.len() > 0 { fail morphir_ir.TreeRefusal { problems: twice } }
+    documents.sort()
+
+    let t = Reading {
+        options: options.clone(), version: CLASSIC, path_budget: MIN_PATH_BUDGET, documents, known
+        used: Set.new(), hidden: Set.new(), problems: [], warnings: []
+    }
+    let manifest = open_manifest(mut t)?
+    t.version = manifest.version
+    t.path_budget = manifest.path_budget
+    // A Library needs nothing of version 3.1, so its file has version 3.
+    let version = if manifest.version.major == 3 && manifest.kind == Kind.Library { morphir_ir.FormatVersion { major: 3 } } else { manifest.version }
+    let distribution: morphir_ir.Distribution = if manifest.version.major == 3 { .Classic { body: classic_body(mut t, manifest)? } } else { .V4 { body: v4_body(mut t, manifest)? } }
+    find_unused(mut t, manifest, yaml)
+    if t.problems.len() > 0 { fail morphir_ir.TreeRefusal { problems: t.problems.clone() } }
+    Content { version, distribution, path_budget: manifest.path_budget, warnings: t.warnings.clone() }
+}
+
+priv fn open_manifest(mut t: Reading) -> Manifest needs { morphir_ir.TreeSource } fails { morphir_ir.TreeRefusal, morphir_ir.SourceError } {
+    if !t.known.contains(MANIFEST) {
+        fail morphir_ir.TreeRefusal { problems: [missing(MANIFEST, "the tree has no file manifest.json")] }
+    }
+    t.used.insert(MANIFEST.clone())
+    let text = morphir_ir.TreeSource.read("${MANIFEST}${JSON}")?
+    let r = morphir_ir.codec.Reader.for_file(MANIFEST)
+    let manifest = manifest_of(mut r, text, t.options) catch { e => { fail morphir_ir.TreeRefusal { problems: [e] } } }
+    keep_warnings(mut t, r)
+    manifest
+}
+
+priv fn manifest_of(mut r: morphir_ir.codec.Reader, text: [u8], options: morphir_ir.ReadOptions) -> Manifest fails { morphir_ir.Refusal } {
+    let doc = open_file(MANIFEST, text, options.max_depth)?
+    read_manifest(mut r, doc.root(), options.supported)?
+}
+
+// The two families ----------------------------------------------------------------------------
+
+priv fn classic_body(mut t: Reading, m: Manifest) -> morphir_ir.classic.Distribution needs { morphir_ir.TreeSource } fails { morphir_ir.SourceError } {
+    if m.kind == Kind.Library {
+        let modules = classic_definitions(mut t, m.package)?
+        let dependencies = classic_dependencies(mut t, m)?
+        return .Library { package: m.package.clone(), dependencies, modules }
+    }
+    let modules = classic_specifications(mut t, .Package, m.package)?
+    let dependencies = classic_dependencies(mut t, m)?
+    .Specs { package: m.package.clone(), dependencies, modules }
+}
+
+priv fn classic_dependencies(mut t: Reading, m: Manifest) -> Vec<morphir_ir.classic.Dependency> needs { morphir_ir.TreeSource } fails { morphir_ir.SourceError } {
+    let out: Vec<morphir_ir.classic.Dependency> = []
+    for name in m.dependencies {
+        out.push(morphir_ir.classic.Dependency { name: name.clone(), modules: classic_specifications(mut t, .Dependencies, name)? })
+    }
+    out
+}
+
+priv fn classic_definitions(mut t: Reading, package: morphir_ir.Path) -> Vec<morphir_ir.classic.ModuleDefinition> needs { morphir_ir.TreeSource } fails { morphir_ir.SourceError } {
+    let out: Vec<morphir_ir.classic.ModuleDefinition> = []
+    let found: Vec<Module<morphir_ir.classic.DefinitionEntry<morphir_ir.classic.TypeDefinition>, morphir_ir.classic.DefinitionEntry<morphir_ir.classic.ValueDefinition>>> = read_modules(mut t, .Package, package, .Definition)?
+    for m in move found {
+        out.push(morphir_ir.classic.ModuleDefinition { name: m.path, access: m.access, doc: m.doc, types: m.types, values: m.values })
+    }
+    out
+}
+
+priv fn classic_specifications(mut t: Reading, root: Root, package: morphir_ir.Path) -> Vec<morphir_ir.classic.ModuleSpecification> needs { morphir_ir.TreeSource } fails { morphir_ir.SourceError } {
+    let out: Vec<morphir_ir.classic.ModuleSpecification> = []
+    let found: Vec<Module<morphir_ir.classic.SpecificationEntry<morphir_ir.classic.TypeSpecification>, morphir_ir.classic.SpecificationEntry<morphir_ir.classic.ValueSpecification>>> = read_modules(mut t, root, package, .Specification)?
+    for m in move found {
+        out.push(morphir_ir.classic.ModuleSpecification { name: m.path, doc: m.doc, types: m.types, values: m.values })
+    }
+    out
+}
+
+priv fn v4_body(mut t: Reading, m: Manifest) -> morphir_ir.v4.Distribution needs { morphir_ir.TreeSource } fails { morphir_ir.SourceError } {
+    let contents: morphir_ir.v4.Contents = match m.kind {
+        .Library => {
+            let modules = v4_definitions(mut t, .Package, m.package)?
+            .Library { dependencies: v4_dependencies(mut t, m)?, modules }
+        }
+        .Specs => {
+            let modules = v4_specifications(mut t, .Package, m.package)?
+            .Specs { dependencies: v4_dependencies(mut t, m)?, modules }
+        }
+        .Application => {
+            let modules = v4_definitions(mut t, .Package, m.package)?
+            let dependencies: Vec<morphir_ir.v4.LinkedPackage> = []
+            for name in m.dependencies {
+                dependencies.push(morphir_ir.v4.LinkedPackage { name: name.clone(), modules: v4_definitions(mut t, .Dependencies, name)? })
+            }
+            .Application { dependencies, modules, entry_points: m.entry_points.clone() }
+        }
+    }
+    morphir_ir.v4.Distribution { package: m.package.clone(), package_version: m.package_version.clone(), contents }
+}
+
+priv fn v4_dependencies(mut t: Reading, m: Manifest) -> Vec<morphir_ir.v4.Dependency> needs { morphir_ir.TreeSource } fails { morphir_ir.SourceError } {
+    let out: Vec<morphir_ir.v4.Dependency> = []
+    for name in m.dependencies {
+        out.push(morphir_ir.v4.Dependency { name: name.clone(), modules: v4_specifications(mut t, .Dependencies, name)? })
+    }
+    out
+}
+
+priv fn v4_definitions(mut t: Reading, root: Root, package: morphir_ir.Path) -> Vec<morphir_ir.v4.ModuleDefinition> needs { morphir_ir.TreeSource } fails { morphir_ir.SourceError } {
+    let out: Vec<morphir_ir.v4.ModuleDefinition> = []
+    let found: Vec<Module<morphir_ir.v4.DefinitionEntry<morphir_ir.v4.TypeDefinition>, morphir_ir.v4.DefinitionEntry<morphir_ir.v4.ValueDefinition>>> = read_modules(mut t, root, package, .Definition)?
+    for m in move found {
+        out.push(morphir_ir.v4.ModuleDefinition { name: m.path, access: m.access, doc: m.doc, types: m.types, values: m.values })
+    }
+    out
+}
+
+priv fn v4_specifications(mut t: Reading, root: Root, package: morphir_ir.Path) -> Vec<morphir_ir.v4.ModuleSpecification> needs { morphir_ir.TreeSource } fails { morphir_ir.SourceError } {
+    let out: Vec<morphir_ir.v4.ModuleSpecification> = []
+    let found: Vec<Module<morphir_ir.v4.SpecificationEntry<morphir_ir.v4.TypeSpecification>, morphir_ir.v4.SpecificationEntry<morphir_ir.v4.ValueSpecification>>> = read_modules(mut t, root, package, .Specification)?
+    for m in move found {
+        out.push(morphir_ir.v4.ModuleSpecification { name: m.path, doc: m.doc, types: m.types, values: m.values })
+    }
+    out
+}
+
+// Packages and modules ------------------------------------------------------------------------
+
+/// Reads the modules of a package in the sorted order of their directories. A problem goes into
+/// `t`, and the module or the entry with the problem is not in the result.
+priv fn read_modules<T: Entry, V: Entry>(mut t: Reading, root: Root, package: morphir_ir.Path, role: Role) -> Vec<Module<T, V>> needs { morphir_ir.TreeSource } fails { morphir_ir.SourceError } {
+    let out: Vec<Module<T, V>> = []
+    let parent = "${package_dir(root, package)}/"
+    let dirs: Vec<str> = []
+    for logical in t.documents {
+        if logical.starts_with(parent) && place(logical) is .Module { dir, .. } && dir.len() > parent.len() { dirs.push(dir.clone()) }
+    }
+    dirs.sort()
+    for dir in dirs {
+        let found: Option<ModuleFile<T, V>> = read_module(mut t, dir, dir[parent.len()..], role)?
+        match move found {
+            .None => { t.hidden.insert(dir.clone()) }
+            .Some(file) => {
+                let types: Vec<T> = read_listed(mut t, dir, .Type, file.types, file.short, role)?
+                let values: Vec<V> = read_listed(mut t, dir, .Value, file.values, file.short, role)?
+                out.push(Module { path: file.path, access: file.access, doc: file.doc, types, values })
+            }
+        }
+    }
+    out
+}
+
+/// Reads the file of a module. `relative` is its directory in the directory of the package.
+priv fn read_module<T: Entry, V: Entry>(mut t: Reading, dir: str, relative: str, role: Role) -> Option<ModuleFile<T, V>> needs { morphir_ir.TreeSource } fails { morphir_ir.SourceError } {
+    let logical = module_path(dir)
+    let .Some(text) = use_file(mut t, logical)? else { return .None }
+    let r = morphir_ir.codec.Reader.for_file(logical)
+    let file: ModuleFile<T, V> = module_of(mut r, logical, relative, text, t.version, t.options.max_depth, role) catch {
+        e => {
+            t.problems.push(e)
+            return .None
+        }
+    }
+    keep_warnings(mut t, r)
+    .Some(file)
+}
+
+priv fn module_of<T: Entry, V: Entry>(mut r: morphir_ir.codec.Reader, logical: str, relative: str, text: [u8], version: morphir_ir.FormatVersion, max_depth: u64, role: Role) -> ModuleFile<T, V> fails { morphir_ir.Refusal } {
+    let doc = open_file(logical, text, max_depth)?
+    let file: ModuleFile<T, V> = read_module_file(mut r, doc.root(), version, role)?
+    let expected = escape_path(file.path)
+    if expected != relative {
+        let key: str = if doc.root().get("path") is .Some(_) { "path" } else { "module" }
+        fail r.refuse_member(key, .InvalidDistributionShape, "the module ${file.path.text()} must be in the directory ${expected}, but the file is in ${relative}")
+    }
+    file
+}
+
+/// Gives the entries of a module: from its file, or from one file for each name.
+priv fn read_listed<T: Entry>(mut t: Reading, dir: str, kind: EntryKind, move listing: Listing<T>, short: Vec<ShortName>, role: Role) -> Vec<T> needs { morphir_ir.TreeSource } fails { morphir_ir.SourceError } {
+    match move listing {
+        .Entries { entries } => entries
+        .Names { names } => {
+            let stems: Map<str, str> = Map.new()
+            for s in short { stems.insert(s.name.text(), s.stem.clone()) }
+            let out: Vec<T> = []
+            for name in names {
+                let logical = entry_path(dir, stems.get_cloned(name.text()) ?? escape(name), kind)
+                if !t.known.contains(logical) {
+                    t.problems.push(missing(logical, "the file of the module has the name ${name.text()}, but there is no file ${logical}${JSON}"))
+                    continue
+                }
+                let .Some(text) = use_file(mut t, logical)? else { continue }
+                let r = morphir_ir.codec.Reader.for_file(logical)
+                let entry: T = entry_of(mut r, logical, text, t.version, t.options.max_depth, role, name) catch {
+                    e => {
+                        t.problems.push(e)
+                        continue
+                    }
+                }
+                keep_warnings(mut t, r)
+                out.push(entry)
+            }
+            out
+        }
+    }
+}
+
+priv fn entry_of<T: Entry>(mut r: morphir_ir.codec.Reader, logical: str, text: [u8], version: morphir_ir.FormatVersion, max_depth: u64, role: Role, name: morphir_ir.Name) -> T fails { morphir_ir.Refusal } {
+    let doc = open_file(logical, text, max_depth)?
+    read_entry_file(mut r, doc.root(), version, role, name)?
+}
+
+priv fn keep_warnings(mut t: Reading, r: morphir_ir.codec.Reader) {
+    for w in r.warnings { t.warnings.push(w.clone()) }
+}
+
+/// Gets the text of a file that the tree names. `.None` when its path is too long, which is then
+/// the problem of this file.
+priv fn use_file(mut t: Reading, logical: str) -> Option<Vec<u8>> needs { morphir_ir.TreeSource } fails { morphir_ir.SourceError } {
+    t.used.insert(logical.clone())
+    let length = logical.len() + JSON.len()
+    if length > t.path_budget {
+        t.problems.push(shape(logical, "the path with its extension has ${length} characters, but the path budget of the manifest is ${t.path_budget}"))
+        return .None
+    }
+    .Some(morphir_ir.TreeSource.read("${logical}${JSON}")?)
+}
+
+// Files that belong to nothing ----------------------------------------------------------------
+
+/// Reports each file of `pkg/` and `deps/` that no file of the tree names. `yaml` has the paths of
+/// the YAML files.
+priv fn find_unused(mut t: Reading, m: Manifest, yaml: Vec<str>) {
+    let packages: Vec<str> = [package_dir(.Package, m.package)]
+    for name in m.dependencies { packages.push(package_dir(.Dependencies, name)) }
+    let unused: Vec<morphir_ir.Refusal> = []
+    for logical in t.documents {
+        if t.used.contains(logical) { continue }
+        let at = place(logical)
+        if at is .Entry { dir, .. } && t.hidden.contains(dir) { continue }
+        if is_package_file(logical, packages) {
+            t.warnings.push(morphir_ir.Warning {
+                code: .TreeFileIgnored, path: "${logical}#"
+                message: "${logical}${JSON} describes the package and is not a part of the IR"
+            })
+            continue
+        }
+        unused.push(shape(logical, why_unused(t, at, packages)))
+    }
+    for path in yaml {
+        let .Some(d) = document(path) else { continue }
+        unused.push(shape(d.logical, "the tree has the file ${path}, but all files of a tree must have the format of its manifest, which is JSON"))
+    }
+    unused.sort_by { (a: morphir_ir.Refusal, b: morphir_ir.Refusal) -> Ordering => a.path.cmp(b.path) }
+    for problem in unused { t.problems.push(problem.clone()) }
+}
+
+/// True for `package.json` directly in the directory of a package.
+priv fn is_package_file(logical: str, packages: Vec<str>) -> bool {
+    for dir in packages {
+        if logical == "${dir}/package" { return true }
+    }
+    false
+}
+
+priv fn why_unused(t: Reading, at: Place, packages: Vec<str>) -> str {
+    match at {
+        .Entry { dir, .. } => {
+            if !in_package(dir, packages) { return no_package(dir) }
+            if !t.known.contains(module_path(dir)) { return "the directory has no file module.json" }
+            "the file module.json of this directory does not have this name"
+        }
+        .Module { dir, .. } => if in_package(dir, packages) { "the file is not in the directory of a module" } else { no_package(dir) },
+        _ => "the file is not a part of a tree",
+    }
+}
+
+priv fn in_package(dir: str, packages: Vec<str>) -> bool {
+    for p in packages {
+        if dir.starts_with("${p}/") || dir == p { return true }
+    }
+    false
+}
+
+priv fn no_package(dir: str) -> str {
+    if dir.starts_with("deps/") && !dir.contains("/@/") {
+        return "no dependency of the manifest has this directory; the path of a dependency ends with a directory \"@\""
+    }
+    "no package of the manifest has this directory"
+}

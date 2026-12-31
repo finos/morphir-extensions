@@ -186,7 +186,25 @@ priv fn round_trip(contents: Contents) -> str fails { morphir_ir.Refusal } {
     assert result.warnings.is_empty()
     assert result.file == file
     assert morphir_ir.write(result.file)? == text
+    // The same model through a tree. The modules of each test are in the order of a tree.
+    let files = morphir_ir.write_tree(without_module_annotations(file), morphir_ir.TreeOptions {})?
+    let tree = morphir_ir.read_tree_files(files, morphir_ir.ReadOptions {}) catch { morphir_ir.TreeRefusal { problems } => { fail problems[0].clone() } }
+    assert tree.file == without_module_annotations(file)
     text
+}
+
+priv fn plain(modules: Vec<ModuleSpecification>) -> Vec<ModuleSpecification> { modules.map { m => ModuleSpecification { annotations: [], ..m.clone() } } }
+
+priv fn packages(ds: Vec<Dependency>) -> Vec<Dependency> { ds.map { d => Dependency { name: d.name.clone(), modules: plain(d.modules) } } }
+
+priv fn without_module_annotations(file: morphir_ir.File) -> morphir_ir.File {
+    let .V4 { body } = file.distribution() else { return file.clone() }
+    let contents: Contents = match body.contents {
+        .Library { dependencies, modules } => .Library { dependencies: packages(dependencies), modules: modules.clone() },
+        .Specs { dependencies, modules } => .Specs { dependencies: packages(dependencies), modules: plain(modules) },
+        other => other.clone(),
+    }
+    morphir_ir.File.v4(Distribution { package: body.package.clone(), contents })
 }
 
 test "each node kind of a definition" {

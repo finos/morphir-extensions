@@ -840,6 +840,22 @@ pub fn write_value_definition_entry(mut o: morphir_ir.codec.Out, e: DefinitionEn
     close_members(mut o)
 }
 
+/// Writes the content of an entry, without its name.
+pub fn write_type_specification_entry(mut o: morphir_ir.codec.Out, e: SpecificationEntry<TypeSpecification>) fails { morphir_ir.Refusal } {
+    o.open_object()
+    write_doc(mut o, e.doc)
+    write_type_specification_body(mut o, e.value)?
+    o.close_object()
+}
+
+/// Writes the content of an entry, without its name.
+pub fn write_value_specification_entry(mut o: morphir_ir.codec.Out, e: SpecificationEntry<ValueSpecification>) fails { morphir_ir.Refusal } {
+    o.open_object()
+    write_doc(mut o, e.doc)
+    write_value_specification_members(mut o, e.value)?
+    o.close_object()
+}
+
 /// Writes the content of the module, without its name and its access.
 pub fn write_module_definition(mut o: morphir_ir.codec.Out, m: ModuleDefinition) fails { morphir_ir.Refusal } {
     morphir_ir.codec.distinct(m.types) { e => e.name.text() }?
@@ -873,20 +889,14 @@ pub fn write_module_specification(mut o: morphir_ir.codec.Out, m: ModuleSpecific
     o.open_object()
     for e in m.types {
         o.key(e.name.text())
-        o.open_object()
-        write_doc(mut o, e.doc)
-        write_type_specification_body(mut o, e.value)?
-        o.close_object()
+        write_type_specification_entry(mut o, e)?
     }
     o.close_object()
     o.key("values")
     o.open_object()
     for e in m.values {
         o.key(e.name.text())
-        o.open_object()
-        write_doc(mut o, e.doc)
-        write_value_specification_members(mut o, e.value)?
-        o.close_object()
+        write_value_specification_entry(mut o, e)?
     }
     o.close_object()
     write_doc(mut o, m.doc)
@@ -926,6 +936,29 @@ priv fn write_dependencies(mut o: morphir_ir.codec.Out, dependencies: Vec<Depend
     o.close_object()
 }
 
+/// Writes the entry points of an Application as one object.
+pub fn write_entry_points(mut o: morphir_ir.codec.Out, entry_points: Vec<EntryPoint>) fails { morphir_ir.Refusal } {
+    morphir_ir.codec.distinct(entry_points) { e => e.name.clone() }?
+    o.open_object()
+    for e in entry_points {
+        o.key(e.name)
+        o.open_object()
+        o.key("target")
+        write_fqname(mut o, e.target)
+        o.key("kind")
+        o.str(match e.kind {
+            .Main => "main",
+            .Command => "command",
+            .Handler => "handler",
+            .Job => "job",
+            .Policy => "policy",
+        })
+        write_doc(mut o, e.doc)
+        o.close_object()
+    }
+    o.close_object()
+}
+
 pub fn write_distribution(mut o: morphir_ir.codec.Out, d: Distribution) fails { morphir_ir.Refusal } {
     if d.package_version is .Some(version) {
         fail unwritable(.UnsupportedPackageVersion, "the JSON format has no member for the package version ${version}")
@@ -950,7 +983,6 @@ pub fn write_distribution(mut o: morphir_ir.codec.Out, d: Distribution) fails { 
         }
         .Application { dependencies, modules, entry_points } => {
             morphir_ir.codec.distinct(dependencies) { p => p.name.text() }?
-            morphir_ir.codec.distinct(entry_points) { e => e.name.clone() }?
             o.key("dependencies")
             o.open_object()
             for p in dependencies {
@@ -961,24 +993,7 @@ pub fn write_distribution(mut o: morphir_ir.codec.Out, d: Distribution) fails { 
             o.key("def")
             write_definitions(mut o, modules)?
             o.key("entryPoints")
-            o.open_object()
-            for e in entry_points {
-                o.key(e.name)
-                o.open_object()
-                o.key("target")
-                write_fqname(mut o, e.target)
-                o.key("kind")
-                o.str(match e.kind {
-                    .Main => "main",
-                    .Command => "command",
-                    .Handler => "handler",
-                    .Job => "job",
-                    .Policy => "policy",
-                })
-                write_doc(mut o, e.doc)
-                o.close_object()
-            }
-            o.close_object()
+            write_entry_points(mut o, entry_points)?
         }
     }
     close_members(mut o)

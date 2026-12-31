@@ -2,12 +2,13 @@
 
 `morphir_ir` is a [Blood](https://github.com/anomalyco/blood) library that reads, builds,
 converts and writes [Morphir](https://morphir.finos.org) IR files of all versions: 1, 2, 3.0,
-3.1 and 4.0. It is pure Blood: it needs no permissions and contains no C code, so it also runs
+3.1 and 4.0, and the document trees of versions 3.1 and 4.0. It is pure Blood: it needs no permissions and contains no C code, so it also runs
 in WebAssembly.
 
 | Folder | Content |
 | --- | --- |
 | [`morphir_ir/`](morphir_ir/README.md) | The library |
+| [`morphir_ir_fs/`](morphir_ir_fs/README.md) | Document trees in directories, for the library |
 | `morphir_mck_adapter/` | The adapter for the Morphir Compatibility Kit. For tests only |
 | `morphir_wasm_check/` | A WebAssembly module that tests the library at the depth limit. For tests only |
 | [`morphir_blood_extension/`](morphir_blood_extension/README.md) | A Morphir extension that generates Blood code. Its release tags are `extension/blood/v*` |

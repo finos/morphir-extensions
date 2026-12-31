@@ -1,6 +1,7 @@
 Workspace {
     members: [
         "morphir_ir"
+        "morphir_ir_fs"
         "morphir_mck_adapter"
         "morphir_wasm_check"
         "morphir_sdk"

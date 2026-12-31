@@ -649,10 +649,10 @@ pub fn read_value_specification(s: Spelling, mut r: morphir_ir.codec.Reader, n: 
 
 // Modules, packages and distributions ---------------------------------------------------------
 
-/// `[name, x]` with documentation around `x`.
-priv fn read_specification_entries<T>(s: Spelling, mut r: morphir_ir.codec.Reader, n: std.json.DocNode, read: (mut morphir_ir.codec.Reader, std.json.DocNode) -> T fails E) -> Vec<SpecificationEntry<T>> fails { morphir_ir.Refusal, E } {
+/// Reads `[[name, x], ...]`: the types or the values of a module.
+priv fn read_entries<T>(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, name_of: T -> str, read: (mut morphir_ir.codec.Reader, std.json.DocNode, morphir_ir.Name) -> T fails E) -> Vec<T> fails { morphir_ir.Refusal, E } {
     r.array(n)?
-    let out: Vec<SpecificationEntry<T>> = []
+    let out: Vec<T> = []
     let index: u64 = 0
     let it = n.elems()
     while it.next(n) is .Some(entry) {
@@ -661,38 +661,50 @@ priv fn read_specification_entries<T>(s: Spelling, mut r: morphir_ir.codec.Reade
         let name = r.nth(entry, 0, read_name)?
         let .Some(content) = entry.at(1) else { fail bad(r, "an entry has no content") }
         let _ = r.enter_item(1)
-        let documented = read_documented(s, mut r, content, read)?
-        out.push(SpecificationEntry { name, doc: documented.doc, value: documented.value })
+        out.push(read(mut r, content, name)?)
         r.leave(mark)
         index += 1
     }
-    unique(mut r, out) { e => e.name.text() }?
+    unique(mut r, out, name_of)?
     out
 }
 
-/// `[name, x]` with access and documentation around `x`.
-priv fn read_definition_entries<T>(s: Spelling, mut r: morphir_ir.codec.Reader, n: std.json.DocNode, read: (mut morphir_ir.codec.Reader, std.json.DocNode) -> T fails E) -> Vec<DefinitionEntry<T>> fails { morphir_ir.Refusal, E } {
-    r.array(n)?
-    let out: Vec<DefinitionEntry<T>> = []
-    let index: u64 = 0
-    let it = n.elems()
-    while it.next(n) is .Some(entry) {
-        let mark = r.enter_item(index)
-        arity(r, entry, 2, "an entry of a module")?
-        let name = r.nth(entry, 0, read_name)?
-        let .Some(definition) = entry.at(1) else { fail bad(r, "an entry has no content") }
-        let _ = r.enter_item(1)
-        let access = read_access(s, mut r, definition)?
-        let found = if s.first_shapes { definition.at(1) } else { definition.get("value") }
-        let .Some(content) = found else { fail bad(r, "a definition has no value") }
-        let _ = if s.first_shapes { r.enter_item(1) } else { r.enter("value") }
-        let documented = read_documented(s, mut r, content, read)?
-        out.push(DefinitionEntry { name, access, doc: documented.doc, value: documented.value })
-        r.leave(mark)
-        index += 1
-    }
-    unique(mut r, out) { e => e.name.text() }?
-    out
+/// A specification with its documentation, without the name.
+priv fn read_specification_entry<T>(s: Spelling, mut r: morphir_ir.codec.Reader, n: std.json.DocNode, name: morphir_ir.Name, read: (mut morphir_ir.codec.Reader, std.json.DocNode) -> T fails E) -> SpecificationEntry<T> fails { morphir_ir.Refusal, E } {
+    let documented = read_documented(s, mut r, n, read)?
+    SpecificationEntry { name: name.clone(), doc: documented.doc, value: documented.value }
+}
+
+/// A definition with its access and its documentation, without the name.
+priv fn read_definition_entry<T>(s: Spelling, mut r: morphir_ir.codec.Reader, n: std.json.DocNode, name: morphir_ir.Name, read: (mut morphir_ir.codec.Reader, std.json.DocNode) -> T fails E) -> DefinitionEntry<T> fails { morphir_ir.Refusal, E } {
+    let access = read_access(s, mut r, n)?
+    let found = if s.first_shapes { n.at(1) } else { n.get("value") }
+    let .Some(content) = found else { fail bad(r, "a definition has no value") }
+    let mark = if s.first_shapes { r.enter_item(1) } else { r.enter("value") }
+    let documented = read_documented(s, mut r, content, read)?
+    r.leave(mark)
+    DefinitionEntry { name: name.clone(), access, doc: documented.doc, value: documented.value }
+}
+
+/// Reads what is beside the name of a type in a module specification. A document tree has the
+/// same JSON in a file.
+pub fn read_type_specification_entry(s: Spelling, mut r: morphir_ir.codec.Reader, n: std.json.DocNode, name: morphir_ir.Name) -> SpecificationEntry<TypeSpecification> fails { morphir_ir.Refusal } {
+    read_specification_entry(s, mut r, n, name) { c, v => read_type_specification(s, mut c, v)? }?
+}
+
+/// Reads what is beside the name of a value in a module specification.
+pub fn read_value_specification_entry(s: Spelling, mut r: morphir_ir.codec.Reader, n: std.json.DocNode, name: morphir_ir.Name) -> SpecificationEntry<ValueSpecification> fails { morphir_ir.Refusal } {
+    read_specification_entry(s, mut r, n, name) { c, v => read_value_specification(s, mut c, v)? }?
+}
+
+/// Reads what is beside the name of a type in a module definition.
+pub fn read_type_definition_entry(s: Spelling, mut r: morphir_ir.codec.Reader, n: std.json.DocNode, name: morphir_ir.Name) -> DefinitionEntry<TypeDefinition> fails { morphir_ir.Refusal } {
+    read_definition_entry(s, mut r, n, name) { c, v => read_type_definition(s, mut c, v)? }?
+}
+
+/// Reads what is beside the name of a value in a module definition.
+pub fn read_value_definition_entry(s: Spelling, mut r: morphir_ir.codec.Reader, n: std.json.DocNode, name: morphir_ir.Name) -> DefinitionEntry<ValueDefinition> fails { morphir_ir.Refusal } {
+    read_definition_entry(s, mut r, n, name) { c, v => read_value_definition(s, mut c, v)? }?
 }
 
 priv fn read_module_doc(mut r: morphir_ir.codec.Reader, n: std.json.DocNode) -> Option<str> fails { morphir_ir.Refusal } {
@@ -706,8 +718,8 @@ pub fn read_module_specification(s: Spelling, mut r: morphir_ir.codec.Reader, n:
     r.members(n, ["types", "values"], ["doc"])?
     ModuleSpecification {
         name: name.clone()
-        types: r.at(n, "types") { c, v => read_specification_entries(s, mut c, v) { d, w => read_type_specification(s, mut d, w)? }? }?
-        values: r.at(n, "values") { c, v => read_specification_entries(s, mut c, v) { d, w => read_value_specification(s, mut d, w)? }? }?
+        types: r.at(n, "types") { c, v => read_entries(mut c, v, { e => e.name.text() }) { d, w, name => read_type_specification_entry(s, mut d, w, name)? }? }?
+        values: r.at(n, "values") { c, v => read_entries(mut c, v, { e => e.name.text() }) { d, w, name => read_value_specification_entry(s, mut d, w, name)? }? }?
         doc: read_module_doc(mut r, n)?
     }
 }
@@ -717,8 +729,8 @@ pub fn read_module_definition(s: Spelling, mut r: morphir_ir.codec.Reader, n: st
     ModuleDefinition {
         name: name.clone()
         access
-        types: r.at(n, "types") { c, v => read_definition_entries(s, mut c, v) { d, w => read_type_definition(s, mut d, w)? }? }?
-        values: r.at(n, "values") { c, v => read_definition_entries(s, mut c, v) { d, w => read_value_definition(s, mut d, w)? }? }?
+        types: r.at(n, "types") { c, v => read_entries(mut c, v, { e => e.name.text() }) { d, w, name => read_type_definition_entry(s, mut d, w, name)? }? }?
+        values: r.at(n, "values") { c, v => read_entries(mut c, v, { e => e.name.text() }) { d, w, name => read_value_definition_entry(s, mut d, w, name)? }? }?
         doc: read_module_doc(mut r, n)?
     }
 }

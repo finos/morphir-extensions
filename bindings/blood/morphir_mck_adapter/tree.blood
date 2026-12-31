@@ -1,0 +1,89 @@
+/// Reads and writes document trees for the kit. The kit gives a path without an extension.
+namespace morphir_mck_adapter
+
+/// The kit has one problem for each answer, so this is the first problem of the tree.
+priv fn read_tree(request: std.json.DocNode) -> Decoded fails { Problem } {
+    let profile = member(request, "profile")
+    if profile != "json" { fail semantic("unsupported_profile", "this binding reads json, not ${profile}") }
+    let node = member(request, "node")
+    if node != "IRFile" && node != "Distribution" { fail semantic("unknown_node", "a tree is an IRFile or a Distribution, not ${node}") }
+    let files: Vec<morphir_ir.TreeFile> = []
+    if request.get("files") is .Some(list) {
+        let it = list.elems()
+        while it.next(list) is .Some(f) { files.push(morphir_ir.TreeFile { path: "${member(f, "path")}.json", text: member(f, "content") }) }
+    }
+    let result = morphir_ir.read_tree_files(files, morphir_ir.ReadOptions { supported: morphir_ir.SupportTable.from_version_3() }) catch {
+        morphir_ir.TreeRefusal { problems } => { fail problem_of(problems[0]) }
+    }
+    let version = version_member(request)
+    if "${result.file.version().major}" != version {
+        fail Problem { code: "version_mismatch", stage: "semantic", path: "manifest#/formatVersion", message: "the tree does not have version ${version}" }
+    }
+    decoded_file(result.file, result.warnings, is_stripped(request)) catch { r => { fail problem_of(r) } }
+}
+
+priv fn write_tree(request: std.json.DocNode) -> Vec<morphir_ir.TreeFile> fails { Problem } {
+    let .Some(policy) = request.get("policy") else { fail semantic("protocol_error", "writeTree needs a policy") }
+    let profile = member(policy, "profile")
+    if profile != "json" { fail semantic("unsupported_profile", "this binding writes json, not ${profile}") }
+    let path_budget = match policy.get("pathBudget") {
+        .Some(n) => n.as_u64() ?? 0,
+        .None => 0,
+    }
+    let input = member(request, "input")
+    let version = version_member(request)
+    if is_other_version(input, version) { fail other_version(version) }
+    let result = morphir_ir.read_with(input, morphir_ir.ReadOptions { supported: morphir_ir.SupportTable.from_version_3() }) catch { r => { fail problem_of(r) } }
+    morphir_ir.write_tree(result.file, morphir_ir.TreeOptions { path_budget }) catch { r => { fail problem_of(r) } }
+}
+
+priv fn files_text(id: str, files: Vec<morphir_ir.TreeFile>) -> str {
+    let o = morphir_ir.codec.Out.new()
+    o.open_object()
+    o.key("id")
+    o.raw(id)
+    o.key("ok")
+    o.bool(true)
+    o.key("files")
+    o.open_array()
+    for f in files {
+        o.open_object()
+        o.key("path")
+        o.str(f.path.replace(".json", ""))
+        o.key("content")
+        o.str(spaced(f.text))
+        o.close_object()
+    }
+    o.close_array()
+    o.close_object()
+    o.finish()
+}
+
+// One file of a tree --------------------------------------------------------------------------
+
+priv fn decode_manifest(input: str) -> Decoded fails { morphir_ir.Refusal } {
+    let doc = morphir_ir.codec.open(input, 1000)?
+    let r = morphir_ir.codec.Reader.new()
+    let manifest = morphir_ir.tree.read_manifest(mut r, doc.root(), morphir_ir.SupportTable.from_version_3())?
+    let o = morphir_ir.codec.Out.new()
+    morphir_ir.tree.write_manifest(mut o, manifest)?
+    Decoded { kind: "DistributionManifestFile", json: o.finish(), warnings: r.warnings.clone() }
+}
+
+/// The file does not say which package it is from, so this reads it as a file of the own package.
+priv fn decode_module(input: str, version: str) -> Decoded fails { morphir_ir.Refusal } {
+    let doc = morphir_ir.codec.open(input, 1000)?
+    let r = morphir_ir.codec.Reader.new()
+    let o = morphir_ir.codec.Out.new()
+    if version == "3" {
+        copy_module<morphir_ir.classic.DefinitionEntry<morphir_ir.classic.TypeDefinition>, morphir_ir.classic.DefinitionEntry<morphir_ir.classic.ValueDefinition>>(mut r, doc.root(), morphir_ir.tree.CLASSIC, mut o)?
+    } else {
+        copy_module<morphir_ir.v4.DefinitionEntry<morphir_ir.v4.TypeDefinition>, morphir_ir.v4.DefinitionEntry<morphir_ir.v4.ValueDefinition>>(mut r, doc.root(), morphir_ir.FormatVersion { major: 4 }, mut o)?
+    }
+    Decoded { kind: "ModuleManifestFile", json: o.finish(), warnings: r.warnings.clone() }
+}
+
+priv fn copy_module<T: morphir_ir.tree.Entry, V: morphir_ir.tree.Entry>(mut r: morphir_ir.codec.Reader, root: std.json.DocNode, version: morphir_ir.FormatVersion, mut o: morphir_ir.codec.Out) fails { morphir_ir.Refusal } {
+    let module: morphir_ir.tree.ModuleFile<T, V> = morphir_ir.tree.read_module_file(mut r, root, version, .Definition)?
+    morphir_ir.tree.write_module_file(mut o, version, module)?
+}

@@ -11,7 +11,8 @@ priv fn access_of(r: morphir_ir.codec.Reader, text: str) -> morphir_ir.Access fa
     }
 }
 
-priv fn read_access(r: morphir_ir.codec.Reader, n: std.json.DocNode) -> morphir_ir.Access fails { morphir_ir.Refusal } {
+/// Reads the access of a module or an entry, in each spelling that version 4 permits.
+pub fn read_access(r: morphir_ir.codec.Reader, n: std.json.DocNode) -> morphir_ir.Access fails { morphir_ir.Refusal } {
     access_of(r, r.text(n)?)?
 }
 

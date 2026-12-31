@@ -48,6 +48,10 @@ pub fn Spelling.of(v: Version) -> Spelling {
     }
 }
 
+/// The spelling of a version in a Library or in the files of a document tree, where each value has
+/// its type.
+pub fn Spelling.typed_of(v: Version) -> Spelling { Spelling { typed: true, ..Spelling.of(v) } }
+
 /// `if_then_else` gives `IfThenElse`. Other text gives the empty text.
 priv fn pascal(snake: str) -> str {
     let out: str = ""

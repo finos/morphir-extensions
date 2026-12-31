@@ -1,0 +1,9 @@
+/// `morphir_ir_fs`: document trees of `morphir_ir` in directories. The only package of the binding
+/// that uses the file system; the caller gives the access to it.
+Package {
+    name: "morphir_ir_fs"
+    src: "."
+    caps: []
+    test_caps: [.Fs, .Env]
+    deps: [ Dep { name: "morphir_ir" } ]
+}

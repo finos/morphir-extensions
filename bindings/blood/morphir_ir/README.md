@@ -1,14 +1,14 @@
 # morphir_ir
 
-Reads, builds, converts and writes Morphir IR files in Blood.
+Reads, builds, converts and writes Morphir IR files and document trees in Blood.
 
-| IR version | Read | Write | Model |
+| IR version | One file | Document tree | Model |
 | --- | --- | --- | --- |
-| 1, 2, 3.0, 3.1 | yes | yes | `morphir_ir.classic` |
+| 1, 2 | yes | IR has none | `morphir_ir.classic` |
+| 3.0, 3.1 | yes | yes, as 3.1 | `morphir_ir.classic` |
 | 4.0 | yes | yes | `morphir_ir.v4` |
 
-The library reads JSON files with one distribution. YAML, Ion and document trees are not
-supported.
+The library reads and writes JSON. YAML and Ion are not supported.
 
 ## Install
 
@@ -49,6 +49,39 @@ other Morphir tools, for example `invalid_type`. A `Warning` has the same three 
 comes back with the result.
 
 Children of a node are in a `Box`. Read them with `.view()`: `.get()` copies the whole subtree.
+
+## Document trees
+
+A document tree is a directory with one file for each type and value. The library reads and writes
+the files as values:
+
+```blood
+let files = morphir_ir.write_tree(file, morphir_ir.TreeOptions {})?
+for f in files { report(f.path, f.text) }
+
+let result = morphir_ir.read_tree_files(files, morphir_ir.ReadOptions {})?
+```
+
+For a directory, use [`morphir_ir_fs`](../morphir_ir_fs/README.md). For another place, such as an
+archive, write a layer for the service `TreeSource` and call `read_tree`. The service has only two
+functions: one gives the paths and one reads a file. Thus the reader cannot change something.
+
+- **Version.** A tree of version 3 has the version `"3.1.0"` in each file, and its Library comes back as
+  version 3. Versions 1 and 2 have no trees: convert the file first.
+- **Order.** The modules come back in the sorted order of their directories, because a directory has no
+  order. Types, values and constructors keep their order.
+- **Problems.** A `TreeRefusal` has the first problem of each file. The path is the file without its
+  extension, `#` and the JSON Pointer: `pkg/acme/orders/domain/order.type#/def`.
+- **Files.** The reader refuses a missing file, and a JSON or YAML file under `pkg/` or `deps/` that no
+  module lists.
+- **Names.** A tree of version 3 refuses a name such as `S3` with `invalid_name`, because its words `s`,
+  `3` are the name `s-3`. `morphir_ir.v4` permits it.
+- **Long paths.** `TreeOptions.path_budget` is the maximum number of characters in a path, 4000 if you give none. A
+  longer name gets a short file name with a hash. Use 200 for a tree that must also work on Windows.
+- **Package version.** The `version` of a version 4 manifest is `package_version` in the model. One file has no
+  place for it, so `write` refuses until you remove it.
+- **Annotations.** `write_tree` refuses a version 4 module specification with annotations, because the
+  file of a module has no place for them.
 
 ## Convert
 
@@ -96,16 +129,21 @@ can therefore need a higher limit after a conversion.
 
 The library passes each case of the
 [Morphir Compatibility Kit](https://github.com/finos/morphir/tree/main/spec/ir/mck) that it
-claims: IR versions 3.0, 3.1 and 4.0, JSON, one file.
+claims: IR versions 3.0, 3.1 and 4.0, JSON, one file and document trees.
 
 | Kit in finos/morphir CLI 0.4.0-beta.12 (`d3154e9b`) | Checks |
 | --- | --- |
-| Pass | 688 |
+| Pass | 708 |
 | Fail | 0 |
-| Skipped: YAML | 286 |
+| Skipped: YAML | 292 |
+| Skipped: document trees in YAML | 68 |
 | Skipped: Ion | 78 |
-| Skipped: document trees and their files | 94 |
 | Skipped: pending in the kit | 4 |
+
+Only 20 of these checks use document trees, because the kit has most of its trees in YAML. For the
+other rules the evidence is tests: the YAML trees of the kit written again as JSON, and the published
+trees `acme-orders` of finos/morphir. We also compared all samples and a model with 823 files with
+the .NET CLI 0.5.0-alpha.7 by hand, in both directions.
 
 The kit has no cases for versions 1 and 2. For these versions the library follows the source of
 morphir-elm, and the tests use files that morphir-elm wrote. No tool writes these versions today,

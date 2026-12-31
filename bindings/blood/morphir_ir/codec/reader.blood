@@ -13,6 +13,14 @@ pub struct Reader {
 
 pub fn Reader.new() -> Reader { Reader { path: std.bytes.Bytes.new(), warnings: [] } }
 
+/// A reader for one file of a document tree. Each location starts with the path of the file and `#`.
+pub fn Reader.for_file(file: str) -> Reader {
+    let path = std.bytes.Bytes.new()
+    path.push_str(file)
+    path.push_byte('#')
+    Reader { path, warnings: [] }
+}
+
 /// Goes to a member of the current object. Give the result to [[Reader.leave]].
 pub fn Reader.enter(mut r: Reader, key: str) -> u64 {
     let mark = r.path.len()
@@ -37,7 +45,7 @@ pub fn Reader.enter_item(mut r: Reader, index: u64) -> u64 {
 /// Goes back to the location before the matching `enter` or `enter_item`.
 pub fn Reader.leave(mut r: Reader, mark: u64) { r.path.truncate(mark) }
 
-/// The JSON Pointer of the current location.
+/// The JSON Pointer of the current location, after the file for a reader of a document tree.
 pub fn Reader.location(r: Reader) -> str { r.path.to_str() ?? "" }
 
 /// A refusal at the current location.
