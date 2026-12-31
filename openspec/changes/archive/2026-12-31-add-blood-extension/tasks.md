@@ -92,7 +92,7 @@ Bead `morphir-k4gf` (label `repo:morphir-extensions`).
 - [x] 7.3 Add `bindings/blood/extensions.toml` and let the release scripts read both lists
   (REL-1), planned through the build-master skill; verify with the script tests, a wrong
   version, a short id in both lists, and no change for the Rust extensions.
-- [ ] 7.4 Let the release workflow build and test a Blood extension; verify with `actionlint` and,
+- [x] 7.4 Let the release workflow build and test a Blood extension; verify with `actionlint` and,
   after the merge, a dry run of `extension/blood/v0.1.0`.
 - [x] 7.5 Build a local bundle and run `qualify:moonbit` on it by hand; verify that describe and
   generate pass, and put the record in the pull request.
