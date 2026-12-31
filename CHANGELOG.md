@@ -41,6 +41,8 @@ Each extension has its own version and release tag `extension/<short-id>/v<versi
   `.agents/skills/`. On Windows, clone with `core.symlinks` set to `true` to get
   the links. mise resolves tool releases through the GitHub API
   (`use_versions_host = false`).
+- Archive the OpenSpec change `add-blood-local-date`; its rules for dates are now in
+  `openspec/specs/blood-code-generation`.
 - Archive the OpenSpec change `add-blood-extension`; its specs `blood-extension` and
   `blood-code-generation`, and its rule for the release tag of a Blood extension, are now in
   `openspec/specs/`.
