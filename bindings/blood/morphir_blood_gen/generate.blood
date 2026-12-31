@@ -2,7 +2,7 @@
 namespace morphir_blood_gen
 
 /// The Blood version that the output is tested with.
-priv const TOOLCHAIN: str = "0.0.27"
+const TOOLCHAIN: str = "0.0.27"
 
 /// One run: what the generator knows of the Library, and the problems that it found. An error is
 /// the only kind of diagnostic here.
@@ -14,7 +14,8 @@ struct Generator {
     /// The custom types by their full Morphir name.
     customs: Map<str, Custom>
     shapes: Shapes
-    /// The Blood names of the types that a different namespace uses.
+    callees: Callees
+    /// The Blood names of the types and functions that a different namespace uses.
     used_outside: Set<str>
 }
 
@@ -26,6 +27,7 @@ fn Generator.new(package: morphir_ir.Path) -> Generator {
         records: Records.new()
         customs: Map.new()
         shapes: Shapes.new()
+        callees: Callees.new()
         used_outside: Set.new()
     }
 }
@@ -52,7 +54,7 @@ pub fn from_file(file: morphir_ir.File) -> Outcome {
     with_warnings(result.warnings, outcome)
 }
 
-priv fn from_library(package: morphir_ir.Path, modules: Vec<morphir_ir.v4.ModuleDefinition>) -> Outcome {
+fn from_library(package: morphir_ir.Path, modules: Vec<morphir_ir.v4.ModuleDefinition>) -> Outcome {
     let g = Generator.new(package)
     let files = g.workspace(modules)
     if !g.diagnostics.is_empty() { files = [] }
@@ -114,7 +116,8 @@ priv fn Generator.workspace(mut g: Generator, modules: Vec<morphir_ir.v4.ModuleD
     g.check_names(g.package.text(), "modules", names)
     g.add_types(modules)
     g.add_shapes(modules)
-    // The visibility of a type is known only when all modules are complete.
+    g.add_callees(modules)
+    // The visibility of an item is known only when all modules are complete.
     let parts: Vec<ModuleCode> = []
     for module in modules { parts.push(g.module(module)) }
     let files: Vec<SourceFile> = [
@@ -137,7 +140,7 @@ priv fn package_text(origin: str, package: str) -> str {
 /// The parts of a module file.
 struct ModuleCode {
     header: str
-    types: Vec<TypeCode>
+    items: Vec<ItemCode>
 }
 
 priv fn Generator.module(mut g: Generator, module: morphir_ir.v4.ModuleDefinition) -> ModuleCode {
@@ -155,7 +158,7 @@ priv fn Generator.module(mut g: Generator, module: morphir_ir.v4.ModuleDefinitio
         hidden.push(type_name(entry.name))
     }
     g.check_names(origin, "types", names)
-    let types: Vec<TypeCode> = []
+    let items: Vec<ItemCode> = []
     for entry in module.types {
         let code = g.type_definition(entry, Origin {
             definition: g.definition(module, entry.name)
@@ -163,23 +166,32 @@ priv fn Generator.module(mut g: Generator, module: morphir_ir.v4.ModuleDefinitio
             is_private: entry.access == .Private
             scope: Scope { namespace_name: home.clone(), hidden: hidden.clone() }
         })
-        if code is .Some(found) { types.push(found) }
+        if code is .Some(found) { items.push(found) }
     }
+    let value_names: Vec<(str, str)> = []
+    for entry in module.values { value_names.push((entry.name.text(), value_name(entry.name))) }
+    g.check_names(origin, "values", value_names)
     for entry in module.values {
-        g.problem("unsupported_value", g.definition(module, entry.name), "is a value; this version generates only types")
+        let code = g.value_definition(entry, Origin {
+            definition: g.definition(module, entry.name)
+            path: "$home.${value_name(entry.name)}"
+            is_private: entry.access == .Private
+            scope: Scope { namespace_name: home.clone(), hidden: hidden.clone() }
+        })
+        if code is .Some(found) { items.push(found) }
     }
-    ModuleCode { header, types }
+    ModuleCode { header, items }
 }
 
 priv fn Generator.module_text(g: Generator, module: ModuleCode) -> str {
     let out = module.header.clone()
-    for tpe in module.types {
-        out.push("\n${tpe.before}")
-        if tpe.after.is_empty() { continue }
-        let outside = g.used_outside.contains(tpe.path)
-        if tpe.is_private && outside { out.push("// Private in Morphir. A different part of the output uses it.\n") }
-        out.push(tpe.derive)
-        out.push("${if tpe.is_private && !outside { "priv" } else { "pub" }} ${tpe.after}")
+    for item in module.items {
+        out.push("\n${item.before}")
+        if item.after.is_empty() { continue }
+        let outside = g.used_outside.contains(item.path)
+        if item.is_private && outside { out.push("// Private in Morphir. A different part of the output uses it.\n") }
+        out.push(item.derive)
+        out.push("${if item.is_private && !outside { "priv" } else { "pub" }} ${item.after}")
     }
     out
 }

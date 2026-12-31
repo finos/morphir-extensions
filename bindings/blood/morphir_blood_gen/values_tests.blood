@@ -1,0 +1,233 @@
+namespace morphir_blood_gen
+
+// The JSON of values and patterns.
+priv fn int(n: str) -> str { "{\"Literal\":{\"literal\":{\"IntegerLiteral\":$n}}}" }
+priv fn text_json(text: str) -> str { "{\"Literal\":{\"literal\":{\"StringLiteral\":\"$text\"}}}" }
+priv fn named(name: str) -> str { "{\"Variable\":{\"name\":\"$name\"}}" }
+priv fn apply(function: str, args: [str]) -> str {
+    let out: str = function.clone()
+    for arg in args { out = "{\"Apply\":{\"function\":$out,\"argument\":$arg}}" }
+    out
+}
+priv fn call(name: str, args: [str]) -> str { apply("{\"Reference\":{\"fqname\":\"$name\"}}", args) }
+priv fn basics(name: str, args: [str]) -> str { call("morphir/SDK:basics#$name", args) }
+priv fn construct(name: str, args: [str]) -> str { apply("{\"Constructor\":{\"fqname\":\"$name\"}}", args) }
+priv fn list_json(items: str) -> str { "{\"List\":{\"items\":[$items]}}" }
+priv fn field(target: str, name: str) -> str { "{\"Field\":{\"target\":$target,\"name\":\"$name\"}}" }
+priv fn if_json(condition: str, first: str, second: str) -> str { "{\"IfThenElse\":{\"condition\":$condition,\"then\":$first,\"else\":$second}}" }
+priv fn let_json(name: str, value: str, body: str) -> str {
+    "{\"LetDefinition\":{\"name\":\"$name\",\"definition\":{\"ExpressionBody\":{\"inputTypes\":{},\"outputType\":$INT,\"body\":$value}},\"in\":$body}}"
+}
+priv fn match_json(value: str, cases: [(str, str)]) -> str {
+    let out: Vec<str> = []
+    for case in cases { out.push("{\"pattern\":${case.0},\"body\":${case.1}}") }
+    "{\"PatternMatch\":{\"value\":$value,\"cases\":[${std.text.join(out, ",")}]}}"
+}
+const ANY: str = "{\"WildcardPattern\":{}}"
+const EMPTY: str = "{\"EmptyListPattern\":{}}"
+priv fn name_pattern(name: str) -> str { "{\"AsPattern\":{\"pattern\":$ANY,\"name\":\"$name\"}}" }
+priv fn head_tail(head: str, tail: str) -> str { "{\"HeadTailPattern\":{\"head\":$head,\"tail\":$tail}}" }
+priv fn literal_pattern(literal: str) -> str { "{\"LiteralPattern\":{\"literal\":{$literal}}}" }
+priv fn constructor_pattern(name: str, args: str) -> str { "{\"ConstructorPattern\":{\"fqname\":\"$name\",\"patterns\":[$args]}}" }
+
+const FLOAT: str = "\"morphir/SDK:basics#float\""
+const BOOL: str = "\"morphir/SDK:basics#bool\""
+const STRING: str = "\"morphir/SDK:string#string\""
+
+/// A module `m` with some types and the values in `values`.
+priv fn generate_values(values: str) -> Outcome {
+    let point = alias_json("point", "", record_json("\"x\":$INT,\"y\":$FLOAT"))
+    let shape = custom_json("shape", "", "\"dot\":[],\"pair\":[[\"both\",{\"Tuple\":{\"elements\":[\"acme/orders:m#shape\",$INT]}}]]")
+    generate_modules("\"m\":{\"Public\":{\"types\":{$point,$shape},\"values\":{$values}}}")
+}
+
+priv fn value_json(name: str, inputs: str, output: str, body: str) -> str {
+    "\"$name\":{\"Public\":{\"ExpressionBody\":{\"inputTypes\":{$inputs},\"outputType\":$output,\"body\":$body}}}"
+}
+
+/// The code of the function `f`, or its problems.
+priv fn value_code(inputs: str, output: str, body: str) -> str {
+    let outcome = generate_values(value_json("f", inputs, output, body))
+    if !outcome.succeeded() { return problems(outcome) }
+    for file in outcome.files {
+        if file.path == "acme_orders/m.blood" { return file.text[file.text.find("pub fn f(") ?? 0..].clone() }
+    }
+    "no file"
+}
+
+test "the sample gives the same code with and without type attributes" {
+    provide { std.sys.Host } {
+        // The tests in `samples/values/tests` call the generated code.
+        let model = std.sys.Fs.read_text("samples/values/model.json")?
+        assert problems(from_json(model)) == ""
+        assert !model.contains("inferredType")
+        let typed = model.replace("{\"Variable\":{\"name\":\"tree\"}}", "{\"Variable\":{\"attributes\":{\"inferredType\":{\"Reference\":[\"acme/orders:values#tree\",\"other\"]}},\"name\":\"tree\"}}")
+        assert typed != model
+        assert from_json(typed) == from_json(model)
+    }
+}
+
+test "the type of a literal comes from its place" {
+    assert value_code("", FLOAT, int("3")) == "pub fn f() -> f64 {\n    3.0\n}\n"
+    assert value_code("\"p\":\"acme/orders:m#point\"", BOOL, basics("less-than", [int("3"), field(named("p"), "y")])) == "pub fn f(p: acme_orders.m.Point) -> bool {\n    3.0 < p.y\n}\n"
+    // A generic function does not show a type.
+    assert value_code("", FLOAT, call("morphir/SDK:maybe#with-default", [int("3"), construct("morphir/SDK:maybe#nothing", [])])).contains("morphir_sdk.maybe.with_default(3.0f64, Option<f64>.None)")
+}
+
+test "a field of a record whose type is not known" {
+    let body = match_json(list_json(""), [(head_tail(name_pattern("r"), ANY), field(named("r"), "x")), (ANY, int("1"))])
+    assert value_code("", INT, body) == "type_unknown: m#f uses the field `x` of a record whose type is not known; add a type attribute"
+    let typed = body.replace("{\"List\":{", "{\"List\":{\"attributes\":{\"inferredType\":{\"Reference\":[\"morphir/SDK:list#list\",\"acme/orders:m#point\"]}},")
+    assert value_code("", INT, typed).contains("let r: acme_orders.m.Point = part_[0]")
+}
+
+test "types that do not agree" {
+    assert value_code("", INT, text_json("a")) == "type_unknown: m#f has two types for its result: string#string and basics#int"
+    assert value_code("", INT, if_json(int("1"), int("1"), int("2"))) == "type_unknown: m#f has two types for the condition of an `if`: a number and basics#bool"
+    assert value_code("\"p\":\"acme/orders:m#point\"", INT, field(named("p"), "z")) == "type_unknown: m#f uses the field `z` of a record with the fields x, y"
+    assert value_code("\"p\":$INT", INT, field(named("p"), "z")) == "type_unknown: m#f uses the field `z` of basics#int, which is not a record"
+}
+
+test "a type that nothing says" {
+    assert value_code("", INT, call("morphir/SDK:list#length", [list_json("")])).contains("morphir_sdk.list.length(Vec<()>.new())")
+    assert value_code("", INT, call("morphir/SDK:list#length", [list_json("${int("1")},${int("2")}")])).contains("morphir_sdk.list.length([1i64, 2].to_vec())")
+}
+
+test "brackets keep the order of operations" {
+    let input: str = "\"a\":$INT"
+    let subtract_right = basics("subtract", [named("a"), basics("subtract", [named("a"), int("1")])])
+    assert value_code(input, INT, subtract_right).contains("    a - (a - 1)\n")
+    assert value_code(input, INT, basics("subtract", [basics("subtract", [named("a"), named("a")]), int("1")])).contains("    a - a - 1\n")
+    assert value_code(input, INT, basics("multiply", [basics("add", [named("a"), named("a")]), basics("negate", [int("-1")])])).contains("    (a + a) * -(-1)\n")
+    assert value_code(input, BOOL, basics("not", [basics("equal", [named("a"), int("1")])])).contains("    !(a == 1)\n")
+    // Blood reads `(a < b, c > (d))` as a name with type arguments.
+    let pair = "{\"Tuple\":{\"elements\":[${basics("less-than", [named("a"), named("a")])},${basics("greater-than", [named("a"), named("a")])}]}}"
+    assert value_code(input, "{\"Tuple\":{\"elements\":[$BOOL,$BOOL]}}", pair).contains("    ((a < a), a > a)\n")
+}
+
+test "names that hide other names" {
+    let input: str = "\"std\":$INT,\"morphir-sdk\":$INT,\"acme-orders\":$INT"
+    assert value_code(input, INT, named("std")) == "pub fn f(std_: i64, morphir_sdk_: i64, acme_orders_: i64) -> i64 {\n    std_\n}\n"
+    let inner = let_json("a", basics("add", [named("a"), int("1")]), named("a"))
+    assert value_code("\"a\":$INT", INT, inner) == "pub fn f(a: i64) -> i64 {\n    let a_: i64 = a + 1\n    a_\n}\n"
+    assert value_code("\"in-USD\":$INT", INT, let_json("in-usd", int("1"), int("2"))) == "name_collision: m#f has the local names `in-USD` and `in-usd`, which both become `in_usd`"
+    assert problems(generate_values("${value_json("in-USD", "", INT, int("1"))},${value_json("in-usd", "", INT, int("1"))}")) == "name_collision: m has the values `in-USD` and `in-usd`, which both become `in_usd`"
+}
+
+test "a lambda with its argument" {
+    let lambda = "{\"Lambda\":{\"pattern\":${name_pattern("b")},\"body\":${basics("add", [named("b"), named("b")])}}}"
+    assert value_code("\"a\":$INT", INT, apply(lambda, [named("a")])) == "pub fn f(a: i64) -> i64 {\n    let b: i64 = a\n    b + b\n}\n"
+}
+
+test "a private function is priv until another module uses it" {
+    let secret = value_json("secret", "", INT, int("1")).replace("Public", "Private")
+    let module = "\"m\":{\"Public\":{\"types\":{},\"values\":{$secret}}}"
+    let user = "\"n\":{\"Public\":{\"types\":{},\"values\":{${value_json("f", "", INT, call("acme/orders:m#secret", []))}}}}"
+    let is_priv = false
+    for file in generate_modules(module).files { is_priv = is_priv || file.text.contains("priv fn secret()") }
+    assert is_priv
+    let is_pub = false
+    for file in generate_modules("$module,$user").files { is_pub = is_pub || file.text.contains("// Private in Morphir. A different part of the output uses it.\npub fn secret()") }
+    assert is_pub
+}
+
+test "a case that no value can reach is not in the output" {
+    let cases = [(name_pattern("a"), int("1")), (literal_pattern("\"IntegerLiteral\":3"), int("2"))]
+    assert value_code("\"n\":$INT", INT, match_json(named("n"), cases)) == "pub fn f(n: i64) -> i64 {\n    match n {\n        _ => 1\n    }\n}\n"
+}
+
+test "a match without a case for each value stops the program" {
+    let cases = [(literal_pattern("\"BoolLiteral\":true"), int("1"))]
+    assert value_code("\"b\":$BOOL", INT, match_json(named("b"), cases)).contains("        true => 1\n        _ => morphir_sdk.basics.stop(\"no case fits\")\n")
+    let both = [(literal_pattern("\"BoolLiteral\":true"), int("1")), (literal_pattern("\"BoolLiteral\":false"), int("2"))]
+    assert !value_code("\"b\":$BOOL", INT, match_json(named("b"), both)).contains("stop")
+    // Blood does not know that these two patterns fit each list.
+    let lists = [(EMPTY, int("0")), (head_tail(name_pattern("h"), ANY), named("h"))]
+    let input: str = "\"l\":$INT_LIST"
+    assert value_code(input, INT, match_json(named("l"), lists)) == "pub fn f(l: Vec<i64>) -> i64 {\n    match l {\n        part_ if part_.len() == 0 => 0\n        part_ if part_.len() >= 1 => {\n            let h: i64 = part_[0]\n            h\n        }\n        _ => morphir_sdk.basics.stop(\"no case fits\")\n    }\n}\n"
+}
+
+test "a pattern for a Float or for the content of a Box is a condition" {
+    let number = [(literal_pattern("\"IntegerLiteral\":2"), int("1")), (ANY, int("0"))]
+    assert value_code("\"x\":$FLOAT", INT, match_json(named("x"), number)).contains("        part_ if part_ == 2.0 => 1\n        _ => 0\n")
+    let inner = "{\"TuplePattern\":{\"patterns\":[${constructor_pattern("acme/orders:m#dot", "")},${name_pattern("n")}]}}"
+    let shapes = [(constructor_pattern("acme/orders:m#pair", inner), named("n")), (ANY, int("0"))]
+    assert value_code("\"s\":\"acme/orders:m#shape\"", INT, match_json(named("s"), shapes)).contains("        .Pair(part_) if part_.view().0 is .Dot => {\n            let n: i64 = part_.view().1\n            n\n        }\n        _ => 0\n")
+}
+
+test "two names for the content of a Box" {
+    let inner = "{\"AsPattern\":{\"pattern\":${name_pattern("a")},\"name\":\"b\"}}"
+    let result = basics("add", [call("morphir/SDK:tuple#second", [named("a")]), call("morphir/SDK:tuple#second", [named("b")])])
+    let shapes = [(constructor_pattern("acme/orders:m#pair", inner), result), (ANY, int("0"))]
+    let text = value_code("\"s\":\"acme/orders:m#shape\"", INT, match_json(named("s"), shapes))
+    assert text.contains("        .Pair(b) => {\n            let a: (acme_orders.m.Shape, i64) = b.get()\n            morphir_sdk.tuple.second(a) + morphir_sdk.tuple.second(b.view())\n        }\n")
+}
+
+test "two constructors with one name" {
+    let types = "${custom_json("a", "", "\"same\":[]")},${custom_json("b", "", "\"same\":[]")}"
+    let value = value_json("f", "", "\"acme/orders:m#a\"", construct("acme/orders:m#same", []))
+    assert problems(generate_modules("\"m\":{\"Public\":{\"types\":{$types},\"values\":{}}}")) == ""
+    assert problems(generate_modules("\"m\":{\"Public\":{\"types\":{$types},\"values\":{$value}}}")).starts_with("name_collision: m#f uses the constructor `m#same`")
+}
+
+test "a constructor with a Box" {
+    let shape = construct("acme/orders:m#pair", ["{\"Tuple\":{\"elements\":[${construct("acme/orders:m#dot", [])},${int("2")}]}}"])
+    assert value_code("", "\"acme/orders:m#shape\"", shape).contains("acme_orders.m.Shape.Pair(Box.new((acme_orders.m.Shape.Dot, 2i64)))")
+}
+
+test "each value that cannot become Blood code is refused" {
+    let cases: Vec<(str, str)> = [
+        (int("9223372036854775808"), "number_out_of_range: m#f has the number 9223372036854775808, which is outside the range of `i64`")
+        (match_json(int("1"), [(literal_pattern("\"IntegerLiteral\":-9223372036854775809"), int("1"))]), "number_out_of_range: m#f has the number -9223372036854775809, which is outside the range of `i64`")
+        (call("acme/other:a#b", [int("1")]), "unsupported_dependency: m#f uses `acme/other:a#b`, which is in another package")
+        (construct("acme/other:a#b", []), "unsupported_dependency: m#f uses the constructor `acme/other:a#b`, which is in another package")
+        (call("morphir/SDK:local-date#add-days", [int("1")]), "unsupported_sdk_function: m#f uses `morphir/SDK:local-date#add-days`, which `morphir_sdk` does not have")
+        (call("acme/orders:m#nothing", []), "unsupported_value: m#f uses `m#nothing`, which the Library does not have")
+        (named("x"), "unsupported_value: m#f uses the name `x`, which has no definition")
+        ("{\"Literal\":{\"literal\":{\"DecimalLiteral\":\"1.5\"}}}", "unsupported_value: m#f has a decimal literal; `morphir_sdk` does not have decimal numbers yet")
+        ("{\"Literal\":{\"literal\":{\"DocumentLiteral\":{}}}}", "unsupported_value: m#f has a document literal, which has no Blood type")
+        (basics("negate", []), "unsupported_value: m#f uses `morphir/SDK:basics#negate` with 0 of 1 arguments as a function value; this version supports only calls with all arguments")
+    ]
+    for case in cases { assert value_code("", INT, case.0) == case.1 }
+    assert value_code("", INT, int("9223372036854775807")).contains("    9223372036854775807\n")
+    assert value_code("", INT, int("-9223372036854775808")).contains("    -9223372036854775808\n")
+}
+
+test "a body that is not a Morphir expression is refused" {
+    let types: str = "\"inputTypes\":{},\"outputType\":$INT"
+    let cases: Vec<(str, str)> = [
+        ("\"NativeBody\":{$types,\"nativeInfo\":{\"hint\":{\"Arithmetic\":{}}}}", "is a native function, which has no Morphir expression")
+        ("\"ExternalBody\":{$types,\"externals\":[{\"targetPlatform\":\"erlang\",\"externalName\":\"a:b\"}]}", "is an external function, which has no Morphir expression")
+    ]
+    for case in cases { assert problems(generate_values("\"f\":{\"Public\":{${case.0}}}")) == "unsupported_value: m#f ${case.1}" }
+}
+
+test "an incomplete definition and a hole are refused" {
+    let reason = morphir_ir.v4.HoleReason.TypeMismatch { expected: "a", found: "b" }
+    let hole = morphir_ir.v4.Value { node: .Hole { reason, expected: .None } }
+    let tpe = sdk_type("morphir/SDK:basics#int")
+    let entry = morphir_ir.v4.DefinitionEntry<morphir_ir.v4.ValueDefinition> {
+        name: morphir_ir.Name.parse("f")?
+        value: morphir_ir.v4.ValueDefinition { inputs: [], body: .Expression { output: tpe.clone(), body: hole } }
+    }
+    let other = entry.clone()
+    other.name = morphir_ir.Name.parse("g")?
+    other.value.body = .Incomplete { output: .Some(tpe), incompleteness: .Draft, partial: .None }
+    let module = morphir_ir.v4.ModuleDefinition { name: morphir_ir.Path.parse("m")?, types: [], values: [entry, other] }
+    let outcome = from_library(morphir_ir.Path.parse("acme/orders")?, [module])
+    assert problems(outcome) == "unsupported_value: m#f has a hole, which is a part that is not written yet\nunsupported_value: m#g is not complete"
+}
+
+test "an expression with too many levels for Blood" {
+    let sum = int("1")
+    for _ in 0..80 { sum = basics("subtract", [int("1"), sum]) }
+    assert value_code("", INT, sum).starts_with("pub fn f()")
+    for _ in 0..20 { sum = basics("subtract", [int("1"), sum]) }
+    assert value_code("", INT, sum) == "unsupported_value: m#f has a problem in its code: the expression has too many levels for Blood 0.0.27; divide the definition"
+}
+
+test "texts and characters in quotes" {
+    assert quoted("a\"b\\c$$d\n\t\u{1}\u{202e}é😀") == "\"a\\\"b\\\\c$$$$d\\n\\t\\u{1}\\u{202e}é😀\""
+    assert quoted_char(std.text.Char('\'')) == "'\\''"
+    assert quoted_char(std.text.Char('é')) == "'é'"
+}

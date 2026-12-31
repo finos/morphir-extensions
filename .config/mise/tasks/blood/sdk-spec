@@ -168,7 +168,7 @@ async function main() {
   if (spec.includes('"#')) throw new Error('a raw text in Blood cannot contain "#');
   const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
   writeFileSync(
-    join(root, "bindings", "blood", "morphir_blood_gen", "sdk_spec.blood"),
+    join(root, "bindings", "blood", "morphir_blood_gen", "sdk_functions.blood"),
     `// Written by \`mise run blood:sdk-spec\`. Do not edit.
 /// The types and functions of the Morphir SDK, from \`Morphir.IR.SDK\` in finos/morphir-elm at commit
 /// ${COMMIT}, as a Morphir IR version 4 file.
@@ -179,7 +179,7 @@ priv const SDK_SPEC: str = r#"${spec}"#
 fn sdk_spec_text() -> str { SDK_SPEC }
 `,
   );
-  console.log(`morphir_blood_gen/sdk_spec.blood: ${MODULES.length} modules, ${functions} functions`);
+  console.log(`morphir_blood_gen/sdk_functions.blood: ${MODULES.length} modules, ${functions} functions`);
 }
 
 main().catch((error) => {

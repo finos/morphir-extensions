@@ -1,0 +1,237 @@
+/// Blood code for patterns. Blood has no patterns for lists, for the content of a `Box` and for a
+/// `Float`. Such a part becomes a name in the pattern, a condition after `if`, and names at the start
+/// of the result.
+namespace morphir_blood_gen
+
+/// A part of a pattern that Blood cannot have in a pattern, and the code for its value.
+struct Later {
+    place: Code
+    pattern: u64
+}
+
+struct PatternCode {
+    text: str
+    /// The part of the pattern that Blood sees.
+    form: Form
+}
+
+/// What comes before the result of a case.
+enum Step {
+    Let { text: str }
+    /// A second match for the names in a part. `is_complete` is false when Blood needs one more case.
+    Match { place: str, pattern: str, is_complete: bool }
+}
+
+/// The code for a place that is read but not moved.
+fn Code.read(c: Code) -> str { if c.is_boxed { "${c.text}.view()" } else { c.text.clone() } }
+
+/// A part of a place, for example `x.0`.
+fn Code.part(c: Code, part: str) -> Code { Code { text: "${c.read()}$part", level: ATOM, is_place: true } }
+
+priv fn opaque(text: str) -> PatternCode { PatternCode { text: text.clone(), form: .Any } }
+
+/// The Blood pattern. The parts that Blood cannot have go to `later`.
+fn Generator.pattern_code(mut g: Generator, mut b: Body, pattern: u64, mut later: Vec<Later>) -> PatternCode {
+    let tree = b.patterns[pattern].clone()
+    match tree.node {
+        .Any => opaque("_")
+        .Unit => PatternCode { text: "()", form: .Tag { name: "()", count: 1, parts: [] } }
+        .Name { local, pattern: inner } => {
+            if b.is_idle(pattern) { return opaque("_") }
+            let name = b.locals[local].text.clone()
+            if !b.is_idle(inner) { later.push(Later { place: atom(name), pattern: inner }) }
+            opaque(name)
+        }
+        .Tuple { elements } => {
+            let texts: Vec<str> = []
+            let parts: Vec<Form> = []
+            for element in elements {
+                let part = g.pattern_code(mut b, element, mut later)
+                texts.push(part.text.clone())
+                parts.push(part.form.clone())
+            }
+            PatternCode { text: "(${std.text.join(texts, ", ")})", form: .Tag { name: "()", count: 1, parts } }
+        }
+        .Constructor { key, args } => {
+            let constructor = g.callees.constructors.get_cloned(key) ?? return opaque("_")
+            let .Variant { name, boxed, count } = constructor.form else { return opaque("_") }
+            if args.is_empty() { return PatternCode { text: ".$name", form: .Tag { name, count, parts: [] } } }
+            let texts: Vec<str> = []
+            let parts: Vec<Form> = []
+            for i in 0..args.len() {
+                let part = if boxed[i] { g.boxed_pattern(mut b, args[i], mut later) } else { g.pattern_code(mut b, args[i], mut later) }
+                texts.push(part.text.clone())
+                parts.push(part.form.clone())
+            }
+            PatternCode { text: ".$name(${std.text.join(texts, ", ")})", form: .Tag { name, count, parts } }
+        }
+        .Literal { literal } => {
+            let is_int = b.terms.is_named(tree.tpe, "morphir/SDK:basics#int")
+            match literal {
+                .Bool { value } => PatternCode { text: "$value", form: .Tag { name: "$value", count: 2, parts: [] } }
+                .Text { value } => PatternCode { text: quoted(value), form: .Tag { name: value.clone(), count: 0, parts: [] } }
+                .Char { value } => PatternCode { text: ".Scalar(${quoted_char(value)})", form: .Tag { name: quoted_char(value), count: 0, parts: [] } }
+                .Integer { value } if is_int => PatternCode { text: value.text(), form: .Tag { name: value.text(), count: 0, parts: [] } }
+                _ => b.set_aside(pattern, mut later)
+            }
+        }
+        .EmptyList | .HeadTail { .. } => b.set_aside(pattern, mut later)
+    }
+}
+
+/// Gives the part a name, and adds its pattern to `later`.
+priv fn Body.set_aside(mut b: Body, pattern: u64, mut later: Vec<Later>) -> PatternCode {
+    let name = b.part_name()
+    later.push(Later { place: atom(name), pattern })
+    opaque(name)
+}
+
+/// The pattern for an argument that is in a `Box`.
+priv fn Generator.boxed_pattern(mut g: Generator, mut b: Body, pattern: u64, mut later: Vec<Later>) -> PatternCode {
+    if b.is_idle(pattern) { return opaque("_") }
+    let inner = pattern
+    let name: str = ""
+    if b.patterns[pattern].node.clone() is .Name { local, pattern: next } {
+        b.locals[local].is_boxed = true
+        name = b.locals[local].text.clone()
+        inner = next
+    } else {
+        name = b.part_name()
+    }
+    if !b.is_idle(inner) { later.push(Later { place: Code { text: name.clone(), level: ATOM, is_place: true, is_boxed: true }, pattern: inner }) }
+    opaque(name)
+}
+
+/// True when the pattern fits each value and gives no name that the result uses.
+fn Body.is_idle(b: Body, pattern: u64) -> bool {
+    match b.patterns[pattern].node {
+        .Any | .Unit => true
+        .Name { local, pattern: inner } => !b.locals[local].is_used && b.is_idle(inner)
+        .Tuple { elements } => {
+            for element in elements { if !b.is_idle(element) { return false } }
+            true
+        }
+        .Constructor { .. } | .EmptyList | .HeadTail { .. } | .Literal { .. } => false
+    }
+}
+
+/// True when the result uses a name of the pattern.
+priv fn Body.gives_names(b: Body, pattern: u64) -> bool {
+    match b.patterns[pattern].node {
+        .Any | .Unit | .EmptyList | .Literal { .. } => false
+        .Name { local, pattern: inner } => b.locals[local].is_used || b.gives_names(inner)
+        .Tuple { elements: items } | .Constructor { args: items, .. } => {
+            for item in items { if b.gives_names(item) { return true } }
+            false
+        }
+        .HeadTail { head, tail } => b.gives_names(head) || b.gives_names(tail)
+    }
+}
+
+/// A list pattern: the patterns of the first items, and the pattern for the other items. Without
+/// the second one the list ends there.
+struct ListPattern {
+    items: Vec<u64>
+    rest: Option<u64>
+    /// The names for a tail: the number of items before it, and the local.
+    tails: Vec<(u64, u64)>
+}
+
+priv fn Body.list_pattern(b: Body, pattern: u64) -> ListPattern {
+    let out = ListPattern { items: [], rest: .None, tails: [] }
+    let at = pattern
+    while true {
+        match b.patterns[at].node {
+            .HeadTail { head, tail } => {
+                out.items.push(head)
+                at = tail
+            }
+            .Name { local, pattern: inner } => {
+                out.tails.push((out.items.len(), local))
+                at = inner
+            }
+            .EmptyList => return out
+            _ => {
+                out.rest = .Some(at)
+                return out
+            }
+        }
+    }
+    out
+}
+
+/// Adds the conditions for which the value of `place` fits the pattern.
+fn Generator.conditions(mut g: Generator, mut b: Body, place: Code, pattern: u64, scope: Scope, mut out: Vec<str>) fails { Unsupported } {
+    let tree = b.patterns[pattern].clone()
+    match tree.node {
+        .Any | .Unit => ()
+        .Name { pattern: inner, .. } => g.conditions(mut b, place, inner, scope, mut out)?
+        .Tuple { elements } => {
+            for i in 0..elements.len() { g.conditions(mut b, place.part(".$i"), elements[i], scope, mut out)? }
+        }
+        .Literal { literal } => {
+            if literal is .Bool { value } {
+                out.push("${if value { "" } else { "!" }}${place.read()}")
+                return
+            }
+            let other = g.literal_code(mut b, literal, tree.tpe, true, scope)?
+            out.push("${place.read()} == ${other.at_least(SUM)}")
+        }
+        .EmptyList | .HeadTail { .. } => {
+            let list = b.list_pattern(pattern)
+            out.push("${place.read()}.len() ${if list.rest is .None { "==" } else { ">=" }} ${list.items.len()}")
+            for i in 0..list.items.len() { g.conditions(mut b, place.part("[$i]"), list.items[i], scope, mut out)? }
+        }
+        .Constructor { key, args } => {
+            let constructor = g.callees.constructors.get_cloned(key) ?? return
+            let .Variant { name, boxed, .. } = constructor.form else { return }
+            let names: Vec<str> = []
+            let inner: Vec<str> = []
+            for i in 0..args.len() {
+                let part = b.part_name()
+                let before = inner.len()
+                g.conditions(mut b, Code { text: part.clone(), level: ATOM, is_place: true, is_boxed: boxed[i] }, args[i], scope, mut inner)?
+                names.push(if inner.len() == before { "_" } else { part })
+            }
+            out.push("${place.read()} is .$name${if args.is_empty() { "" } else { "(${std.text.join(names, ", ")})" }}")
+            out.append_move(inner)
+        }
+    }
+}
+
+/// Adds the steps that give the names of the pattern, when the value of `place` fits it.
+fn Generator.steps(mut g: Generator, mut b: Body, place: Code, pattern: u64, scope: Scope, mut out: Vec<Step>) fails { Unsupported } {
+    if !b.gives_names(pattern) { return }
+    let tree = b.patterns[pattern].clone()
+    match tree.node {
+        .Name { local, pattern: inner } => {
+            if b.locals[local].is_used {
+                // A `let` cannot have the view of a `Box`.
+                let value = if place.is_boxed { "${place.text}.get()" } else { place.read() }
+                out.push(.Let { text: g.let_text(mut b, local, value, scope)? })
+            }
+            g.steps(mut b, place, inner, scope, mut out)?
+        }
+        .Tuple { elements } => {
+            for i in 0..elements.len() { g.steps(mut b, place.part(".$i"), elements[i], scope, mut out)? }
+        }
+        .HeadTail { .. } => {
+            let list = b.list_pattern(pattern)
+            for i in 0..list.items.len() { g.steps(mut b, place.part("[$i]"), list.items[i], scope, mut out)? }
+            for tail in list.tails {
+                if b.locals[tail.1].is_used {
+                    out.push(.Let { text: g.let_text(mut b, tail.1, "morphir_sdk.list.drop(${tail.0}, ${place.read()})", scope)? })
+                }
+            }
+        }
+        .Constructor { .. } => {
+            let later: Vec<Later> = []
+            let code = g.pattern_code(mut b, pattern, mut later)
+            let coverage = Coverage.new()
+            coverage.rows.push([code.form.clone()])
+            out.push(.Match { place: place.read(), pattern: code.text.clone(), is_complete: !coverage.lacks(.Any)? })
+            for part in later { g.steps(mut b, part.place, part.pattern, scope, mut out)? }
+        }
+        .Any | .Unit | .EmptyList | .Literal { .. } => ()
+    }
+}

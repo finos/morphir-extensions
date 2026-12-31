@@ -1,0 +1,180 @@
+/// What a value can use: the functions and constructors of the Library and of the Morphir SDK.
+namespace morphir_blood_gen
+
+/// A function. The types have no aliases.
+struct Callee {
+    /// The full Blood name.
+    path: str
+    /// The namespace, or an empty text for a function of `morphir_sdk`.
+    home: str
+    type_params: Vec<morphir_ir.Name>
+    inputs: Vec<morphir_ir.v4.Type>
+    output: morphir_ir.v4.Type
+}
+
+/// A constructor of a custom type, or the constructor that Morphir makes for a record alias.
+struct Constructor {
+    tpe: morphir_ir.FQName
+    params: Vec<morphir_ir.Name>
+    args: Vec<morphir_ir.v4.Type>
+    form: ConstructorForm
+}
+
+enum ConstructorForm {
+    /// `name` is the name in Blood, `boxed` says which arguments are in a `Box`, and `count` is the
+    /// number of constructors of the type.
+    Variant { name: str, boxed: Vec<bool>, count: u64 }
+    /// The names of the fields in the order of the alias.
+    Record { fields: Vec<morphir_ir.Name> }
+}
+
+struct Callees {
+    functions: Map<str, Callee>
+    constructors: Map<str, Constructor>
+    /// The names that two constructors of one module have. A model can have them, but not use them.
+    shared: Set<str>
+    /// The names of definitions that have a problem in their types.
+    broken: Set<str>
+}
+
+fn Callees.new() -> Callees { Callees { functions: Map.new(), constructors: Map.new(), shared: Set.new(), broken: Set.new() } }
+
+/// Records the values and the constructors of the modules, and the SDK if a module has a value.
+fn Generator.add_callees(mut g: Generator, modules: Vec<morphir_ir.v4.ModuleDefinition>) {
+    let has_values = false
+    for module in modules {
+        has_values = has_values || !module.values.is_empty()
+        for entry in module.types { g.add_constructors(module, entry) }
+    }
+    if !has_values { return }
+    g.add_sdk()
+    for module in modules {
+        let home = namespace_name(g.package, module.name)
+        for entry in module.values {
+            let key = g.definition(module, entry.name)
+            let output: morphir_ir.v4.Type = match entry.value.body {
+                .Expression { output, .. } | .Native { output, .. } | .External { output, .. } => output.clone(),
+                // The code of the value reports the problem.
+                .Incomplete { .. } => {
+                    let _ = g.callees.broken.insert(key)
+                    continue
+                }
+            }
+            let inputs: Vec<morphir_ir.v4.Type> = []
+            let is_complete = true
+            for input in entry.value.inputs {
+                inputs.push(g.expander.expand(input.tpe) catch { e => {
+                    g.unsupported(key, "the parameter `${input.name.text()}`", e)
+                    is_complete = false
+                    continue
+                } })
+            }
+            let full = g.expander.expand(output) catch { e => {
+                g.unsupported(key, "the type of its result", e)
+                is_complete = false
+                output.clone()
+            } }
+            if !is_complete {
+                let _ = g.callees.broken.insert(key)
+                continue
+            }
+            g.callees.functions.insert(key, callee("$home.${value_name(entry.name)}", home, inputs, full))
+        }
+    }
+}
+
+priv fn callee(path: str, home: str, inputs: Vec<morphir_ir.v4.Type>, output: morphir_ir.v4.Type) -> Callee {
+    let type_params: Vec<morphir_ir.Name> = []
+    for input in inputs { add_variables(input, mut type_params) }
+    add_variables(output, mut type_params)
+    Callee { path: path.clone(), home: home.clone(), type_params, inputs: inputs.clone(), output: output.clone() }
+}
+
+priv fn Generator.add_constructors(mut g: Generator, module: morphir_ir.v4.ModuleDefinition, entry: morphir_ir.v4.DefinitionEntry<morphir_ir.v4.TypeDefinition>) {
+    let definition = g.definition(module, entry.name)
+    let tpe = morphir_ir.FQName { package: g.package.clone(), module: module.name.clone(), local: entry.name.clone() }
+    match entry.value {
+        .Custom { params, constructors, .. } => {
+            for constructor in constructors {
+                let args = g.all_expanded(constructor.args) ?? continue
+                let boxed: Vec<bool> = []
+                for arg in args { boxed.push(g.needs_box(definition, arg)) }
+                g.add_constructor(module, constructor.name, Constructor {
+                    tpe: tpe.clone()
+                    params: params.clone()
+                    args
+                    form: .Variant { name: type_name(constructor.name), boxed, count: constructors.len() }
+                })
+            }
+        }
+        .Alias { params, tpe: target } => {
+            if target.node is .Record { fields } {
+                let args = g.all_expanded(fields) ?? return
+                let names: Vec<morphir_ir.Name> = []
+                for field in fields { names.push(field.name.clone()) }
+                g.add_constructor(module, entry.name, Constructor { tpe, params: params.clone(), args, form: .Record { fields: names } })
+            }
+        }
+        .Incomplete { .. } => (),
+    }
+}
+
+/// The types without aliases. There is no result when one has a problem, which the code of the type
+/// reports.
+priv fn Generator.all_expanded(mut g: Generator, items: Vec<morphir_ir.v4.NamedType>) -> Option<Vec<morphir_ir.v4.Type>> {
+    let out: Vec<morphir_ir.v4.Type> = []
+    for item in items { out.push(g.expander.expand(item.tpe) catch { Unsupported { .. } => return .None }) }
+    .Some(out)
+}
+
+priv fn Generator.add_constructor(mut g: Generator, module: morphir_ir.v4.ModuleDefinition, name: morphir_ir.Name, constructor: Constructor) {
+    let key = g.definition(module, name)
+    if g.callees.constructors.contains(key) { let _ = g.callees.shared.insert(key.clone()) }
+    g.callees.constructors.insert(key, constructor.clone())
+}
+
+/// Records the functions and constructors of the modules that `morphir_sdk` has.
+priv fn Generator.add_sdk(mut g: Generator) {
+    // A test reads the list, so it is always correct.
+    let list = morphir_ir.read(sdk_spec_text()) catch { morphir_ir.Refusal { .. } => return }
+    let available: Set<str> = Set.new()
+    for source in sdk_sources() { let _ = available.insert(source.path.clone()) }
+    if list.file.distribution() is .V4 { body } && body.contents is .Specs { modules, .. } {
+        for module in modules {
+            let name = module.name.text()
+            if !available.contains("morphir_sdk/$name.blood") { continue }
+            for entry in module.types {
+                if entry.value.node is .Custom { params, constructors } {
+                    let tpe = morphir_ir.FQName { package: body.package.clone(), module: module.name.clone(), local: entry.name.clone() }
+                    for constructor in constructors {
+                        let args: Vec<morphir_ir.v4.Type> = []
+                        let boxed: Vec<bool> = []
+                        for arg in constructor.args {
+                            args.push(arg.tpe.clone())
+                            boxed.push(false)
+                        }
+                        let form: ConstructorForm = .Variant { name: sdk_constructor(constructor.name), boxed, count: constructors.len() }
+                        g.callees.constructors.insert("$SDK:$name#${constructor.name.text()}", Constructor { tpe: tpe.clone(), params: params.clone(), args, form })
+                    }
+                }
+            }
+            for entry in module.values {
+                let inputs: Vec<morphir_ir.v4.Type> = []
+                for input in entry.value.inputs { inputs.push(input.tpe.clone()) }
+                g.callees.functions.insert("$SDK:$name#${entry.name.text()}", callee("morphir_sdk.$name.${value_name(entry.name)}", "", inputs, entry.value.output))
+            }
+        }
+    }
+}
+
+/// The name of an SDK constructor in Blood.
+priv fn sdk_constructor(name: morphir_ir.Name) -> str {
+    match name.text().lower() {
+        "just" => "Some",
+        "nothing" => "None",
+        "ok" => "Ok",
+        "err" => "Err",
+        // `LT`, `EQ` and `GT`.
+        _ => name.text().upper(),
+    }
+}

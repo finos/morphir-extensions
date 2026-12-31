@@ -51,6 +51,7 @@ svg { max-width: 100%; height: auto; }
 <li><a href="#own-1">OWN-1. Borrow parameters, clone results</a></li>
 <li><a href="#fun-1">FUN-1. Functions as arguments only</a></li>
 <li><a href="#pat-1">PAT-1. List patterns become guards</a></li>
+<li><a href="#lim-1">LIM-1. Limits for one expression</a></li>
 <li><a href="#num-1">NUM-1. Numbers</a></li>
 <li><a href="#sdk-1">SDK-1. Which SDK functions</a></li>
 <li><a href="#err-1">ERR-1. All problems, no partial output</a></li>
@@ -203,6 +204,17 @@ function. Its namespace does not change.</li>
 <li>A package that becomes <code>std</code>, <code>morphir_sdk</code> or <code>decimal</code>
 has the code <code>name_collision</code>.</li>
 </ul>
+<p>Task group 4 added these rules. They were decided by agents, pending Damian review:</p>
+<ul>
+<li>A file name that ends with <code>_test</code> or <code>_spec</code>, and a file or package
+<code>tests</code>, also gets <code>_</code>. Blood reads such files as tests and does not give them to
+another package. This corrects a gap in task group 2.</li>
+<li>A value without parameters becomes a function without parameters.</li>
+<li>A local name that hides another name, or the first name of a package, gets <code>_</code> at the
+end. A part of a pattern that needs a name gets <code>part_</code>, <code>part_2_</code> and so on.</li>
+<li>Two constructors of one module can have the same name. The code is <code>name_collision</code> only
+when a value uses that name.</li>
+</ul>
 <p>Morphir documentation becomes <code>///</code> comments.</p>
 
 <h3 id="typ-1">TYP-1. Types</h3>
@@ -244,10 +256,22 @@ which each one contains the next. The README will state it (task 6.3).</li>
 <p>Blood needs some types that a Morphir file does not always state. For example, the Morphir
 literal <code>0</code> in <code>total</code> is <code>0.0</code> in Blood, because the
 result is a <code>Float</code>. A record in a lambda needs the name of its struct.</p>
-<p>The generator uses the type attribute of a node when it is there. Version 3 files always
-have it. If not, it finds the type from the declared types of definitions, parameters and SDK
-functions. When this gives no answer, the result has the code <code>type_unknown</code>. The
-extension does not guess.</p>
+<p>The generator finds the type from the declared types of definitions, parameters, fields,
+constructors and SDK functions. When this gives no answer, the result has the code
+<code>type_unknown</code>. The extension does not guess.</p>
+<p>Task group 4 added these rules. They were decided by agents, pending Damian review:</p>
+<ul>
+<li>The declared types come first. The generator uses the type attribute of a node only for a part
+that is still unknown. The first plan was the opposite: attributes first. With this order, a version
+4 file gives the same code with and without attributes, and an attribute that is not correct cannot
+change a type that is known.</li>
+<li>Two types that do not agree also have the code <code>type_unknown</code>.</li>
+<li>The result does not depend on some types, for example the type of the items of a list that is
+always empty. Such a type becomes <code>()</code>, a number becomes <code>i64</code>, and another
+<code>comparable</code> or <code>appendable</code> type becomes <code>str</code>.</li>
+<li>In a function for each <code>number</code>, the integer literal <code>2</code> becomes
+<code>Number.of_int(2)</code>, a new function of the number trait in <code>morphir_sdk</code>.</li>
+</ul>
 
 <h3 id="own-1">OWN-1. Borrow parameters, clone results</h3>
 <p>Morphir has no ownership; Blood has. Each generated parameter is a borrow, which is the
@@ -293,6 +317,25 @@ them, but the code would be hard to read, and the LCR example does not need it.<
 generator adds a case that stops the program. A complete Morphir
 <code>case</code> never comes there. A recursive function that takes the tail of a list copies
 the list each time; the documentation says so.</p>
+<p>Task group 4 added these rules. They were decided by agents, pending Damian review:</p>
+<ul>
+<li>A pattern in the content of a <code>Box</code> and a <code>Float</code> pattern also become
+guards, because Blood has no patterns for them.</li>
+<li>A case that no value can reach is not in the output, because Blood refuses it.</li>
+<li>Each match that Blood does not see as complete gets a last case that stops the program, not only
+a match with a list pattern.</li>
+</ul>
+
+<h3 id="lim-1">LIM-1. Limits for one expression</h3>
+<p>Task group 4 added these rules. They were decided by agents, pending Damian review:</p>
+<ul>
+<li>Blood 0.0.27 reads at most 128 levels in one expression, and has a second limit for long chains
+of <code>let</code>, <code>else if</code> and operators in many levels. The generator refuses such a
+definition with <code>unsupported_value</code> and the text "divide the definition". It permits 90
+levels.</li>
+<li>A definition whose types have too many parts has the code <code>unsupported_type</code>, so a
+small file cannot stop the module.</li>
+</ul>
 
 <h3 id="num-1">NUM-1. Numbers</h3>
 <ul>
@@ -313,7 +356,7 @@ LCR and pricing examples and their neighbors. The names and types come from
 <code>morphir_sdk</code>, so a missing function is a documented decision.</p>
 <p>Later: LocalDate, LocalTime, Instant, Regex, Number, UUID, Rule, ResultList and StatefulApp.
 Simple operators do not call the SDK: <code>a + b</code> becomes <code>a + b</code>.</p>
-<p>Task group 3 added these rules. They were decided by agents, pending Damian review:</p>
+<p>Task group 3 added these rules. They were decided by agents and approved by Damian on 2026-12-31:</p>
 <ul>
 <li>The parameters keep the order of Morphir, and the functions come last. So
 <code>List.foldl f z list</code> is <code>morphir_sdk.list.foldl(z, list, f)</code>. The test

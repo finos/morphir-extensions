@@ -1,0 +1,94 @@
+/// Calls the functions of the sample. The expected texts come from the same calls in Elm.
+namespace acme_orders
+
+priv fn joined<A>(items: Vec<A>, text: A -> str) -> str { std.text.join(morphir_sdk.list.map(items, text), ",") }
+priv fn flat(tree: acme_orders.values.Tree<i64>) -> str {
+    match tree {
+        .Leaf => ""
+        .Node(left, value, right) => "${flat(left)}$value;${flat(right)}"
+    }
+}
+priv fn grid() -> Vec<(i64, i64)> {
+    let out: Vec<(i64, i64)> = []
+    for x in [-9i64, -1, 0, 1, 2, 3, 11] { for y in [-7i64, -1, 0, 1, 2, 5, 12] { out.push((x, y)) } }
+    out
+}
+priv fn line(sku: str, qty: i64, price: f64) -> acme_orders.prices.Line { acme_orders.prices.Line { sku: sku.clone(), qty, price } }
+priv fn pair(a: acme_orders.values.Expression, b: acme_orders.values.Expression) -> acme_orders.values.Expression { .Pair(Box.new((a.clone(), b.clone()))) }
+
+test "literals and operators" {
+    let l = acme_orders.values.literals()
+    assert "${l.0.0},${l.0.1},${l.0.2},${l.1.0},${morphir_sdk.string.from_char(l.1.1)},${l.1.2}" == "-42,1.5,3.0,a \"quote\", a $$name, a \\ and\nlines é,',true"
+    assert joined(grid(), { p => "${acme_orders.values.arithmetic(p.0, p.1)}" }) == "8,0,-1,-3,-4,-8,-17,13,5,4,3,2,-2,-11,11,3,2,1,0,-4,-14,13,5,4,3,1,-3,-12,14,7,6,4,3,-1,-10,16,9,7,6,5,1,-9,22,14,13,11,10,6,-3"
+    assert joined(grid(), { p => joined(acme_orders.values.compare_all(p.0, p.1), { b => "$b" }) }) == "true,true,false,false,false,true,true,false,true,true,true,false,false,false,true,true,false,true,true,true,false,false,false,true,true,false,true,true,true,false,false,false,true,true,false,true,true,true,false,false,false,true,true,true,true,true,true,false,false,false,true,true,true,true,true,true,false,false,false,true,true,true,true,false,false,true,true,false,true,true,false,true,false,true,false,true,true,false,true,false,true,true,true,false,false,false,true,true,false,true,true,true,false,false,false,true,true,false,true,true,true,false,false,false,true,true,true,true,true,true,false,false,false,true,true,true,true,true,true,false,false,false,true,true,true,true,false,false,true,true,false,true,true,false,true,false,false,true,true,false,true,true,false,true,false,true,false,true,true,false,true,false,true,true,true,false,false,false,true,true,false,true,true,true,false,false,false,true,true,true,true,true,true,false,false,false,true,true,true,true,true,true,false,false,false,true,true,true,true,false,false,true,true,false,true,false,false,true,false,false,true,true,false,true,false,false,true,false,false,true,true,false,true,false,false,true,false,true,false,true,true,false,true,false,true,true,true,false,false,false,true,true,true,true,true,true,false,false,false,true,true,true,true,true,true,false,false,false,true,true,true,true,false,false,true,true,false,true,true,true,true,false,false,true,true,false,true,true,true,true,false,false,true,true,false,true,true,true,true,false,false,true,true,false,true,true,true,true,false,true,false,true,true,false,true,false,true,true,true,false,false,false,true,true,false,true,true,true,false,false,false,true,true,false,true,false,false,true,true,false,true,true,true,true,false,false,true,true,false,true,true,true,true,false,false,true,true,false,true,true,true,true,false,false,true,true,false,true,true,true,true,false,false,true,true,false,true,true,false,true,true,true,false,false,false,true,true,false,true,true,true,false,false,false,true,true,false,true,false,false,true,true,false,true,true,true,true,false,false,true,true,false,true,true,true,true,false,false,true,true,false,true,true,true,true,false,false,true,true,false,true,true,true,true,false,false,true,true,false,true,true,false,true,false,false,true,true,false,true,true,false,true,true,true,false,false,false,true,true,false,true"
+    assert acme_orders.values.compare_pair((1, "b"), (1, "c")) && !acme_orders.values.compare_pair((1, "a"), (2, "a")) && !acme_orders.values.compare_pair((2, "b"), (1, "c"))
+    assert acme_orders.values.long(true, true, 101) && !acme_orders.values.long(false, false, 1000) && acme_orders.values.long(true, true, 5) && acme_orders.values.long(false, true, 3)
+}
+
+test "records, tuples and local values" {
+    let p = acme_orders.values.to_position(acme_orders.values.move_by(3, acme_orders.values.Point { x: 4, y: 5 }))
+    assert p == acme_orders.values.Point { x: 7, y: 0 }
+    let lines: Vec<acme_orders.prices.Line> = [acme_orders.values.make_line("a"), line("b", 3, 1.5)]
+    assert acme_orders.prices.line_total(acme_orders.values.make_line("x")) == 2.5
+    assert acme_orders.values.total(lines, .Up) == 9 && acme_orders.values.total(lines, .Down) == 7
+    let labels = acme_orders.values.labels()
+    labels.push(acme_orders.values.relabel(acme_orders.values.Labeled<i64> { label: "a", value: 9 }, "z"))
+    assert joined(labels, { l => "${l.label}${l.value}" }) == "one1,two2,z9"
+    assert joined([(1i64, 2i64), (5, 4), (11, 12)].to_vec(), { s => acme_orders.values.size(acme_orders.values.Point { x: s.0, y: s.1 }) }) == "small,medium,large"
+    assert acme_orders.values.swap((1i64, "a")) == ("a", 1)
+    assert acme_orders.values.shadow(5) == 12 && acme_orders.values.unit(()) == 1
+    assert joined([1i64, 2, 5].to_vec(), { n => "${acme_orders.values.nested_let(n)}" }) == "8,9,36"
+    assert acme_orders.values.same_line(line("a", 1, 2.0), line("a", 1, 2.0)) && !acme_orders.values.same_line(line("a", 1, 2.0), line("b", 1, 2.0)) && acme_orders.values.same_line(line("x", 1, 1.5), line("b", 1, 2.0))
+}
+
+test "matches" {
+    let colors: Vec<acme_orders.values.Color> = [.Red, .Green, .Custom(0, 5, 0), .Custom(1, 5, 0), .Custom(0, 5, 1)]
+    assert joined(colors, { c => acme_orders.values.color(c) }) == "red,green,green only,6,6"
+    let tree: acme_orders.values.Tree<i64> = .Leaf
+    for n in [5i64, 4, 5, 1, 9, 2] { tree = acme_orders.values.insert(n, tree) }
+    assert "${flat(tree)}${acme_orders.values.depth(tree)}" == "1;2;4;5;9;4"
+    let expressions: Vec<acme_orders.values.Expression> = [
+        acme_orders.values.example()
+        pair(.Number(0), .Number(8))
+        .Choice(Box.new(.None))
+        .Choice(Box.new(.Some((.Number(3), 4))))
+        pair(.Number(1), .Number(8))
+    ]
+    assert joined(expressions, { e => "${acme_orders.values.evaluate(e)}" }) == "13,0,-1,12,9"
+    assert joined(["one", "$$two", "three"].to_vec(), { w => "${acme_orders.values.words(w)}" }) == "1,2,5"
+    assert joined(morphir_sdk.string.to_list("a'é"), { c => "${acme_orders.values.grade(c)}" }) == "1,2,233"
+    assert acme_orders.values.unwrap_let(.OnlyOne("ab")) == "abab" && acme_orders.values.secret(.Secret(8)) == 8
+    assert joined([(1i64, 2i64), (2, 2), (3, 2)].to_vec(), { p => acme_orders.values.order(p.0, p.1) }) == "less,equal,greater"
+}
+
+test "list patterns" {
+    assert acme_orders.values.sum_of([1, 2, 3, 40]) == 46
+    let lists: Vec<Vec<Option<i64>>> = [
+        []
+        [.None]
+        [.Some(5)]
+        [.Some(1), .Some(7), .None]
+        [.Some(1), .None, .None, .Some(1)]
+        [.Some(2), .Some(7), .None]
+        [.None, .Some(3)]
+    ]
+    assert std.text.join(morphir_sdk.list.map(lists, { l => acme_orders.values.lists(l) }), "|") == "empty|nothing|one 5|one, 7 and 2|2 more|other|other"
+    let nested: Vec<(Option<Vec<Vec<str>>>, (i64, bool))> = [
+        (.None, (3, true))
+        (.None, (3, false))
+        (.Some([]), (1, true))
+        (.Some([["a", "b"], []]), (1, true))
+        (.Some([[], ["c"]]), (1, false))
+        (.Some([["a", "b"]]), (2, false))
+        (.Some([["a", "b"]]), (2, true))
+    ]
+    assert std.text.join(morphir_sdk.list.map(nested, { n => acme_orders.values.nested(n.0, n.1) }), "|") == "none|rest|no lists|a|1|a,b2|rest"
+}
+
+test "generic functions" {
+    assert acme_orders.values.defaults(.None) == (0, 1, 0.5) && acme_orders.values.defaults(.Some(7)) == (7, 1, 0.5)
+    assert joined([1i64, 3, 4, 5].to_vec(), { n => "${acme_orders.values.members(n)}" }) == "true,true,true,true"
+    assert acme_orders.values.results("12") == .Ok(12) && acme_orders.values.results("-5") == .Err("negative: -5") && acme_orders.values.results("x") == .Err("not a number")
+    assert acme_orders.values.use_generics() == ((8, 3.0), ("b", [1, 2, 3, 1]))
+    assert acme_orders.values.empty_length() == 1
+}
