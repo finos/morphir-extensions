@@ -2,7 +2,7 @@
 
 This extension generates [Blood](https://github.com/anomalyco/blood) source code from a Morphir
 Library: its types and its functions. It is a WebAssembly module for hosts that speak the Morphir
-Extension Protocol, version `0.1`. It is in development and has no release.
+Extension Protocol (MEP), version `0.2.0-draft.1` or `0.1`. It is in development and has no release.
 
 | | |
 | --- | --- |
@@ -134,6 +134,25 @@ and `19.995` becomes `20`.
 `value`, which has the type `decimal.Decimal`: `"${total.value}"`. If your package depends on the Blood
 package `decimal`, it can also use the other rounding modes of that type, a fixed number of places
 (`rescale`), or a division of an amount into parts without a lost cent (`allocate`).
+
+## Use the module in a host
+
+The module is an Extism guest. It has one export for the host, `handle`, and it imports only
+`extism:host/env`. A session on MEP `0.1` sends the model as plain IR with `morphir.backend.generate`. A
+session on `0.2.0-draft.1` can also send it in an envelope with `morphir.backend.generateModel`. The
+envelope has the length and the SHA-256 of the model. Both give the same files.
+
+| Problem | Answer |
+| --- | --- |
+| The envelope is damaged, is too large, or does not agree with the session | A request error with the reason, for example `model admission refused: digest_mismatch` |
+| The model cannot become Blood code | A result with `success: false`, no files, and a diagnostic for each problem |
+| The target or an option is not known | The same, with the code `unknown_target` or `unknown_option` |
+
+A problem does not end the session. The module accepts envelopes with profile `morphir-ir`, codec
+`morphir-json` and IR `3.0.0` or `4.0.0`, up to 48 MiB. It does not read Ion, and it knows no guarantees.
+
+A host can limit the instructions of a call. The samples need 3 to 113 million, and the Liquidity Coverage
+Ratio example of finos/morphir (3.4 MiB) needs 3.2 billion.
 
 ## What the generator refuses
 

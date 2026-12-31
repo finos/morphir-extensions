@@ -12,9 +12,11 @@ import { join } from "node:path";
 export const SCHEMA_VERSION = "2.0.0-draft.2";
 export const CLAIMS_VERSION = "0.1.0-draft.2";
 
+/** An extension has a `crate` (Rust) or a `package` (Blood). */
 export interface Extension {
   shortId: string;
-  crate: string;
+  crate?: string;
+  package?: string;
   extensionId: string;
   module: string;
   checks: string[];
@@ -33,8 +35,8 @@ export function sha256(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-/** Read every extension that rust/extensions.toml declares. */
-export function readExtensions(toml: string): Extension[] {
+/** Read every extension that one list declares. The list of Blood extensions names packages. */
+export function readExtensions(toml: string, unit: "crate" | "package" = "crate"): Extension[] {
   const parsed = Bun.TOML.parse(toml) as { extensions?: Record<string, Record<string, unknown>> };
   const table = parsed.extensions ?? {};
   return Object.entries(table).map(([shortId, entry]) => {
@@ -54,12 +56,42 @@ export function readExtensions(toml: string): Extension[] {
     }
     return {
       shortId,
-      crate: text("crate"),
+      [unit]: text(unit),
       extensionId: text("extension-id"),
       module: text("module"),
       checks: checks as string[],
     };
   });
+}
+
+/** Join the lists, or fail when two extensions have the same short id or the same extension id. */
+export function joinExtensions(...lists: Extension[][]): Extension[] {
+  const all = lists.flat();
+  for (const key of ["shortId", "extensionId"] as const) {
+    const twice = all.find((extension, at) => all.findIndex((other) => other[key] === extension[key]) !== at);
+    if (twice) throw new Error(`two extensions have the ${key} ${JSON.stringify(twice[key])}`);
+  }
+  return all;
+}
+
+/** The language of an extension. It is also the name of its mise environment. */
+export function language(extension: Extension): "rust" | "blood" {
+  return extension.crate === undefined ? "blood" : "rust";
+}
+
+/** The folder of an extension, from the root of the repository. */
+export function folder(extension: Extension): string {
+  return extension.crate === undefined ? `bindings/blood/${extension.package}` : `rust/crates/${extension.crate}`;
+}
+
+/** The file with the version of an extension, from the root of the repository. */
+export function versionFile(extension: Extension): string {
+  return `${folder(extension)}/${language(extension) === "rust" ? "Cargo.toml" : "package.blood"}`;
+}
+
+/** Read the version from the text of the version file. */
+export function versionIn(extension: Extension, text: string): string {
+  return language(extension) === "rust" ? crateVersion(text) : packageVersion(text);
 }
 
 /** Find the extension that a short id names, or fail with the known ids. */
@@ -89,6 +121,15 @@ export function crateVersion(cargoToml: string): string {
     throw new Error("the crate has no literal package.version");
   }
   return version;
+}
+
+/** Read the package version from a package.blood. It is the only `version` at the start of a line. */
+export function packageVersion(packageBlood: string): string {
+  const found = [...packageBlood.matchAll(/^ *version: *"([^"]*)"/gm)];
+  if (found.length !== 1) {
+    throw new Error("the package has no literal version, or more than one");
+  }
+  return found[0][1];
 }
 
 function canonical(value: unknown): string {
@@ -123,7 +164,7 @@ export function checkClaims(input: BundleInput): void {
   }
   if (canonical(input.claims) !== canonical(input.expectedClaims)) {
     throw new Error(
-      `the claims of the module differ from claims/expected.json of ${input.extension.crate}`,
+      `the claims of the module differ from claims/expected.json of ${input.extension.crate ?? input.extension.package}`,
     );
   }
 }

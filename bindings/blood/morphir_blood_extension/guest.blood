@@ -2,18 +2,27 @@
 namespace morphir_blood_extension
 
 priv const SESSION: str = "session"
+priv const READY: str = "ready"
 
+/// The variable has `ready`, and after it the agreement on model envelopes as JSON.
 priv fn load() -> Session needs { extism_pdk.Vars } {
-    match extism_pdk.Vars.get(SESSION) {
-        .Some(state) => if state == std.bytes.of_str("ready") { .Ready } else { .Ended },
-        .None => .New,
-    }
+    let state = extism_pdk.Vars.get(SESSION) ?? return .New
+    let text = state.to_str() ?? return .Ended
+    let agreed = text.strip_prefix(READY) ?? return .Ended
+    if agreed.is_empty() { return .Ready { model: .None } }
+    let doc = std.json.Doc.parse(agreed) catch { std.json.Bad { .. } => { return .Ended } }
+    let model = agree(doc.root()) catch { Failure { .. } => { return .Ended } }
+    .Ready { model: .Some(model) }
 }
 
 priv fn store(session: Session) needs { extism_pdk.Vars } {
     match session {
         .New => extism_pdk.Vars.remove(SESSION),
-        .Ready => extism_pdk.Vars.set_text(SESSION, "ready"),
+        .Ready { model } => {
+            let out = morphir_ir.codec.Out.new()
+            if model is .Some(t) { write_transport(mut out, t) }
+            extism_pdk.Vars.set_text(SESSION, "$READY${out.finish()}")
+        }
         .Ended => extism_pdk.Vars.set_text(SESSION, "ended"),
     }
 }

@@ -1,0 +1,13 @@
+# The extensions that are written in Blood. The release scripts read this file and
+# rust/extensions.toml. A short id must be in only one of them.
+#
+# package       the Blood package; its version is the extension version
+# extension-id  the id that the guest describes and the bundle file names use
+# module        the file that `mise run blood:module` builds in .morphir/out/blood
+# checks        extra mise tasks that the release runs for this extension
+
+[extensions.blood]
+package = "morphir_blood_extension"
+extension-id = "morphir-blood"
+module = "morphir-blood-extension.wasm"
+checks = ["blood:lcr"]

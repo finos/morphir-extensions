@@ -84,22 +84,22 @@ Bead `morphir-k4gf` (label `repo:morphir-extensions`).
 
 ## 7. Protocol, claims and release path
 
-- [ ] 7.1 Add MEP `0.2.0-draft.1` with the tuples for IR `3.0.0` and `4.0.0`, the digest check and
+- [x] 7.1 Add MEP `0.2.0-draft.1` with the tuples for IR `3.0.0` and `4.0.0`, the digest check and
   errors that do not stop the session (MEP-1); verify with the Node test on both protocol
   versions and a damaged envelope.
-- [ ] 7.2 Add the expected claims and run `extension-guest-check` on the module by hand; verify that
+- [x] 7.2 Add the expected claims and run `extension-guest-check` on the module by hand; verify that
   the live claims are equal, and record the time and the instructions for each sample.
-- [ ] 7.3 Add `bindings/blood/extensions.toml` and let the release scripts read both lists
+- [x] 7.3 Add `bindings/blood/extensions.toml` and let the release scripts read both lists
   (REL-1), planned through the build-master skill; verify with the script tests, a wrong
   version, a short id in both lists, and no change for the Rust extensions.
 - [ ] 7.4 Let the release workflow build and test a Blood extension; verify with `actionlint` and,
   after the merge, a dry run of `extension/blood/v0.1.0`.
-- [ ] 7.5 Build a local bundle and run `qualify:moonbit` on it by hand; verify that describe and
+- [x] 7.5 Build a local bundle and run `qualify:moonbit` on it by hand; verify that describe and
   generate pass, and put the record in the pull request.
 
 ## 8. Integration check
 
-- [ ] 8.1 Add the CHANGELOG entry and run `blood:check`, `blood:test`, `blood:wasm`, `blood:mck`,
+- [x] 8.1 Add the CHANGELOG entry and run `blood:check`, `blood:test`, `blood:wasm`, `blood:mck`,
   `blood:lcr`, the release script tests, `mise run openspec:verify` and `actionlint`; verify
   that all pass.
 

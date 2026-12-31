@@ -3,7 +3,12 @@ namespace morphir_blood_extension
 
 /// The version in `package.blood`; a test compares them.
 const VERSION: str = "0.1.0"
-const PROTOCOL_VERSION: str = "0.1"
+/// The versions of the protocol that this extension speaks, the preferred one first.
+const PROTOCOL_VERSIONS: [str; 2] = [MODEL_PROTOCOL, PLAIN_PROTOCOL]
+/// The version with model envelopes.
+const MODEL_PROTOCOL: str = "0.2.0-draft.1"
+/// The version that has only plain IR.
+const PLAIN_PROTOCOL: str = "0.1"
 const TARGET: str = "blood"
 
 /// The member `extension` of the claims.
@@ -22,8 +27,8 @@ fn extension_info() -> str {
     out.finish()
 }
 
-/// The member `capabilities` of the claims.
-fn capabilities() -> str {
+/// The capabilities. `model` is the support for model envelopes, if there is any.
+fn capabilities(model: Option<Transport>) -> str {
     let out = morphir_ir.codec.Out.new()
     out.open_object()
     out.key("backend")
@@ -33,6 +38,10 @@ fn capabilities() -> str {
     out.key("generate")
     out.bool(true)
     out.close_object()
+    if model is .Some(t) {
+        out.key("modelTransport")
+        write_transport(mut out, t)
+    }
     for name in ["cancellation", "incremental", "progress", "streaming"] {
         out.key(name)
         out.bool(false)
@@ -46,24 +55,25 @@ fn claims() -> str {
     let out = morphir_ir.codec.Out.new()
     out.open_object()
     text_member(mut out, "claimsVersion", "0.1.0-draft.2")
-    text_list(mut out, "protocolVersions", [PROTOCOL_VERSION])
+    text_list(mut out, "protocolVersions", PROTOCOL_VERSIONS)
     out.key("extension")
     out.raw(extension_info())
     out.key("capabilities")
-    out.raw(capabilities())
+    out.raw(capabilities(.Some(own_transport())))
     out.close_object()
     out.finish()
 }
 
-/// The result of `morphir.initialize`.
-fn initialized() -> str {
+/// The result of `morphir.initialize`. A session with an agreement on model envelopes uses the
+/// protocol version that has them.
+fn initialized(model: Option<Transport>) -> str {
     let out = morphir_ir.codec.Out.new()
     out.open_object()
-    text_member(mut out, "protocolVersion", PROTOCOL_VERSION)
+    text_member(mut out, "protocolVersion", if model is .Some(_) { MODEL_PROTOCOL } else { PLAIN_PROTOCOL })
     out.key("extension")
     out.raw(extension_info())
     out.key("capabilities")
-    out.raw(capabilities())
+    out.raw(capabilities(model))
     out.close_object()
     out.finish()
 }

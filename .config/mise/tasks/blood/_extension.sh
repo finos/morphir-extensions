@@ -1,7 +1,10 @@
 # Builds and runs the Blood extension. Source this file after `_wasm.sh`; do not run it.
-module="$out/morphir-blood-extension.wasm"
+# EXTENSION_GUEST_DIR selects a module that is already built, for example a downloaded workflow
+# artifact. Then `build_extension` builds nothing.
+module="${EXTENSION_GUEST_DIR:-$out}/morphir-blood-extension.wasm"
 
 build_extension() {
+    if [ -n "${EXTENSION_GUEST_DIR:-}" ]; then return; fi
     blood build morphir_blood_extension --target wasm32-unknown-unknown --emit cdylib \
         --wasm-stack-size "$stack" -o "$module"
 }

@@ -8,6 +8,7 @@ shift
 info=$(bun "$cli" info "$short")
 module=$(printf '%s\n' "$info" | sed -n 's/^module=//p')
 wasm="target/wasm32-unknown-unknown/release/$module"
+case "$info" in *language=blood*) wasm="../.morphir/out/blood/$module" ;; esac
 out="target/bundle/$short"
 commit=$(git rev-parse HEAD)
 while [ $# -gt 0 ]; do

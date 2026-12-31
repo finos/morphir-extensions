@@ -1,0 +1,202 @@
+namespace morphir_blood_extension
+
+priv const TUPLES: str = r#"[{"operation":"morphir.backend.generateModel","profile":"morphir-model","codec":"ion-binary","envelopeVersion":"0.1.0-draft.1","irVersion":"4.0.0"},{"operation":"morphir.backend.generateModel","profile":"morphir-ir","codec":"morphir-json","envelopeVersion":"0.1.0-draft.1","irVersion":"4.0.0"},{"operation":"morphir.frontend.compileModel","profile":"morphir-ir","codec":"morphir-json","envelopeVersion":"0.1.0-draft.1","irVersion":"3.0.0"},{"operation":"morphir.backend.generateModel","profile":"morphir-ir","codec":"morphir-json","envelopeVersion":"0.1.0-draft.1","irVersion":"3.0.0"}]"#
+priv const LIMITS: str = r#"{"maxEncodedBytes":8192,"maxDecodedBytes":4096,"maxDepth":2000,"maxNodes":256}"#
+priv const EMPTY: str = r#"{"formatVersion":4,"distribution":{"Library":{"packageName":"acme","dependencies":{},"def":{"modules":{}}}}}"#
+priv const NO_DISTRIBUTION: str = r#"{"formatVersion":4}"#
+priv const CONTEXT: str = "1111111111111111111111111111111111111111111111111111111111111111"
+
+priv fn hello(versions: str, model: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"morphir.initialize\",\"params\":{\"protocolVersions\":$versions,\"host\":{\"name\":\"test\",\"version\":\"1\"},\"modelTransport\":$model}}"
+}
+
+priv fn offer(tuples: str, limits: str) -> str { "{\"tuples\":$tuples,\"limits\":$limits,\"guarantees\":[\"urn:test\"]}" }
+
+/// The session after the host offers `TUPLES` with some limits.
+priv fn agreed(limits: str) -> Session { answer(hello(r#"["0.1","0.2.0-draft.1"]"#, offer(TUPLES, limits)), .New).session }
+
+/// The session after the host offers `TUPLES` with these limits.
+priv fn limited(encoded: u64, decoded: u64, depth: u64, nodes: u64) -> Session {
+    agreed("{\"maxEncodedBytes\":$encoded,\"maxDecodedBytes\":$decoded,\"maxDepth\":$depth,\"maxNodes\":$nodes}")
+}
+
+priv fn payload(content: str) -> str {
+    let digest = std.enc.hex_32(std.crypto.sha256(content))
+    "{\"codec\":\"morphir-json\",\"layout\":\"single-document\",\"decodedByteLength\":${content.len()},\"sha256\":\"$digest\",\"content\":\"${std.enc.base64_str(content, .Standard)}\"}"
+}
+
+/// The parameters of a request for one model. `more` is text for the end of the envelope.
+priv fn envelope(ir: str, version: str, more: str) -> str {
+    let input = "{\"operation\":\"morphir.backend.generateModel\",\"profile\":\"morphir-ir\",\"codec\":\"morphir-json\",\"envelopeVersion\":\"0.1.0-draft.1\",\"irVersion\":\"$version\"}"
+    "{\"model\":{\"envelopeVersion\":\"0.1.0-draft.1\",\"modelId\":\"m\",\"revision\":\"r\",\"irVersion\":\"$version\",\"profile\":\"morphir-ir\",\"payload\":${payload(ir)}$more},\"input\":$input,\"target\":\"blood\",\"contextDigest\":\"$CONTEXT\"}"
+}
+
+priv fn send(params: str, session: Session) -> Answer {
+    answer("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"morphir.backend.generateModel\",\"params\":$params}", session)
+}
+
+priv fn refusal(reason: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32602,\"message\":\"model admission refused: $reason\"}}"
+}
+
+/// The text with one change. The test fails if the text has no such part.
+priv fn changed(text: str, old: str, new: str) -> str {
+    let parts = text.split(old)
+    assert parts.len() > 1
+    std.text.join(parts, new)
+}
+
+test "the agreement has the shared tuples in the order of the host and the lower limits" {
+    let found = answer(hello(r#"["0.1","0.2.0-draft.1"]"#, offer(TUPLES, LIMITS)), .New)
+    let t = Transport { ir_versions: ["4.0.0", "3.0.0"], limits: Limits { encoded: 8192, decoded: 4096, depth: 1024, nodes: 256 } }
+    assert found.session == Session.Ready { model: .Some(t.clone()) }
+    assert found.text == "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":${initialized(.Some(t))}}"
+    assert found.text.contains("\"protocolVersion\":\"0.2.0-draft.1\"")
+    assert found.text.contains(r#""limits":{"maxEncodedBytes":8192,"maxDecodedBytes":4096,"maxDepth":1024,"maxNodes":256},"guarantees":[]"#)
+    let same = answer(r#"{"jsonrpc":"2.0","id":1,"method":"morphir.extension.capabilities"}"#, found.session).text
+    assert found.text.contains(same.strip_prefix(r#"{"jsonrpc":"2.0","id":1,"result":"#)?.strip_suffix("}")?)
+}
+
+test "the version with envelopes needs an offer for them" {
+    let plain = answer(hello(r#"["0.2.0-draft.1","0.1"]"#, "null"), .New)
+    assert plain.session == Session.Ready { model: .None }
+    assert plain.text.contains("\"protocolVersion\":\"0.1\"") && !plain.text.contains("modelTransport")
+    let none = answer(hello(r#"["0.2.0-draft.1"]"#, "null"), .New)
+    assert none.session == Session.New
+    assert none.text.contains("\"code\":-32011") && none.text.contains(r#""extensionVersions":["0.1"]"#)
+    let other = answer(hello(r#"["0.2.0-draft.2"]"#, offer(TUPLES, LIMITS)), .New)
+    assert other.text.contains(r#""extensionVersions":["0.2.0-draft.1","0.1"]"#)
+    let old = answer(hello(r#"["0.1"]"#, offer(TUPLES, LIMITS)), .New)
+    assert old.session == Session.Ready { model: .None }
+}
+
+test "an offer that is not valid" {
+    let good = offer(TUPLES, LIMITS)
+    let cases: Vec<(str, str, str)> = [
+        ("\"maxDepth\":2000", "\"maxDepth\":0", "maxDepth")
+        ("\"maxNodes\":256", "\"maxNodes\":2147483648", "maxNodes")
+        ("\"maxNodes\":256", "\"maxNodes\":\"256\"", "maxNodes")
+        ("\"limits\"", "\"other\"", "limits")
+        ("\"tuples\"", "\"other\"", "tuples")
+        ("\"irVersion\":\"3.0.0\"", "\"irVersion\":\"4.0.0\"", "tuples")
+        ("\"irVersion\":\"3.0.0\"", "\"irVersion\":\"5.0.0\"", "tuples")
+        ("\"irVersion\":\"3.0.0\"", "\"irVersion\":\"3\"", "tuples")
+        ("\"codec\":\"ion-binary\"", "\"codec\":\"morphir-json\"", "tuples")
+        ("0.1.0-draft.1", "0.1.0-draft.2", "tuples")
+        ("morphir.frontend.compileModel", "morphir.frontend.compile", "tuples")
+        ("\"urn:test\"", "\" \"", "guarantees")
+        ("\"urn:test\"", "\"urn:test\",\"urn:test\"", "guarantees")
+        ("[\"urn:test\"]", "1", "guarantees")
+    ]
+    for case in cases {
+        let found = answer(hello(r#"["0.2.0-draft.1"]"#, changed(good, case.0, case.1)), .New)
+        assert found.session == Session.New
+        assert found.text.contains("\"code\":-32602,\"message\":\"Invalid model transport offer: \\\"${case.2}\\\"\"")
+    }
+}
+
+test "a session without a tuple has no model method" {
+    let none = "\"code\":-32013,\"message\":\"Model method was not negotiated\""
+    assert send(envelope(EMPTY, "4.0.0", ""), .Ready { model: .None }).text.contains(none)
+    let empty = answer(hello(r#"["0.2.0-draft.1"]"#, offer("[]", LIMITS)), .New)
+    assert empty.text.contains("\"modelTransport\":{\"tuples\":[],")
+    assert send(envelope(EMPTY, "4.0.0", ""), empty.session).text.contains(none)
+}
+
+test "an envelope gives the same files as plain IR" {
+    provide { std.sys.Host } {
+        let session = agreed(r#"{"maxEncodedBytes":2147483647,"maxDecodedBytes":2147483647,"maxDepth":2147483647,"maxNodes":2147483647}"#)
+        for sample in [("customer", "4.0.0"), ("schema", "3.0.0"), ("pricing", "4.0.0"), ("types", "4.0.0")] {
+            let ir = std.sys.Fs.read_text("samples/${sample.0}/model.json")?
+            let plain = answer("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"morphir.backend.generate\",\"params\":{\"ir\":$ir,\"target\":\"blood\"}}", session)
+            assert plain.text.contains("\"success\":true")
+            assert send(envelope(ir, sample.1, ""), session).text == plain.text
+        }
+    }
+}
+
+test "an envelope that is not valid" {
+    let good = envelope(EMPTY, "4.0.0", "")
+    let session = agreed(LIMITS)
+    assert send(good, session).text.contains("\"result\":{\"success\":true")
+    let length = "\"decodedByteLength\":${EMPTY.len()}"
+    let digest = std.enc.hex_32(std.crypto.sha256(EMPTY))
+    let cases: Vec<(str, str, str)> = [
+        ("\"model\":", "\"other\":", "invalid_params")
+        ("\"content\":\"", "\"content\":1,\"other\":\"", "invalid_params")
+        (length.clone(), "\"decodedByteLength\":-1", "invalid_params")
+        ("single-document", "tree", "invalid_params")
+        ("\"input\":", "\"other\":", "invalid_params")
+        (CONTEXT, "1", "invalid_params")
+        ("\"contextDigest\":\"1", "\"contextDigest\":\"A", "invalid_params")
+        ("\"modelId\":\"m\"", "\"modelId\":\" \"", "invalid_identity")
+        ("\"revision\":\"r\"", "\"revision\":\"\"", "invalid_identity")
+        ("\"operation\":\"morphir.backend.generateModel\"", "\"operation\":\"morphir.frontend.compileModel\"", "unsupported_tuple")
+        ("morphir-ir", "morphir-model", "unsupported_tuple")
+        ("\"codec\":\"morphir-json\",\"layout\"", "\"codec\":\"ion-binary\",\"layout\"", "unsupported_tuple")
+        ("{\"model\":{\"envelopeVersion\":\"0.1.0-draft.1\"", "{\"model\":{\"envelopeVersion\":\"0.1.0-draft.2\"", "unsupported_tuple")
+        ("\"irVersion\":\"4.0.0\"", "\"irVersion\":\"4.0.1\"", "unsupported_tuple")
+        ("\"irVersion\":\"4.0.0\"", "\"irVersion\":\"3.0.0\"", "unsupported_ir_version")
+        (digest.clone(), "00", "invalid_digest")
+        (digest, CONTEXT, "digest_mismatch")
+        (length.clone(), "\"decodedByteLength\":1", "length_mismatch")
+        ("\"content\":\"e", "\"content\":\"*", "invalid_base64")
+        (length, "\"decodedByteLength\":4097", "decoded_limit")
+    ]
+    for case in cases {
+        let found = send(changed(good, case.0, case.1), session)
+        assert found.text == refusal(case.2)
+        assert found.session == session
+    }
+    // The next request in the session is successful.
+    assert send(good, session).text.contains("\"result\":{\"success\":true")
+}
+
+test "the version in the model must be that of the envelope" {
+    let session = agreed(LIMITS)
+    for ir in ["{\"formatVersion\":3}", "{\"formatVersion\":\"4.1.0\"}", "{\"formatVersion\":{}}", "{}", "7"] {
+        assert send(envelope(ir, "4.0.0", ""), session).text == refusal("unsupported_ir_version")
+    }
+    assert send(envelope(changed(EMPTY, "4", "\"4.0.0\""), "4.0.0", ""), session).text.contains("\"success\":true")
+    // A problem below `formatVersion` is a diagnostic.
+    assert send(envelope(NO_DISTRIBUTION, "4.0.0", ""), session).text.contains("\"success\":false")
+    for ir in ["{", "", "{\"formatVersion\":4,}"] { assert send(envelope(ir, "4.0.0", ""), session).text == refusal("invalid_json") }
+}
+
+test "the limits of a session" {
+    // The model has five values, and its deepest value is at depth 3.
+    let ir = r#"{"formatVersion":4,"a,[{\"":[{ } , 1e5]}"#
+    let request = envelope(ir, "4.0.0", "")
+    let size = std.enc.base64_encoded_len(ir.len(), .Standard)
+    assert send(request, limited(size, ir.len(), 3, 5)).text.contains("\"success\":false")
+    assert send(request, limited(size - 1, ir.len(), 3, 5)).text == refusal("encoded_limit")
+    assert send(request, limited(size, ir.len() - 1, 3, 5)).text == refusal("decoded_limit")
+    assert send(request, limited(size, ir.len(), 2, 5)).text == refusal("depth_limit")
+    assert send(request, limited(size, ir.len(), 3, 4)).text == refusal("node_limit")
+}
+
+test "critical members, evidence and guarantees" {
+    let session = agreed(LIMITS)
+    let known = envelope(EMPTY, "4.0.0", r#","critical":["payload","payload.sha256","critical"]"#)
+    assert send(known, session).text.contains("\"success\":true")
+    assert send(envelope(EMPTY, "4.0.0", r#","critical":["payload.future"]"#), session).text == refusal(r#"unknown_critical_path at \"payload.future\""#)
+    let long: str = ""
+    for _ in 0..200 { long.push("x") }
+    assert send(envelope(EMPTY, "4.0.0", ",\"critical\":[\"$long\"]"), session).text == refusal("unknown_critical_path")
+    let evidence = ",\"evidence\":[{\"guarantee\":\"g\",\"modelId\":\"m\",\"modelRevision\":\"r\",\"contextDigest\":\"$CONTEXT\",\"scope\":\"s\",\"producer\":\"p\",\"evidence\":${payload("[1]")}}]"
+    let request = envelope(EMPTY, "4.0.0", evidence)
+    assert send(request, session).text.contains("\"success\":true")
+    assert send(changed(request, "\"producer\":\"p\"", "\"producer\":\"\""), session).text == refusal("invalid_evidence")
+    assert send(envelope(EMPTY, "4.0.0", changed(evidence, "morphir-json", "ion-binary")), session).text == refusal("unsupported_codec")
+    // The limits are for the sum of all payloads.
+    let tight = agreed("{\"maxEncodedBytes\":8192,\"maxDecodedBytes\":${EMPTY.len() + 2},\"maxDepth\":9,\"maxNodes\":99}")
+    assert send(request, tight).text == refusal("decoded_limit")
+    let wanted = changed(request, "\"target\"", r#""requiredGuarantees":[{"guarantee":"g","scope":"s"}],"target""#)
+    assert send(wanted, session).text == refusal("unknown_required_guarantee")
+}
+
+test "an envelope with an unknown target or option gives diagnostics" {
+    let request = envelope(EMPTY, "4.0.0", "")
+    let text = send(changed(request, "\"target\":\"blood\"", "\"target\":\"rust\",\"options\":{\"a\":1}"), agreed(LIMITS)).text
+    assert text.contains("\"code\":\"unknown_target\"") && text.contains("\"code\":\"unknown_option\"")
+}

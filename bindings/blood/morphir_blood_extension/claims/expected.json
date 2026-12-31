@@ -1,0 +1,60 @@
+{
+  "capabilities": {
+    "backend": {
+      "generate": true,
+      "irVersions": [
+        "3",
+        "4"
+      ],
+      "targets": [
+        "blood"
+      ]
+    },
+    "cancellation": false,
+    "incremental": false,
+    "modelTransport": {
+      "guarantees": [],
+      "limits": {
+        "maxDecodedBytes": 50331648,
+        "maxDepth": 1024,
+        "maxEncodedBytes": 67108864,
+        "maxNodes": 16777216
+      },
+      "tuples": [
+        {
+          "codec": "morphir-json",
+          "envelopeVersion": "0.1.0-draft.1",
+          "irVersion": "3.0.0",
+          "operation": "morphir.backend.generateModel",
+          "profile": "morphir-ir"
+        },
+        {
+          "codec": "morphir-json",
+          "envelopeVersion": "0.1.0-draft.1",
+          "irVersion": "4.0.0",
+          "operation": "morphir.backend.generateModel",
+          "profile": "morphir-ir"
+        }
+      ]
+    },
+    "progress": false,
+    "streaming": false
+  },
+  "claimsVersion": "0.1.0-draft.2",
+  "extension": {
+    "author": "FINOS",
+    "description": "Generates Blood source code from a Morphir Library",
+    "homepage": "https://github.com/finos/morphir-extensions",
+    "id": "morphir-blood",
+    "license": "Apache-2.0",
+    "name": "Morphir Blood",
+    "types": [
+      "backend"
+    ],
+    "version": "0.1.0"
+  },
+  "protocolVersions": [
+    "0.2.0-draft.1",
+    "0.1"
+  ]
+}

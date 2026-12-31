@@ -174,7 +174,7 @@ jobs:
         run: |
           set -euo pipefail
           # Short ids are lowercase letters, digits and -, so word splitting is safe.
-          shorts=$(bun .github/scripts/extension-bundle/cli.ts list)
+          shorts=$(bun .github/scripts/extension-bundle/cli.ts list rust)
           for short in $shorts; do
             mise run rust:bundle "$short" --out "$GITHUB_WORKSPACE/dist/$short" --git-commit "$GITHUB_SHA"
           done

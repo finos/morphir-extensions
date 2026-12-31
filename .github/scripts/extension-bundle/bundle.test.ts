@@ -7,9 +7,15 @@ import {
   crateVersion,
   descriptor,
   findExtension,
+  folder,
+  joinExtensions,
+  language,
+  packageVersion,
   parseTag,
   readExtensions,
   sha256,
+  versionFile,
+  versionIn,
   writeBundle,
 } from "./bundle.ts";
 
@@ -67,6 +73,58 @@ describe("rust/extensions.toml", () => {
 
   test("an unknown short id names the known ones", () => {
     expect(() => findExtension(extensions, "protobuf")).toThrow(/protobuf.*known: avro, openapi/);
+  });
+});
+
+describe("bindings/blood/extensions.toml", () => {
+  const list = readFileSync(join(root, "bindings/blood/extensions.toml"), "utf8");
+  const blood = findExtension(joinExtensions(extensions, readExtensions(list, "package")), "blood");
+
+  test("declares the Blood extension with its package and module", () => {
+    expect(blood).toEqual({
+      shortId: "blood",
+      package: "morphir_blood_extension",
+      extensionId: "morphir-blood",
+      module: "morphir-blood-extension.wasm",
+      checks: ["blood:lcr"],
+    });
+    expect([language(blood), language(avro)]).toEqual(["blood", "rust"]);
+    expect([folder(blood), folder(avro)]).toEqual([
+      "bindings/blood/morphir_blood_extension",
+      "rust/crates/morphir-avro-extension",
+    ]);
+  });
+
+  test("the package version and the expected claims agree", () => {
+    const version = versionIn(blood, readFileSync(join(root, versionFile(blood)), "utf8"));
+    const expected = JSON.parse(readFileSync(join(root, folder(blood), "claims/expected.json"), "utf8"));
+    expect(expected.extension.id).toBe(blood.extensionId);
+    expect(expected.extension.version).toBe(version);
+  });
+
+  test("an entry needs the package, and not the crate", () => {
+    const entry = '[extensions.a]\ncrate = "a"\nextension-id = "a"\nmodule = "a.wasm"\n';
+    expect(() => readExtensions(entry, "package")).toThrow(/extensions\.a\.package/);
+    expect(() => readExtensions(list)).toThrow(/extensions\.blood\.crate/);
+  });
+
+  test("an id that is in both lists is refused", () => {
+    expect(() => joinExtensions(extensions, [{ ...blood, shortId: "avro" }])).toThrow(/shortId "avro"/);
+    expect(() => joinExtensions(extensions, [{ ...blood, extensionId: "morphir-avro" }])).toThrow(
+      /extensionId "morphir-avro"/,
+    );
+  });
+
+  test("a package needs exactly one literal version", () => {
+    expect(packageVersion('Package {\n    name: "a"\n    version: "1.2.3"\n}\n')).toBe("1.2.3");
+    expect(() => packageVersion("Package {}")).toThrow(/no literal version/);
+    expect(() => packageVersion('version: "1.0.0"\nversion: "2.0.0"\n')).toThrow(/more than one/);
+  });
+
+  test("a difference from the committed claims names the package", () => {
+    const live = claims("morphir-blood", "0.1.0");
+    const bundle = input({ extension: blood, version: "0.1.0", claims: live, expectedClaims: {} });
+    expect(() => writeBundle(mkdtempSync(join(tmpdir(), "bundle-")), bundle)).toThrow(/morphir_blood_extension/);
   });
 });
 
