@@ -136,7 +136,7 @@ const modelTransport = {
 };
 
 if (models.length === 0) {
-  for (const sample of ["customer", "schema", "pricing", "types", "values", "functions"]) {
+  for (const sample of ["customer", "schema", "pricing", "types", "values", "functions", "dates"]) {
     models.push(fileURLToPath(new URL(`../samples/${sample}/model.json`, import.meta.url)));
   }
 }

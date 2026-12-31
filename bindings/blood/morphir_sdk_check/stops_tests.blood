@@ -45,6 +45,17 @@ test "a Decimal that is too large" {
     }
 }
 
+test "a date outside the years of Blood" {
+    let last = std.time.civil_from_days(std.time.CIVIL_MAX_DAY)
+    provide { std.os.Libc, std.test.TrapChild } {
+        std.test.expect_trap_kind(.AssertionFailed) { => let _ = morphir_sdk.local_date.add_days(1, last) }
+        std.test.expect_trap_kind(.AssertionFailed) { => let _ = morphir_sdk.local_date.add_months(1, last) }
+        std.test.expect_trap_kind(.AssertionFailed) { => let _ = morphir_sdk.local_date.from_calendar_date(-2147483649, .December, 31) }
+        std.test.expect_trap_kind(.AssertionFailed) { => let _ = morphir_sdk.local_date.from_ordinal_date(2147483648, 1) }
+        std.test.expect_trap_kind(.IntegerOverflow) { => let _ = morphir_sdk.local_date.add_weeks(std.i64.MAX, last) }
+    }
+}
+
 test "no case is left" {
     provide { std.os.Libc, std.test.TrapChild } {
         std.test.expect_trap_kind(.AssertionFailed) { => let _: i64 = morphir_sdk.basics.stop("no case is left") }

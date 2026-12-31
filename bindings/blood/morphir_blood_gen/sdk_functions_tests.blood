@@ -107,13 +107,13 @@ priv fn differences(files: Vec<SourceFile>, exceptions: Vec<str>) -> Vec<str> fa
     for module in sdk_modules()? {
         let name = module.name.text()
         let source: str = ""
-        for file in files { if file.path == "morphir_sdk/$name.blood" { source = file.text.clone() } }
+        for file in files { if file.path == "morphir_sdk/${sdk_file(name)}.blood" { source = file.text.clone() } }
         if source == "" && exceptions.contains(name) {
             found_exceptions.push(name)
             continue
         }
         // A file of the SDK can use its own types without the namespace.
-        let own = "morphir_sdk.$name."
+        let own = "morphir_sdk.${sdk_file(name)}."
         let available = signatures(source.replace(own, ""))
         let known: Vec<str> = []
         for entry in module.values {

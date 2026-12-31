@@ -87,7 +87,9 @@ days; a schema or a JSON form of a date.</p>
 <pre><code class="language-blood">pub struct Bond { pub maturity: std.time.Date, pub issued: std.time.Date }</code></pre>
 <p>This type has an order, a copy without cost and the text <code>2024-02-29</code>. A small program showed
 that it works in structs and as a type argument, and that the years -1, 33 and 10000 have the same text as
-in Elm. A Blood program that calls the generated code can use its own dates without a conversion. The
+in Elm. A Blood program that calls the generated code can use its own dates without a conversion. The generator
+accepts <code>&lt;</code>, <code>List.sort</code> and dictionary keys with dates, which the Elm compiler
+refuses. The
 standard library also converts a date to a day number and back, so we write no leap-year table.</p>
 <p>Alternative: a struct of our own around the date, as for <code>Decimal</code>. <code>Decimal</code>
 needs it because its text is different from the text of the Blood package. A date does not.</p>
@@ -115,6 +117,9 @@ years  = months / 12, without the remainder</code></pre>
 fraction. The result can be 1 too small: from 2 February 1951 to 2 February 2951 it gives 11999 months and
 not 12000. A check of its formula found no error for equal days when
 the first date is from 1900 to 2100 and the time is 100 years or less. We use integers, so each result is exact.</p>
+<p>The finished module was compared with <code>Morphir.SDK.LocalDate</code> in Elm: 20,000 different pairs of
+texts, with years below 0 too, and 16 results for each pair. 19,978 pairs give the same results. The other 22
+have only this difference in the months, and 5 of them also in the years; the shortest time is 7193 months.</p>
 
 <h3 id="date-4">DATE-4. <code>fromISO</code> reads each full ISO 8601 date</h3>
 <table>

@@ -19,6 +19,11 @@ Each extension has its own version and release tag `extension/<short-id>/v<versi
   Blood: `bindings/blood/extensions.toml` declares it. `qualify:moonbit` accepts
   `--model <file>` to replace its fixtures.
 
+- `morphir-blood` 0.2.0, not released yet: the SDK module `LocalDate`, with `Month` and
+  `DayOfWeek` (OpenSpec change `add-blood-local-date`). A `LocalDate` is a date of the Blood
+  standard library. `fromISO` refuses a text without a day, such as `2018-09`, and the
+  differences count full months and years.
+
 ### Changed
 
 - The Blood binding uses Blood 0.0.28.

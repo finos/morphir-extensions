@@ -8,8 +8,14 @@ const { join } = require("node:path");
 
 const COMMIT = "02055f2c2715f12595633fc674e203896c4e0591";
 const MODULES = [
-  "Basics", "Char", "String", "List", "Maybe", "Result", "Tuple", "Dict", "Set", "Int", "Decimal", "Key", "Aggregate",
+  "Basics", "Char", "String", "List", "Maybe", "Result", "Tuple", "Dict", "Set", "Int", "Decimal", "LocalDate", "Key",
+  "Aggregate",
 ];
+// Functions of the SDK that `Morphir.IR.SDK` does not have. `Morphir.SDK.LocalDate` in the same commit
+// has `intToMonth : Int -> Maybe Month`.
+const ADDED = {
+  LocalDate: '[ vSpec "intToMonth" [ ( "i", intType () ) ] (maybeType () (monthType ())) ]',
+};
 const SOURCE = `https://raw.githubusercontent.com/finos/morphir-elm/${COMMIT}/src/Morphir/IR/SDK`;
 
 // The parts of Elm that the module specifications use: application, `|>`, lists, tuples, records
@@ -140,7 +146,7 @@ async function main() {
   const shared = { ...BUILT_IN };
   const scopes = MODULES.map((module, i) => {
     const scope = Object.create(shared);
-    const definition = /^(moduleName|moduleSpec|typeSpec|[a-z]\w*Type)((?: \w+)*) =\n((?: .*\n|\n)+)/gm;
+    const definition = /^(moduleName|moduleSpec|typeSpec|config|[a-z]\w*Type)((?: \w+)*) =\n((?: .*\n|\n)+)/gm;
     for (const [, name, params, body] of sources[i].matchAll(definition)) {
       const names = params.split(" ").filter(Boolean);
       const run = (...args) => {
@@ -161,6 +167,12 @@ async function main() {
   let functions = 0;
   const modules = MODULES.map((module, i) => {
     const { types, values } = evaluate({ name: "moduleSpec" }, scopes[i]);
+    if (ADDED[module]) {
+      for (const [name, spec] of evaluate(parser(ADDED[module], module), scopes[i])) {
+        if (values.some(([other]) => other === name)) throw new Error(`${module} has ${name} now: remove it from ADDED`);
+        values.push([name, spec]);
+      }
+    }
     functions += values.length;
     return `\n${JSON.stringify(nameText(module))}:{"types":{${lines(types)}},"values":{${lines(values)}}}`;
   });

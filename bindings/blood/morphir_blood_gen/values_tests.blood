@@ -166,6 +166,22 @@ test "decimal literals keep their digits" {
     assert value_code("\"x\":$tpe", INT, match_json(named("x"), cases)).contains("        part_ if part_ == morphir_sdk.decimal.literal(\"1e-28\") => 1\n        _ => 0\n")
 }
 
+test "dates" {
+    let date: str = "\"morphir/SDK:local-date#local-date\""
+    let month = call("morphir/SDK:local-date#month", [named("x")])
+    let december = constructor_pattern("morphir/SDK:local-date#december", "")
+    let code = value_code("\"x\":$date", BOOL, match_json(month, [(december, "{\"Literal\":{\"literal\":{\"BoolLiteral\":true}}}"), (ANY, "{\"Literal\":{\"literal\":{\"BoolLiteral\":false}}}")]))
+    assert code.contains("pub fn f(x: std.time.Date) -> bool {") && code.contains("match morphir_sdk.local_date.month(x) {") && code.contains(".December => true")
+    // `Morphir.IR.SDK` does not have `intToMonth`, but the SDK does.
+    let maybe: str = "{\"Reference\":[\"morphir/SDK:maybe#maybe\",\"morphir/SDK:local-date#month\"]}"
+    assert value_code("\"n\":$INT", maybe, call("morphir/SDK:local-date#int-to-month", [named("n")])).contains("morphir_sdk.local_date.int_to_month(n)")
+    // Elm has no such dictionary, and the IR can have one.
+    let dict: str = "{\"Reference\":[\"morphir/SDK:dict#dict\",$date,$INT]}"
+    let insert = call("morphir/SDK:dict#insert", [call("morphir/SDK:local-date#add-days", [int("1"), named("x")]), int("2"), named("d")])
+    let inserted = value_code("\"x\":$date,\"d\":$dict", dict, insert)
+    assert inserted.contains("d: morphir_sdk.dict.Dict<std.time.Date, i64>") && inserted.contains("morphir_sdk.dict.insert(morphir_sdk.local_date.add_days(1, x), 2i64, d)")
+}
+
 test "two names for the content of a Box" {
     let inner = "{\"AsPattern\":{\"pattern\":${name_pattern("a")},\"name\":\"b\"}}"
     let result = basics("add", [call("morphir/SDK:tuple#second", [named("a")]), call("morphir/SDK:tuple#second", [named("b")])])
@@ -192,7 +208,7 @@ test "each value that cannot become Blood code is refused" {
         (match_json(int("1"), [(literal_pattern("\"IntegerLiteral\":-9223372036854775809"), int("1"))]), "number_out_of_range: m#f has the number -9223372036854775809, which is outside the range of `i64`")
         (call("acme/other:a#b", [int("1")]), "unsupported_dependency: m#f uses `acme/other:a#b`, which is in another package")
         (construct("acme/other:a#b", []), "unsupported_dependency: m#f uses the constructor `acme/other:a#b`, which is in another package")
-        (call("morphir/SDK:local-date#add-days", [int("1")]), "unsupported_sdk_function: m#f uses `morphir/SDK:local-date#add-days`, which `morphir_sdk` does not have")
+        (call("morphir/SDK:local-time#add-hours", [int("1")]), "unsupported_sdk_function: m#f uses `morphir/SDK:local-time#add-hours`, which `morphir_sdk` does not have")
         (call("acme/orders:m#nothing", []), "unsupported_value: m#f uses `m#nothing`, which the Library does not have")
         (named("x"), "unsupported_value: m#f uses the name `x`, which has no definition")
         (match_json(decimal_json("1e-29"), [(ANY, int("0"))]), "number_out_of_range: m#f has the decimal number 1e-29, which needs more than 96 bits or more than 28 digits after the point")

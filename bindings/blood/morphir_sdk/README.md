@@ -48,6 +48,18 @@ after the point.
 
 `morphir_sdk.decimal.literal` is not a function of Morphir. It is the number of a decimal literal.
 
+## Dates
+
+`LocalDate` is `std.time.Date`, in the Gregorian calendar for all years. A year has 32 bits. A result
+outside these years stops the program.
+
+`fromISO` reads a calendar date, a week date and an ordinal date, with or without the hyphens:
+`2018-09-26`, `2018-W39-3` and `2018-269` are the same date. The year has 4 digits, and it can have a `-`
+before it.
+
+`intToMonth` is in the source of the Morphir SDK, but not in `Morphir.IR.SDK`. The task `sdk-spec` adds it
+to the list.
+
 ## Differences from Morphir
 
 The reference is morphir-elm, which uses the numbers and texts of JavaScript.
@@ -70,6 +82,9 @@ The reference is morphir-elm, which uses the numbers and texts of JavaScript.
 | `tenth`, `bps` and `millionth` | They calculate with `Float`: `tenth 3` is `0.30000000000000004` | Exact: `0.3` |
 | `Decimal.fromString` of `-0`, `00`, `12e3`, `1.50e3` or `-1e2` | `Nothing` | The number, because the documentation of Morphir permits these texts |
 | `shiftDecimalRight` with a number below 0 or above 9 | Not correct | Correct |
+| `LocalDate.fromISO` of a text without a day: `2018`, `2018-09`, `2018-W39` | The first day of the year, the month or the week | `Nothing` |
+| `diffInMonths` and `diffInYears` over a very long time, about 600 years | Can be 1 too small, because they calculate with `Float` | Exact |
+| `<`, `compare`, `List.sort` and a key of a `Dict` with a `LocalDate` | The compiler refuses them | The order of the calendar |
 | The order of the entries of a `Dict` | The last new key first | By key, as in `elm/core`. Two dictionaries with the same entries are equal |
 | The groups of `groupBy` and `aggregate` | The last new group first | By key |
 | The items in a group | The last item first | The order of the list, as in the documentation of Morphir |

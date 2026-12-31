@@ -14,7 +14,7 @@ in WebAssembly.
 | `morphir_blood_gen/` | The generator of the extension |
 | [`morphir_sdk/`](morphir_sdk/README.md) | The Morphir SDK functions for generated code |
 | `morphir_sdk_check/` | Tests of the SDK functions that stop the program. For tests only |
-| `samples/` | Morphir models with their generated code in `output/`. `pricing`, `values` and `functions` have tests that call this code, and the last two have their Elm source |
+| `samples/` | Morphir models with their generated code in `output/`. `pricing`, `values`, `functions` and `dates` have tests that call this code, and the last three have their Elm source |
 
 ## Development
 

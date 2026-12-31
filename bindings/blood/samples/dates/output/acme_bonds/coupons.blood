@@ -1,0 +1,138 @@
+// Generated from the Morphir module `acme/bonds:coupons`. Do not edit.
+namespace acme_bonds.coupons
+
+/// A bond pays a coupon each `couponMonths` months, from the day of its issue to its maturity.
+@derive(Eq, Ord, Show)
+pub struct Bond {
+    pub issued: std.time.Date
+    pub maturity: std.time.Date
+    pub coupon_months: i64
+}
+
+@derive(Eq, Ord, Show)
+pub enum Quarter {
+    Quarter(i64, morphir_sdk.local_date.Month)
+}
+
+@derive(Eq, Ord, Show)
+pub enum Settlement {
+    AfterDays(i64)
+    OnDate(std.time.Date)
+}
+
+pub fn ages(r#from: std.time.Date, to: std.time.Date) -> Vec<i64> {
+    [
+        morphir_sdk.local_date.diff_in_days(r#from, to),
+        morphir_sdk.local_date.diff_in_weeks(r#from, to),
+        morphir_sdk.local_date.diff_in_months(r#from, to),
+        morphir_sdk.local_date.diff_in_years(r#from, to),
+    ]
+}
+
+/// Counted from the issue, so that a coupon on the last day of a month stays there.
+pub fn coupon(bond: acme_bonds.coupons.Bond, number: i64) -> std.time.Date {
+    morphir_sdk.local_date.add_months(number * bond.coupon_months, bond.issued)
+}
+
+pub fn coupon_count(bond: acme_bonds.coupons.Bond) -> i64 {
+    morphir_sdk.basics.integer_divide(
+        morphir_sdk.local_date.diff_in_months(bond.issued, bond.maturity),
+        bond.coupon_months,
+    )
+}
+
+pub fn coupons(bond: acme_bonds.coupons.Bond) -> Vec<std.time.Date> {
+    morphir_sdk.list.map(
+        morphir_sdk.list.range(1, acme_bonds.coupons.coupon_count(bond)),
+        { arg_ => acme_bonds.coupons.coupon(bond, arg_) },
+    )
+}
+
+pub fn describe(year: i64, month: i64, day: i64) -> str {
+    match morphir_sdk.local_date.from_parts(year, month, day) {
+        .Some(date) => morphir_sdk.local_date.to_iso_string(date)
+        .None => "no date"
+    }
+}
+
+/// Moves a day in a weekend to the next Monday.
+pub fn following(date: std.time.Date) -> std.time.Date {
+    match morphir_sdk.local_date.day_of_week(date) {
+        .Saturday => morphir_sdk.local_date.add_days(2, date)
+        .Sunday => morphir_sdk.local_date.add_days(1, date)
+        _ => date
+    }
+}
+
+pub fn is_year_end(date: std.time.Date) -> bool {
+    morphir_sdk.local_date.month(date) == morphir_sdk.local_date.Month.December
+        && morphir_sdk.local_date.day(date) == 31
+}
+
+pub fn quarter(date: std.time.Date) -> acme_bonds.coupons.Quarter {
+    match morphir_sdk.local_date.month(date) {
+        .January => acme_bonds.coupons.Quarter.Quarter(
+            morphir_sdk.local_date.year(date),
+            morphir_sdk.local_date.Month.January,
+        )
+        .February => acme_bonds.coupons.Quarter.Quarter(
+            morphir_sdk.local_date.year(date),
+            morphir_sdk.local_date.Month.January,
+        )
+        .March => acme_bonds.coupons.Quarter.Quarter(
+            morphir_sdk.local_date.year(date),
+            morphir_sdk.local_date.Month.January,
+        )
+        .April => acme_bonds.coupons.Quarter.Quarter(
+            morphir_sdk.local_date.year(date),
+            morphir_sdk.local_date.Month.April,
+        )
+        .May => acme_bonds.coupons.Quarter.Quarter(
+            morphir_sdk.local_date.year(date),
+            morphir_sdk.local_date.Month.April,
+        )
+        .June => acme_bonds.coupons.Quarter.Quarter(
+            morphir_sdk.local_date.year(date),
+            morphir_sdk.local_date.Month.April,
+        )
+        .July => acme_bonds.coupons.Quarter.Quarter(
+            morphir_sdk.local_date.year(date),
+            morphir_sdk.local_date.Month.July,
+        )
+        .August => acme_bonds.coupons.Quarter.Quarter(
+            morphir_sdk.local_date.year(date),
+            morphir_sdk.local_date.Month.July,
+        )
+        .September => acme_bonds.coupons.Quarter.Quarter(
+            morphir_sdk.local_date.year(date),
+            morphir_sdk.local_date.Month.July,
+        )
+        _ => acme_bonds.coupons.Quarter.Quarter(
+            morphir_sdk.local_date.year(date),
+            morphir_sdk.local_date.Month.October,
+        )
+    }
+}
+
+pub fn settle(traded: std.time.Date, settlement: acme_bonds.coupons.Settlement) -> std.time.Date {
+    match settlement {
+        .OnDate(date) => acme_bonds.coupons.following(date)
+        .AfterDays(days) => acme_bonds.coupons.following(morphir_sdk.local_date.add_days(days, traded))
+    }
+}
+
+/// The number of trades in each month, for example `2024-03`.
+pub fn trades_by_month(texts: Vec<str>) -> morphir_sdk.dict.Dict<str, i64> {
+    morphir_sdk.list.foldl(
+        morphir_sdk.dict.empty<str, i64>(),
+        morphir_sdk.list.filter_map(texts, morphir_sdk.local_date.from_iso),
+        { date, counts =>
+            let key: str = morphir_sdk.string.left(7, morphir_sdk.local_date.to_iso_string(date))
+            morphir_sdk.dict.insert(
+                key,
+                morphir_sdk.maybe.with_default(0i64, morphir_sdk.dict.get(key, counts)) + 1,
+                counts,
+            )
+        },
+    )
+}

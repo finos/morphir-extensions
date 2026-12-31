@@ -146,7 +146,8 @@ priv fn Generator.add_sdk(mut g: Generator) {
     if list.file.distribution() is .V4 { body } && body.contents is .Specs { modules, .. } {
         for module in modules {
             let name = module.name.text()
-            if !available.contains("morphir_sdk/$name.blood") { continue }
+            let file = sdk_file(name)
+            if !available.contains("morphir_sdk/$file.blood") { continue }
             for entry in module.types {
                 if entry.value.node is .Custom { params, constructors } {
                     let tpe = morphir_ir.FQName { package: body.package.clone(), module: module.name.clone(), local: entry.name.clone() }
@@ -166,11 +167,14 @@ priv fn Generator.add_sdk(mut g: Generator) {
                 let inputs: Vec<morphir_ir.v4.Type> = []
                 for input in entry.value.inputs { inputs.push(input.tpe.clone()) }
                 let function = morphir_ir.FQName { package: body.package.clone(), module: module.name.clone(), local: entry.name.clone() }
-                g.add_sdk_function(function, "morphir_sdk.$name.${value_name(entry.name)}", inputs, entry.value.output)
+                g.add_sdk_function(function, "morphir_sdk.$file.${value_name(entry.name)}", inputs, entry.value.output)
             }
         }
     }
 }
+
+/// The name of the file and of the namespace of an SDK module: `local-date` is `local_date`.
+fn sdk_file(module: str) -> str { module.replace("-", "_") }
 
 /// The name of an SDK constructor in Blood.
 priv fn sdk_constructor(name: morphir_ir.Name) -> str {
@@ -179,7 +183,7 @@ priv fn sdk_constructor(name: morphir_ir.Name) -> str {
         "nothing" => "None",
         "ok" => "Ok",
         "err" => "Err",
-        // `LT`, `EQ` and `GT`.
-        _ => name.text().upper(),
+        "lt" | "eq" | "gt" => name.text().upper(),
+        _ => type_name(name),
     }
 }
