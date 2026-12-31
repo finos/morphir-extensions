@@ -33,17 +33,17 @@ Bead `morphir-mcis` (label `repo:morphir-extensions`). The four groups can be on
 
 ## 4. Evidence and documentation
 
-- [ ] 4.1 Add `readTree`, `writeTree` and the two manifest nodes to the kit adapter and claim the layout
+- [x] 4.1 Add `readTree`, `writeTree` and the two manifest nodes to the kit adapter and claim the layout
   `tree` (TREE-7); verify with `blood:mck` that nothing fails and only YAML, Ion and pending cases are skipped.
-- [ ] 4.2 Write the YAML tree cases of the kit as JSON fixtures (TREE-7) and add their source and license to the fixture
+- [x] 4.2 Write the YAML tree cases of the kit as JSON fixtures (TREE-7) and add their source and license to the fixture
   README. Read each fixture from memory and from a directory and compare the results; verify with `blood:test`.
-- [ ] 4.3 Compare with the .NET CLI by hand, in both directions, for all samples and LCR, and measure time and
-  memory for LCR; verify that the results are recorded in the pull request with the CLI version.
-- [ ] 4.4 Update the README of `morphir_ir` (functions, order of modules, kit table), add one for `morphir_ir_fs`, and update `CHANGELOG.md`; verify that the
+- [x] 4.3 Compare with the .NET CLI by hand, in both directions, for all samples and LCR, and measure time and
+  memory for LCR; verify that the results are recorded in the design (TREE-7) and the pull request with the CLI version.
+- [x] 4.4 Update the README of `morphir_ir` (functions, order of modules, kit table), add one for `morphir_ir_fs`, and update `CHANGELOG.md`; verify that the
   README examples run as tests.
-- [ ] 4.5 Correct the row about `diffInMonths` in the README of `morphir_sdk`, and write `inputTypes` as objects in
+- [x] 4.5 Correct the row about `diffInMonths` in the README of `morphir_sdk`, and write `inputTypes` as objects in
   the sample `pricing`; verify with `blood:test` and `blood:extension` that the generated code does not change.
-- [ ] 4.6 Run `blood:check`, `blood:test`, `blood:wasm`, `blood:mck`, `blood:extension`, `blood:lcr` and
+- [x] 4.6 Run `blood:check`, `blood:test`, `blood:wasm`, `blood:mck`, `blood:extension`, `blood:lcr` and
   `mise run openspec:verify`; verify that all pass.
 
 ## Workflow follow-up

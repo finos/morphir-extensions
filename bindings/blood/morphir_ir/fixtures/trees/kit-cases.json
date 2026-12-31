@@ -1,0 +1,124 @@
+[
+  {
+    "case": "document-tree-0003",
+    "title": "Node filename is the escaped stem",
+    "readOnly": false,
+    "files": {
+      "manifest.json": {"formatVersion":4,"distribution":"Library","package":"my-org/my-project","pathBudget":4000},
+      "pkg/my-org/my-project/domain/module.json": {"formatVersion":4,"path":"domain","types":["user-ID"],"values":[]},
+      "pkg/my-org/my-project/domain/user-_id.type.json": {"formatVersion":4,"name":"user-ID","def":{"Public":{"doc":"The user's identifier","TypeAliasDefinition":{"typeParams":[],"typeExp":"morphir/SDK:string#string"}}}}
+    },
+    "file": {"formatVersion":4,"distribution":{"Library":{"packageName":"my-org/my-project","dependencies":{},"def":{"modules":{"domain":{"Public":{"types":{"user-ID":{"Public":{"doc":"The user's identifier","TypeAliasDefinition":{"typeParams":[],"typeExp":"morphir/SDK:string#string"}}}},"values":{}}}}}}}}
+  },
+  {
+    "case": "document-tree-0004",
+    "title": "A stem truncated for the path budget is recorded in fileNames",
+    "readOnly": false,
+    "files": {
+      "manifest.json": {"formatVersion":4,"distribution":"Library","package":"my-org/my-project","pathBudget":64},
+      "pkg/my-org/my-project/domain/module.json": {"formatVersion":4,"path":"domain","types":["customer-relationship-management-record"],"values":[],"fileNames":{"customer-relationship-management-record":"customer-relati__44a101f8"}},
+      "pkg/my-org/my-project/domain/customer-relati__44a101f8.type.json": {"formatVersion":4,"name":"customer-relationship-management-record","def":{"Public":{"TypeAliasDefinition":{"typeParams":[],"typeExp":"morphir/SDK:string#string"}}}}
+    },
+    "file": {"formatVersion":4,"distribution":{"Library":{"packageName":"my-org/my-project","dependencies":{},"def":{"modules":{"domain":{"Public":{"types":{"customer-relationship-management-record":{"Public":{"TypeAliasDefinition":{"typeParams":[],"typeExp":"morphir/SDK:string#string"}}}},"values":{}}}}}}}}
+  },
+  {
+    "case": "document-tree-0005",
+    "title": "A top-level $meta member is reserved and ignored",
+    "readOnly": true,
+    "files": {
+      "manifest.json": {"formatVersion":4,"distribution":"Library","package":"my-org/my-project","pathBudget":4000,"$meta":{"generator":"example"}},
+      "pkg/my-org/my-project/domain/module.json": {"formatVersion":4,"path":"domain","types":[],"values":[],"$meta":{"generator":"example"}}
+    },
+    "file": {"formatVersion":4,"distribution":{"Library":{"packageName":"my-org/my-project","dependencies":{},"def":{"modules":{"domain":{"Public":{"types":{},"values":{}}}}}}}}
+  },
+  {
+    "case": "document-tree-0007",
+    "title": "A Private module",
+    "readOnly": false,
+    "files": {
+      "manifest.json": {"formatVersion":4,"distribution":"Library","package":"my-org/my-project","pathBudget":4000},
+      "pkg/my-org/my-project/domain/module.json": {"formatVersion":4,"path":"domain","access":"Private","types":[],"values":[]}
+    },
+    "file": {"formatVersion":4,"distribution":{"Library":{"packageName":"my-org/my-project","dependencies":{},"def":{"modules":{"domain":{"Private":{"types":{},"values":{}}}}}}}}
+  },
+  {
+    "case": "document-tree-0008",
+    "title": "A dependency lives under deps",
+    "readOnly": false,
+    "files": {
+      "manifest.json": {"formatVersion":4,"distribution":"Library","package":"my-org/my-project","pathBudget":4000,"dependencies":["morphir/SDK"]},
+      "pkg/my-org/my-project/domain/module.json": {"formatVersion":4,"path":"domain","types":[],"values":[]},
+      "deps/morphir/_sdk/@/basics/module.json": {"formatVersion":4,"path":"basics","types":["int"],"values":[]},
+      "deps/morphir/_sdk/@/basics/int.type.json": {"formatVersion":4,"name":"int","spec":{"OpaqueTypeSpecification":{}}}
+    },
+    "file": {"formatVersion":4,"distribution":{"Library":{"packageName":"my-org/my-project","dependencies":{"morphir/SDK":{"modules":{"basics":{"types":{"int":{"OpaqueTypeSpecification":{}}},"values":{}}}}},"def":{"modules":{"domain":{"Public":{"types":{},"values":{}}}}}}}}
+  },
+  {
+    "case": "document-tree-0009",
+    "title": "An application's dependencies are definitions under deps",
+    "readOnly": false,
+    "files": {
+      "manifest.json": {"formatVersion":4,"distribution":"Application","package":"example","pathBudget":4000,"dependencies":["my-org/shared"],"entryPoints":{"start":{"target":"example:main#run","kind":"main"}}},
+      "pkg/example/main/module.json": {"formatVersion":4,"path":"main","types":[],"values":["run"]},
+      "pkg/example/main/run.value.json": {"formatVersion":4,"name":"run","def":{"Public":{"ExpressionBody":{"inputTypes":{},"outputType":"morphir/SDK:basics#unit","body":{"Unit":{}}}}}},
+      "deps/my-org/shared/@/util/module.json": {"formatVersion":4,"path":"util","types":[],"values":["identity"]},
+      "deps/my-org/shared/@/util/identity.value.json": {"formatVersion":4,"name":"identity","def":{"Public":{"ExpressionBody":{"inputTypes":{"x":"morphir/SDK:basics#int"},"outputType":"morphir/SDK:basics#int","body":{"Variable":"x"}}}}}
+    },
+    "file": {"formatVersion":4,"distribution":{"Application":{"packageName":"example","dependencies":{"my-org/shared":{"modules":{"util":{"Public":{"types":{},"values":{"identity":{"Public":{"ExpressionBody":{"inputTypes":{"x":"morphir/SDK:basics#int"},"outputType":"morphir/SDK:basics#int","body":{"Variable":"x"}}}}}}}}}},"def":{"modules":{"main":{"Public":{"types":{},"values":{"run":{"Public":{"ExpressionBody":{"inputTypes":{},"outputType":"morphir/SDK:basics#unit","body":{"Unit":{}}}}}}}}}},"entryPoints":{"start":{"target":"example:main#run","kind":"main"}}}}}
+  },
+  {
+    "case": "document-tree-0011",
+    "title": "v3 Library module with definition files",
+    "readOnly": false,
+    "files": {
+      "manifest.json": {"formatVersion":"3.1.0","distribution":"Library","package":"my-org/my-project","pathBudget":4000},
+      "pkg/my-org/my-project/domain/module.json": {"formatVersion":"3.1.0","path":"domain","types":["user"],"values":[]},
+      "pkg/my-org/my-project/domain/user.type.json": {"formatVersion":"3.1.0","name":"user","def":{"access":"Public","value":{"doc":"","value":["TypeAliasDefinition",[],["Reference",{},[[["morphir"],["s","d","k"]],[["string"]],["string"]],[]]]}}}
+    },
+    "file": {"formatVersion":3,"distribution":["Library",[["my","org"],["my","project"]],[],{"modules":[[[["domain"]],{"access":"Public","value":{"types":[[["user"],{"access":"Public","value":{"doc":"","value":["TypeAliasDefinition",[],["Reference",{},[[["morphir"],["s","d","k"]],[["string"]],["string"]],[]]]}}]],"values":[],"doc":null}}]]}]}
+  },
+  {
+    "case": "document-tree-0012",
+    "title": "v3 dependency specifications under deps",
+    "readOnly": false,
+    "files": {
+      "manifest.json": {"formatVersion":"3.1.0","distribution":"Library","package":"my-org/my-project","pathBudget":4000,"dependencies":["morphir/SDK"]},
+      "pkg/my-org/my-project/domain/module.json": {"formatVersion":"3.1.0","path":"domain","types":[],"values":[]},
+      "deps/morphir/_sdk/@/basics/module.json": {"formatVersion":"3.1.0","path":"basics","types":["int"],"values":[]},
+      "deps/morphir/_sdk/@/basics/int.type.json": {"formatVersion":"3.1.0","name":"int","spec":{"doc":"","value":["OpaqueTypeSpecification",[]]}}
+    },
+    "file": {"formatVersion":3,"distribution":["Library",[["my","org"],["my","project"]],[[[["morphir"],["s","d","k"]],{"modules":[[[["basics"]],{"types":[[["int"],{"doc":"","value":["OpaqueTypeSpecification",[]]}]],"values":[],"doc":null}]]}]],{"modules":[[[["domain"]],{"access":"Public","value":{"types":[],"values":[],"doc":null}}]]}]}
+  },
+  {
+    "case": "document-tree-0013",
+    "title": "v3 Specs tree",
+    "readOnly": false,
+    "files": {
+      "manifest.json": {"formatVersion":"3.1.0","distribution":"Specs","package":"my/pkg","pathBudget":4000},
+      "pkg/my/pkg/basics/module.json": {"formatVersion":"3.1.0","path":"basics","doc":"Basics.","types":["int"],"values":[]},
+      "pkg/my/pkg/basics/int.type.json": {"formatVersion":"3.1.0","name":"int","spec":{"doc":"","value":["OpaqueTypeSpecification",[]]}}
+    },
+    "file": {"formatVersion":"3.1.0","distribution":["Specs",[["my"],["pkg"]],[],{"modules":[[[["basics"]],{"types":[[["int"],{"doc":"","value":["OpaqueTypeSpecification",[]]}]],"values":[],"doc":"Basics."}]]}]}
+  },
+  {
+    "case": "document-tree-0014",
+    "title": "v3 cut stem in fileNames",
+    "readOnly": false,
+    "files": {
+      "manifest.json": {"formatVersion":"3.1.0","distribution":"Library","package":"my-org/my-project","pathBudget":64},
+      "pkg/my-org/my-project/domain/module.json": {"formatVersion":"3.1.0","path":"domain","types":["customer-relationship-management-record"],"values":[],"fileNames":{"customer-relationship-management-record":"customer-relati__44a101f8"}},
+      "pkg/my-org/my-project/domain/customer-relati__44a101f8.type.json": {"formatVersion":"3.1.0","name":"customer-relationship-management-record","def":{"access":"Public","value":{"doc":"","value":["TypeAliasDefinition",[],["Reference",{},[[["morphir"],["s","d","k"]],[["string"]],["string"]],[]]]}}}
+    },
+    "file": {"formatVersion":3,"distribution":["Library",[["my","org"],["my","project"]],[],{"modules":[[[["domain"]],{"access":"Public","value":{"types":[[["customer","relationship","management","record"],{"access":"Public","value":{"doc":"","value":["TypeAliasDefinition",[],["Reference",{},[[["morphir"],["s","d","k"]],[["string"]],["string"]],[]]]}}]],"values":[],"doc":null}}]]}]}
+  },
+  {
+    "case": "document-tree-0017",
+    "title": "v3 tree files ignore $meta",
+    "readOnly": true,
+    "files": {
+      "manifest.json": {"formatVersion":"3.1.0","distribution":"Library","package":"my-org/my-project","pathBudget":4000,"$meta":{"generator":"example"}},
+      "pkg/my-org/my-project/domain/module.json": {"formatVersion":"3.1.0","path":"domain","types":[],"values":[],"$meta":{"generator":"example"}}
+    },
+    "file": {"formatVersion":3,"distribution":["Library",[["my","org"],["my","project"]],[],{"modules":[[[["domain"]],{"access":"Public","value":{"types":[],"values":[],"doc":null}}]]}]}
+  }
+]

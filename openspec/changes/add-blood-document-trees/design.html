@@ -256,6 +256,24 @@ single-file form.</li>
 <li>A comparison with the .NET CLI, which is an independent implementation, for all samples and LCR, in both directions.
 We run it by hand and record it in the pull request. CI does not get a dependency on the .NET CLI.</li>
 </ul>
+<p><strong>Results.</strong> The kit gives 708 passes, 0 failures and 442 skipped checks. The comparison with the .NET CLI 0.5.0-alpha.7 used the
+seven samples, <code>acme-orders</code> in both versions, and LCR. Each tool wrote the same paths and read the tree of the other to an equal
+model. These differences are left:</p>
+<ul>
+<li>The .NET CLI sorts the types, values and constructors of a version 3 model. The library keeps the order of the model.</li>
+<li>The order of the modules after a read, as TREE-5 says. The .NET CLI also reads our LCR tree with a budget of 105 and its 25 short names, and gives
+the same bytes as for its own tree.</li>
+<li>The .NET CLI refuses our tree of <code>complete-example.json</code>. That file has a module <code>u-s/f-r-2052-a/data-tables</code>. The
+.NET CLI reads <code>u-s</code> as <code>US</code>, also in version 4 text. The canonical text in the kit case distributions-0004 keeps
+<code>u-s</code>, and the library does the same.</li>
+</ul>
+<table>
+<thead><tr><th>LCR, 3.5 MB, 823 files, macOS arm64</th><th>Blood, release build</th><th>.NET CLI</th></tr></thead>
+<tbody>
+<tr><td>One file to a tree</td><td>0.10 s, 47 MB</td><td>0.37 s, 287 MB</td></tr>
+<tr><td>A tree to one file</td><td>0.08 s, 29 MB</td><td>0.31 s, 315 MB</td></tr>
+</tbody>
+</table>
 <p>When YAML comes, the remaining checks of the kit become active, and the rewritten cases can go.</p>
 
 <h3 id="tree-8">TREE-8. The directory is a separate package</h3>
@@ -278,8 +296,10 @@ errors too:</p>
 <li>A path in the list is not relative, has an empty part, <code>.</code>, <code>..</code>, <code>\</code> or <code>:</code>, or is the
 same as another path when the case of letters does not count. <code>write_tree</code> does not make such paths, but a program can.</li>
 </ul>
-<p>When the removal of the new directory also fails, the message gives its name. The function does not make the write safe against a loss of
-power: it does not call <code>fsync</code>.</p>
+<p>When the removal of the new directory also fails, the message gives its name.</p>
+<p>The function does not make the write safe against a loss of power: it does not call <code>fsync</code>. For this reason it does not use
+<code>std.sys.Fs.write</code>, which waits for the disk two times for each file. With that function, LCR took 5.9 seconds to write, and without
+it 0.1 seconds. The rename already keeps a part of a tree out of the target when the program or a write fails.</p>
 <p>Two rules come from the other implementations:</p>
 <ul>
 <li>The writer accepts only a directory that does not exist or is empty. It writes to a new directory beside it and then renames it, as .NET

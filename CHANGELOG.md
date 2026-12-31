@@ -12,9 +12,13 @@ Each extension has its own version and release tag `extension/<short-id>/v<versi
 - `bindings/blood/morphir_ir`, a Blood library that reads, builds, writes and converts
   Morphir IR versions 1, 2, 3.0, 3.1 and 4.0 as single JSON files. It passes each case
   that it claims in the Morphir Compatibility Kit of finos/morphir CLI 0.4.0-beta.12 (IR
-  3.0, 3.1 and 4.0, JSON). YAML and document trees are not supported yet. There is no
+  3.0, 3.1 and 4.0, JSON). YAML is not supported yet. There is no
   release; use a Git dependency with a full commit (OpenSpec change
   `add-blood-ir-binding`).
+- `morphir_ir` reads and writes JSON document trees of IR versions 3.1 and 4.0
+  (`read_tree`, `read_tree_files`, `write_tree`), and the new Blood library
+  `bindings/blood/morphir_ir_fs` reads and writes them in directories (OpenSpec change
+  `add-blood-document-trees`).
 - The release workflow and `rust:bundle` can also release an extension that is written in
   Blood: `bindings/blood/extensions.toml` declares it. `qualify:moonbit` accepts
   `--model <file>` to replace its fixtures.

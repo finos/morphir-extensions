@@ -83,7 +83,7 @@ The reference is morphir-elm, which uses the numbers and texts of JavaScript.
 | `Decimal.fromString` of `-0`, `00`, `12e3`, `1.50e3` or `-1e2` | `Nothing` | The number, because the documentation of Morphir permits these texts |
 | `shiftDecimalRight` with a number below 0 or above 9 | Not correct | Correct |
 | `LocalDate.fromISO` of a text without a day: `2018`, `2018-09`, `2018-W39` | The first day of the year, the month or the week | `Nothing` |
-| `diffInMonths` and `diffInYears` over a very long time, about 600 years | Can be 1 too small, because they calculate with `Float` | Exact |
+| `diffInMonths` and `diffInYears` of some dates far from today | Can be 1 too small, because they calculate with `Float`: from 1366-04-01 to 1366-05-01 is 0 months | Exact |
 | `<`, `compare`, `List.sort` and a key of a `Dict` with a `LocalDate` | The compiler refuses them | The order of the calendar |
 | The order of the entries of a `Dict` | The last new key first | By key, as in `elm/core`. Two dictionaries with the same entries are equal |
 | The groups of `groupBy` and `aggregate` | The last new group first | By key |

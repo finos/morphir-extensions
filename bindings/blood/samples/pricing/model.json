@@ -331,16 +331,10 @@
                 "reprice": {
                   "Public": {
                     "ExpressionBody": {
-                      "inputTypes": [
-                        [
-                          "quote",
-                          "pricing:quotes#quote"
-                        ],
-                        [
-                          "price",
-                          "morphir/SDK:decimal#decimal"
-                        ]
-                      ],
+                      "inputTypes": {
+                        "quote": "pricing:quotes#quote",
+                        "price": "morphir/SDK:decimal#decimal"
+                      },
                       "outputType": "pricing:quotes#quote",
                       "body": {
                         "UpdateRecord": {

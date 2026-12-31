@@ -165,3 +165,40 @@ priv fn library(package: Path, names: Vec<Path>, modules: Vec<classic.ModuleDefi
 }
 
 priv fn ir_module(name: Path) -> classic.ModuleDefinition { classic.ModuleDefinition { name: name.clone(), access: .Public, types: [], values: [] } }
+
+test "the tree cases of the compatibility kit" {
+    provide { std.sys.Host } {
+        let doc = std.json.Doc.parse(std.sys.Fs.read_text("morphir_ir/fixtures/trees/kit-cases.json")?)?
+        let count: u64 = 0
+        let cases = doc.root().elems()
+        while cases.next(doc.root()) is .Some(c) {
+            let name = c.get("case").get()?.as_str().get()?.clone()
+            let list = c.get("files").get()?
+            let files: Vec<TreeFile> = []
+            let it = list.fields()
+            while it.next(list) is .Some(f) { files.push(TreeFile { path: f.key_str(), text: Json.from_node(f.value).text() }) }
+            let result = read_tree_files(files, ReadOptions {})?
+            assert result.warnings.is_empty()
+            std.r#test.assert_eq(name, write(result.file)?, Json.from_node(c.get("file").get()?).text())
+            // A tree with `$meta` is only for readers: a writer does not write it.
+            let is_read_only = c.get("readOnly").get()?.as_bool().get()?
+            let written = write_tree(result.file, TreeOptions { path_budget: result.path_budget })?
+            assert written.len() == files.len()
+            for f in files { assert (find(written, f.path) == f.text) != (is_read_only) }
+            count += 1
+        }
+        assert count == 11
+    }
+}
+
+// The example of README.md. Change both together.
+test "the example of the README for trees" {
+    let file = read_tree_files(orders(), ReadOptions {})?.file
+    let paths: Vec<str> = []
+
+    let files = morphir_ir.write_tree(file, morphir_ir.TreeOptions {})?
+    for f in files { paths.push(f.path.clone()) }
+
+    let result = morphir_ir.read_tree_files(files, morphir_ir.ReadOptions {})?
+    assert result.file == file && paths.len() == 7
+}

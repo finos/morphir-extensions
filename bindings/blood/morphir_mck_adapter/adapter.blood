@@ -6,11 +6,12 @@ pub enum Answer {
     Exit
 }
 
-const NODES: [str; 18] = [
+const NODES: [str; 20] = [
     "Name", "Path", "FQName", "FormatVersion", "Type", "Literal", "Pattern", "Value",
     "TypeSpecification", "TypeDefinition", "ValueSpecification", "ValueDefinition",
     "AccessControlledTypeDefinition", "AccessControlledValueDefinition",
     "ModuleDefinition", "ModuleSpecification", "IRFile", "Distribution",
+    "DistributionManifestFile", "ModuleManifestFile",
 ]
 
 /// A problem that the kit sees. `stage` is `syntax`, `normalization` or `semantic`.
@@ -46,7 +47,14 @@ pub fn answer(line: [u8]) -> Answer {
             let result = decode(root) catch { p => { return .Text { json: problem_text(id, p) } } }
             .Text { json: decoded_text(id, result) }
         }
-        "readTree" | "writeTree" => refuse(id, "unsupported_layout", "this binding has no document trees"),
+        "readTree" => {
+            let result = read_tree(root) catch { p => { return .Text { json: problem_text(id, p) } } }
+            .Text { json: decoded_text(id, result) }
+        }
+        "writeTree" => {
+            let files = write_tree(root) catch { p => { return .Text { json: problem_text(id, p) } } }
+            .Text { json: files_text(id, files) }
+        }
         _ => refuse(id, "protocol_error", "unknown operation ${std.text.fmt_quoted(op)}"),
     }
 }
@@ -62,8 +70,9 @@ priv fn refuse(id: str, code: str, message: str) -> Answer {
     .Text { json: problem_text(id, Problem { code: code.clone(), stage: "semantic", path: "", message: message.clone() }) }
 }
 
-/// The kit writes the root as `/`, a JSON Pointer writes it as the empty text.
-priv fn cursor(path: str) -> str { if path.is_empty() { "/" } else { path.clone() } }
+/// The kit writes the root as `/`, a JSON Pointer writes it as the empty text. In a tree, the
+/// pointer comes after `#`.
+priv fn cursor(path: str) -> str { if path.is_empty() || path.ends_with("#") { "${path}/" } else { path.clone() } }
 
 priv fn capabilities(id: str) -> str {
     let o = morphir_ir.codec.Out.new()
@@ -83,7 +92,7 @@ priv fn capabilities(id: str) -> str {
     o.key("profiles")
     o.raw("[\"json\"]")
     o.key("layouts")
-    o.raw("[\"single\"]")
+    o.raw("[\"single\",\"tree\"]")
     o.key("paths")
     o.raw("[\"current\",\"pinned\"]")
     o.key("nodes")
@@ -159,23 +168,36 @@ priv fn semantic(code: str, message: str) -> Problem {
     Problem { code: code.clone(), stage: "semantic", path: "", message: message.clone() }
 }
 
+priv fn version_member(request: std.json.DocNode) -> str {
+    match request.get("version") {
+        .Some(n) => morphir_ir.codec.number_text(n),
+        .None => "",
+    }
+}
+
+priv fn is_stripped(request: std.json.DocNode) -> bool { request.get("strip") is .Some(s) && (s.as_bool() ?? false) }
+
+priv fn other_version(wanted: str) -> Problem {
+    Problem { code: "version_mismatch", stage: "semantic", path: "/formatVersion", message: "the file does not have version ${wanted}" }
+}
+
 priv fn decode(request: std.json.DocNode) -> Decoded fails { Problem } {
     let profile = member(request, "profile")
     if profile != "json" { fail semantic("unsupported_profile", "this binding reads json, not ${profile}") }
     let node = member(request, "node")
     let input = member(request, "input")
-    let version: str = match request.get("version") {
-        .Some(n) => morphir_ir.codec.number_text(n),
-        .None => "",
-    }
-    let strip = request.get("strip") is .Some(s) && (s.as_bool() ?? false)
+    let version = version_member(request)
+    let strip = is_stripped(request)
     if node == "IRFile" || node == "Distribution" {
-        if is_other_version(input, version) {
-            fail Problem { code: "version_mismatch", stage: "semantic", path: "/formatVersion", message: "the file does not have version ${version}" }
-        }
+        if is_other_version(input, version) { fail other_version(version) }
         return decode_file(input, strip) catch { r => { fail problem_of(r) } }
     }
     if node == "FormatVersion" { return decode_version(input) catch { r => { fail problem_of(r) } } }
+    if node == "DistributionManifestFile" || node == "ModuleManifestFile" {
+        if is_other_version(input, version) { fail other_version(version) }
+        if node == "ModuleManifestFile" { return decode_module(input, version) catch { r => { fail problem_of(r) } } }
+        return decode_manifest(input) catch { r => { fail problem_of(r) } }
+    }
     match version {
         "3" => decode_classic(input, node, strip) catch { r => { fail problem_of(r) } },
         "4" => decode_v4(input, node, strip) catch { r => { fail problem_of(r) } },
@@ -197,12 +219,16 @@ priv fn is_other_version(input: str, wanted: str) -> bool {
 
 priv fn decode_file(input: str, strip: bool) -> Decoded fails { morphir_ir.Refusal } {
     let result = morphir_ir.read_with(input, morphir_ir.ReadOptions { supported: morphir_ir.SupportTable.from_version_3() })?
-    let kind: str = match result.file.distribution() {
+    decoded_file(result.file, result.warnings, strip)?
+}
+
+priv fn decoded_file(file: morphir_ir.File, warnings: Vec<morphir_ir.Warning>, strip: bool) -> Decoded fails { morphir_ir.Refusal } {
+    let kind: str = match file.distribution() {
         .Classic { body } => match body { .Library { .. } => "Library", .Specs { .. } => "Specs" },
         .V4 { body } => match body.contents { .Library { .. } => "Library", .Specs { .. } => "Specs", .Application { .. } => "Application" },
     }
-    let json = if strip { morphir_ir.write_without_attributes(result.file)? } else { morphir_ir.write(result.file)? }
-    Decoded { kind, json, warnings: result.warnings.clone() }
+    let json = if strip { morphir_ir.write_without_attributes(file)? } else { morphir_ir.write(file)? }
+    Decoded { kind, json, warnings: warnings.clone() }
 }
 
 priv fn decode_version(input: str) -> Decoded fails { morphir_ir.Refusal } {

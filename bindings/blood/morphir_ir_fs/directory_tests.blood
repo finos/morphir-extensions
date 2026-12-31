@@ -72,6 +72,39 @@ test "a directory gives the same result as memory" {
     }
 }
 
+test "the tree cases of the compatibility kit, from a directory and from memory" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("morphir_ir/fixtures/trees/kit-cases.json")?
+        provide { std.sys.MemFs } {
+            let doc = std.json.Doc.parse(text)?
+            let count: u64 = 0
+            let cases = doc.root().elems()
+            while cases.next(doc.root()) is .Some(c) {
+                let list = c.get("files").get()?
+                let files: Vec<morphir_ir.TreeFile> = []
+                let it = list.fields()
+                while it.next(list) is .Some(f) { files.push(morphir_ir.TreeFile { path: f.key_str(), text: morphir_ir.Json.from_node(f.value).text() }) }
+                write_directory("/case$count", files)?
+                let found = provide { Directory("/case$count") } { outcome() }
+                std.r#test.assert_eq("case $count", found, "ok: ${morphir_ir.Json.from_node(c.get("file").get()?).text()}")
+                assert found == from_memory(files)
+                count += 1
+            }
+            assert count == 11
+        }
+    }
+}
+
+test "the published trees, from a real directory" {
+    provide { std.sys.Host } {
+        for version in ["v3.1", "v4"] {
+            let root = "morphir_ir/fixtures/trees/acme-orders/$version"
+            let single = morphir_ir.read(std.sys.Fs.read_text("$root/single-file.json")?)?
+            assert provide { Directory("$root/tree") } { outcome() } == "ok: ${morphir_ir.write(single.file)?}"
+        }
+    }
+}
+
 test "a symbolic link in a tree" {
     provide { std.sys.MemFs } {
         write_directory("/out", tree())?
@@ -166,5 +199,18 @@ test "a real directory" {
         } catch { e => "$e" }
         temp.close()?
         assert found == "pkg/link: a tree cannot have symbolic links"
+    }
+}
+
+// The example of README.md. Change both together.
+test "the example of the README" {
+    provide { std.sys.MemFs } {
+        write_directory("orders", tree())?
+
+        let result = provide { morphir_ir_fs.Directory("orders") } { morphir_ir.read_tree(morphir_ir.ReadOptions {})? }
+        let files = morphir_ir.write_tree(result.file, morphir_ir.TreeOptions {})?
+        morphir_ir_fs.write_directory("orders-copy", files)?
+
+        assert provide { Directory("orders-copy") } { outcome() } == provide { Directory("orders") } { outcome() }
     }
 }

@@ -108,11 +108,20 @@ priv fn fill(staging: str, target: str, files: Vec<morphir_ir.TreeFile>) needs {
         let path = std.path.join(staging, f.path)
         let dir: str = if std.path.parent_view_in(std.path.host_flavor(), path) is .Some(d) { "$d" } else { "" }
         if made.insert("$dir") { std.sys.Fs.make_dir_all(dir)? }
-        let bytes: [u8] = f.text
-        std.sys.Fs.write(path, bytes.to_vec())?
+        write_new(path, f.text)?
     }
     // This fails when the target got files after the check.
     std.sys.Fs.rename(staging, target)?
+}
+
+/// Writes a file that did not exist. `std.sys.Fs.write` waits for the disk two times for each file,
+/// which takes seconds for a large tree. The rename of the directory makes that unnecessary here.
+priv fn write_new(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(path, .CreateNew)?
+    let error: Option<std.sys.IoError> = .None
+    std.sys.Fs.write_all(file, text) catch { e => { error = .Some(e) } }
+    std.sys.Fs.close(move file)?
+    if error is .Some(e) { fail e.clone() }
 }
 
 /// Makes a directory that did not exist, so its removal cannot remove files of another program.
