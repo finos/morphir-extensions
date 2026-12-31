@@ -322,4 +322,4 @@ jobs:
         run: |
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false \
             --title "$EXTENSION_ID $VERSION" \
-            --notes "Morphir extension \`$EXTENSION_ID\` $VERSION: an Extism guest (\`extism-kernel-v1\`) for MEP 0.1, with \`release.json\`, SHA-256 files and build provenance attestations. Verify an asset with \`gh attestation verify <file> --repo $GITHUB_REPOSITORY --signer-workflow $GITHUB_REPOSITORY/.github/workflows/extension-release.yml\`."
+            --notes "Morphir extension \`$EXTENSION_ID\` $VERSION: an Extism guest (\`extism-kernel-v1\`) for the Morphir Extension Protocol, with \`release.json\` (its claims, with the protocol versions), SHA-256 files and build provenance attestations. Verify an asset with \`gh attestation verify <file> --repo $GITHUB_REPOSITORY --signer-workflow $GITHUB_REPOSITORY/.github/workflows/extension-release.yml\`."

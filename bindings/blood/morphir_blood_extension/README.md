@@ -2,7 +2,7 @@
 
 This extension generates [Blood](https://github.com/anomalyco/blood) source code from a Morphir
 Library: its types and its functions. It is a WebAssembly module for hosts that speak the Morphir
-Extension Protocol (MEP), version `0.2.0-draft.1` or `0.1`. It is in development and has no release.
+Extension Protocol (MEP), version `0.2.0-draft.1` or `0.1`.
 
 | | |
 | --- | --- |
@@ -16,8 +16,45 @@ Extension Protocol (MEP), version `0.2.0-draft.1` or `0.1`. It is in development
 
 ## Generate code
 
-There is no release that you can install in a Morphir CLI. From the root of this repository, these
-commands build the module and run it in Node with one model or more:
+### With the MoonBit CLI
+
+You need the [MoonBit CLI](https://github.com/finos/morphir-moonbit) 0.1.0 or later. Download the release
+and check the files:
+
+```sh
+gh release download extension/blood/v0.1.0 --repo finos/morphir-extensions --dir morphir-blood
+cd morphir-blood
+shasum -a 256 --check ./*.sha256
+```
+
+Write a pin. It tells the CLI which module to run, and the CLI refuses a module with another SHA-256:
+
+```sh
+cat > pin.json <<EOF
+{
+  "contractVersion": "0.2.0",
+  "artifact": {
+    "path": "$PWD/morphir-blood-0.1.0.wasm",
+    "sha256": "$(cut -c1-64 morphir-blood-0.1.0.wasm.sha256)"
+  },
+  "runtime": { "kind": "wasm", "abi": "extism-kernel-v1" },
+  "origin": "finos/morphir-extensions extension/blood/v0.1.0"
+}
+EOF
+```
+
+Then generate the code of a model in the new folder `code`:
+
+```sh
+morphir extension generate model.json --target blood --extension-pin pin.json --output code
+```
+
+The MoonBit CLI refuses a model with more than 100,000 JSON values, before it calls the module. The
+Liquidity Coverage Ratio example of finos/morphir is larger than that.
+
+### From this repository
+
+From the root of the repository, these commands build the module and run it in Node with one model or more:
 
 ```sh
 MISE_ENV=blood mise install

@@ -15,23 +15,15 @@ Each extension has its own version and release tag `extension/<short-id>/v<versi
   3.0, 3.1 and 4.0, JSON). YAML and document trees are not supported yet. There is no
   release; use a Git dependency with a full commit (OpenSpec change
   `add-blood-ir-binding`).
-- `bindings/blood/morphir_blood_extension`, the start of an extension `morphir-blood` that
-  generates Blood code from a Morphir Library of IR version 3 or 4. It speaks MEP
-  `0.2.0-draft.1`, with model envelopes for IR `3.0.0` and `4.0.0`, and MEP `0.1`. It
-  generates records, custom types, aliases and functions with literals, operators, calls,
-  records, `let`, `if` and matches. Lambdas, partial applications and local functions work
-  as arguments of a call; functions in data give a diagnostic. Its package `morphir_sdk` has
-  the SDK modules Basics, Char, String, List, Maybe, Result, Tuple, Dict, Set, Int, Decimal,
-  Key and Aggregate. `bindings/blood/samples` has models with their generated code.
-  `mise run blood:lcr` generates and checks the full Liquidity Coverage Ratio example of
-  finos/morphir. There is no release (OpenSpec change `add-blood-extension`).
 - The release workflow and `rust:bundle` can also release an extension that is written in
   Blood: `bindings/blood/extensions.toml` declares it. `qualify:moonbit` accepts
   `--model <file>` to replace its fixtures.
 
 ### Changed
 
-- The Blood binding and extension use Blood 0.0.28 and `extism-blood-pdk` 0.3.1.
+- The Blood binding uses Blood 0.0.28.
+- The notes of a new release no longer say that an extension is for MEP 0.1 only; they
+  refer to the protocol versions in `release.json`.
 - CI jobs no longer download tools that they do not use, so the OpenSpec job does not
   fail on the anonymous GitHub API rate limit.
 - OpenSpec moves from 1.14.3 to 2.2.0, and `mission-control-tools` from 0.1.0 to
@@ -56,6 +48,27 @@ Each extension has its own version and release tag `extension/<short-id>/v<versi
 - Archive the OpenSpec change `move-avro-and-openapi-extensions`; its specs
   `extension-bundle-release`, `avro-extension` and `openapi-extension` are now in
   `openspec/specs/`.
+
+## morphir-blood 0.1.0 - 2026-12-31
+
+Release `extension/blood/v0.1.0`, the first release of an extension that is written in Blood.
+Its README is `bindings/blood/morphir_blood_extension/README.md`.
+
+### Added
+
+- The extension `morphir-blood`, target `blood`, which generates Blood code from a Morphir
+  Library of IR version 3 or 4 (OpenSpec change `add-blood-extension`). The output is a
+  complete workspace for Blood 0.0.28: one package for the Library, and `morphir_sdk`.
+- It generates records, custom types, aliases and functions with literals, operators, calls,
+  records, `let`, `if` and matches. Lambdas, partial applications and local functions work
+  as arguments of a call. Content that it cannot generate, such as a function in data, gives
+  a diagnostic, and then it writes no files.
+- `morphir_sdk` has the SDK modules Basics, Char, String, List, Maybe, Result, Tuple, Dict,
+  Set, Int, Decimal, Key and Aggregate.
+- The module speaks MEP `0.2.0-draft.1`, with model envelopes for IR `3.0.0` and `4.0.0`, and
+  MEP `0.1`. It is an Extism guest that is built with `extism-blood-pdk` 0.3.1.
+- `bindings/blood/samples` has models with their generated code. `mise run blood:lcr`
+  generates and checks the full Liquidity Coverage Ratio example of finos/morphir.
 
 ## morphir-avro 0.4.0 and morphir-openapi 0.5.0 - 2026-11-01
 
