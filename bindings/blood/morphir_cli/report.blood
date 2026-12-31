@@ -1,0 +1,188 @@
+/// What a command tells its user, as text for people or as JSON for programs.
+namespace morphir_cli
+
+/// The result of one command line: what the program prints, and its exit code.
+@derive(Eq, Show)
+pub struct Outcome {
+    pub code: u8
+    /// For the standard output: only data.
+    pub out: str
+    /// For the standard error output: text for people.
+    pub err: str
+}
+
+/// Why a command failed.
+@derive(Copy, Eq, Show)
+pub enum ErrorCode { Syntax, CannotRead, InvalidModel, CannotWrite }
+
+/// The stable spelling in a JSON result.
+pub fn ErrorCode.text(c: ErrorCode) -> str {
+    match c {
+        .Syntax => "syntax",
+        .CannotRead => "cannot_read",
+        .InvalidModel => "invalid_model",
+        .CannotWrite => "cannot_write",
+    }
+}
+
+/// 1 when the model is the problem, 2 when the command could not do its work.
+pub fn ErrorCode.exit_code(c: ErrorCode) -> u8 {
+    match c {
+        .InvalidModel => 1,
+        .Syntax | .CannotRead | .CannotWrite => 2,
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Severity { Error, Warning }
+
+priv fn Severity.text(s: Severity) -> str {
+    match s { .Error => "error", .Warning => "warning" }
+}
+
+/// One problem or warning, with its place.
+@derive(Eq, Show)
+pub struct Diagnostic {
+    pub severity: Severity
+    pub code: str
+    pub message: str
+    /// The path of the file as the user can open it.
+    pub file: str
+    /// A JSON Pointer in the file. The empty text is the whole file.
+    pub path: str
+    /// The place in the text, when the file is not JSON.
+    pub position: Option<std.json.Location> = .None
+}
+
+/// The data of a command that succeeded.
+@derive(Eq, Show)
+pub enum Success {
+    Help { text: str }
+    Version { text: str }
+    Validated { input: str, layout: Layout, version: morphir_ir.FormatVersion, distribution: str }
+}
+
+@derive(Eq, Show)
+pub enum End {
+    Done(Success)
+    Failed { error: ErrorCode, message: str }
+}
+
+/// A finished command.
+@derive(Eq, Show)
+pub struct Report {
+    pub command: str
+    pub end: End
+    pub diagnostics: Vec<Diagnostic>
+}
+
+/// The texts and the exit code of a report.
+pub fn Report.outcome(r: Report, json: bool) -> Outcome {
+    let code: u8 = match r.end { .Done(_) => 0, .Failed { error, .. } => error.exit_code() }
+    if json { return Outcome { code, out: r.json(code), err: "" } }
+    let err: str = ""
+    for d in r.diagnostics { err.push("${d.line()}\n") }
+    let out: str = ""
+    match r.end {
+        .Done(.Help { text }) => { out.push(closed(text)) }
+        .Done(.Version { text }) => { out.push(closed(text)) }
+        .Done(.Validated { input, version, distribution, .. }) => {
+            err.push("${printable(input)}: the structure is correct ($distribution, version ${version.text()}). Types and references are not checked.\n")
+        }
+        .Failed { error, message } => {
+            // The line of the diagnostic already has the message for the other codes.
+            if error == ErrorCode.InvalidModel || error == ErrorCode.Syntax { err.push(closed(message)) }
+        }
+    }
+    Outcome { code, out, err }
+}
+
+priv fn closed(text: str) -> str { if text.ends_with("\n") { text.clone() } else { "$text\n" } }
+
+/// A problem with the command line without the help that comes after it. Other messages do not
+/// change.
+priv fn brief(error: ErrorCode, message: str) -> str {
+    if error != ErrorCode.Syntax { return message.clone() }
+    let end = message.find("\n\nUsage:") ?? message.len()
+    let text: str = message[0..end]
+    if text.starts_with("error: ") { "${text[7..text.len()]}" } else { text }
+}
+
+/// `<file>:<line>:<column>: error[<code>] at <path>: <message>`
+priv fn Diagnostic.line(d: Diagnostic) -> str {
+    let position: str = if d.position is .Some(p) { ":${p.line}:${p.column}" } else { "" }
+    let at: str = if d.path.is_empty() { "" } else { " at ${d.path}" }
+    printable("${d.file}$position: ${d.severity.text()}[${d.code}]$at: ${d.message}")
+}
+
+/// A model can come from another person, and its names go into messages. A control character in a
+/// name must not reach the terminal, where it can start a command of the terminal, so it
+/// becomes the replacement character.
+priv fn printable(text: str) -> str {
+    let out: str = ""
+    for c in text.chars() {
+        if c < 0x20 || (c >= 0x7f && c < 0xa0) { out.push("\u{fffd}") } else { out.push_char(c) }
+    }
+    out
+}
+
+/// One line with the profile `morphir/command-result` of the MoonBit CLI.
+priv fn Report.json(r: Report, code: u8) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("profile", "morphir/command-result")
+    w.field_str("contractVersion", "0.1.0")
+    w.field_str("command", r.command)
+    w.field_str("state", if code == 0 { "succeeded" } else { "failed" })
+    w.field_u64("exitCode", code.to_u64())
+    match r.end {
+        .Done(success) => {
+            w.key("result")
+            write_success(mut w, success)
+        }
+        .Failed { error, message } => {
+            w.key("error")
+            w.begin_object()
+            w.field_str("code", error.text())
+            w.field_str("message", brief(error, message))
+            w.end_object()
+        }
+    }
+    w.key("diagnostics")
+    w.begin_array()
+    for d in r.diagnostics {
+        w.begin_object()
+        w.field_str("severity", d.severity.text())
+        w.field_str("code", d.code)
+        w.field_str("message", d.message)
+        w.field_str("file", d.file)
+        w.field_str("path", d.path)
+        if d.position is .Some(p) {
+            w.field_u64("line", p.line)
+            w.field_u64("column", p.column)
+        }
+        w.end_object()
+    }
+    w.end_array()
+    w.end_object()
+    "${w.finish()}\n"
+}
+
+priv fn write_success(mut w: std.json.Writer, success: Success) {
+    w.begin_object()
+    match success {
+        .Help { text } => { w.field_str("help", text) }
+        .Version { text } => { w.field_str("version", text) }
+        .Validated { input, layout, version, distribution } => {
+            w.field_str("input", input)
+            w.field_str("layout", layout.text())
+            w.field_str("version", version.text())
+            w.field_str("distribution", distribution)
+            w.key("checks")
+            w.begin_array()
+            w.str("structure")
+            w.end_array()
+        }
+    }
+    w.end_object()
+}

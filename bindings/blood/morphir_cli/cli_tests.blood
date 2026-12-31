@@ -1,0 +1,256 @@
+namespace morphir_cli
+
+const FIXTURES: str = "morphir_ir/fixtures"
+
+const WRONG: str = r#"{"formatVersion":4,"distribution":{"Library":{"dependencies":{},"def":{"modules":{}}}}}"#
+
+/// A correct tree with one type, or with another text for this type.
+priv fn write_tree_with(root: str, type_text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$root/pkg/p/m")?
+    std.sys.write_text("$root/manifest.json", r#"{"formatVersion":4,"distribution":"Library","package":"p","pathBudget":4000}"#)?
+    std.sys.write_text("$root/pkg/p/m/module.json", r#"{"formatVersion":4,"path":"m","types":["t"],"values":[]}"#)?
+    std.sys.write_text("$root/pkg/p/m/t.type.json", type_text)?
+}
+
+const TYPE: str = r#"{"formatVersion":4,"name":"t","def":{"Public":{"TypeAliasDefinition":{"typeParams":[],"typeExp":{"Unit":{}}}}}}"#
+
+/// Runs a command line with the files of the caller.
+priv fn on_disk(args: Vec<str>) -> Outcome needs { std.sys.Fs } { provide { DiskInput } { run(args) } }
+
+priv fn words(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for a in line.split(" ") { out.push("$a") }
+    out
+}
+
+/// An outcome that has only text for people.
+priv fn told(code: u8, err: str) -> Outcome { Outcome { code, out: "", err: err.clone() } }
+
+test "each fixture and each sample is correct" {
+    provide { std.sys.Host } {
+        let cases = [
+            ("$FIXTURES/v1/rentals.json", "Library, version 1.0.0"),
+            ("$FIXTURES/v2/every-node.json", "Library, version 2.0.0"),
+            ("$FIXTURES/v3/example-project.json", "Library, version 3.0.0"),
+            ("$FIXTURES/v4/complete-example.canonical.json", "Library, version 4.0.0"),
+            ("$FIXTURES/trees/acme-orders/v3.1/tree", "Library, version 3.0.0"),
+            ("$FIXTURES/trees/acme-orders/v4/tree", "Library, version 4.0.0"),
+            ("samples/pricing/model.json", "Library, version 4.0.0"),
+        ]
+        for (path, what) in cases {
+            let found = on_disk(words("validate $path"))
+            std.r#test.assert_eq(path, found, told(0, "$path: the structure is correct ($what). Types and references are not checked.\n"))
+        }
+    }
+}
+
+test "Specs and Application distributions" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("specs.json", r#"{"formatVersion":"3.1.0","distribution":["Specs",[["p"]],[],{"modules":[]}]}"#)?
+        std.sys.write_text("app.json", r#"{"formatVersion":4,"distribution":{"Application":{"packageName":"p","dependencies":{},"def":{"modules":{}},"entryPoints":{}}}}"#)?
+        assert on_disk(["validate", "specs.json"]).err.contains("(Specs, version 3.1.0)")
+        assert on_disk(["validate", "app.json"]).err.contains("(Application, version 4.0.0)")
+    }
+}
+
+test "a wrong model has exit code 1 and its location" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("wrong.json", WRONG)?
+        std.sys.write_text("text.json", "{\n  \"formatVersion\": 4,,\n}")?
+        std.sys.write_text("old.json", r#"{"formatVersion":5,"distribution":{}}"#)?
+        assert on_disk(["validate", "wrong.json"]) == told(1, "wrong.json: error[missing_member] at /distribution/Library: missing member \"packageName\"\n1 problem in 1 file\n")
+        let text = on_disk(["validate", "text.json"])
+        assert text.code == 1 && text.err.starts_with("text.json:2:22: error[invalid_json]: ")
+        let old = on_disk(["validate", "old.json"])
+        assert old.code == 1 && old.err.starts_with("old.json: error[unsupported_format_version_major] at /formatVersion: ")
+    }
+}
+
+test "a reference to a type that does not exist is not a problem of the structure" {
+    provide { std.sys.MemFs } {
+        write_tree_with("t", TYPE.replace(r#"{"Unit":{}}"#, r#""no/package:here#nothing""#))?
+        assert on_disk(["validate", "t"]) == told(0, "t: the structure is correct (Library, version 4.0.0). Types and references are not checked.\n")
+    }
+}
+
+test "a warning does not change the exit code" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("late.json", r#"{"distribution":{"Library":{"packageName":"p","dependencies":{},"def":{"modules":{}}}},"formatVersion":4}"#)?
+        write_tree_with("t", TYPE)?
+        std.sys.write_text("t/pkg/p/package.json", "{}")?
+        let late = on_disk(["validate", "late.json"])
+        assert late.code == 0 && late.err.starts_with("late.json: warning[format_version_not_first] at /formatVersion: ")
+        assert late.err.contains("\nlate.json: the structure is correct")
+        let tree = on_disk(["validate", "t"])
+        assert tree.code == 0 && tree.err.starts_with("t/pkg/p/package.json: warning[tree_file_ignored]: ")
+    }
+}
+
+test "one run reports the problems of all files of a tree" {
+    provide { std.sys.MemFs } {
+        write_tree_with("t", "{")?
+        std.sys.write_text("t/pkg/p/m/x.value.yaml", "")?
+        std.sys.write_text("t/pkg/p/m/module.json", r#"{"formatVersion":4,"path":"m","types":["t","u"],"values":[]}"#)?
+        let found = on_disk(["validate", "t"])
+        assert found.code == 1 && found.out == ""
+        let lines: Vec<str> = []
+        for l in found.err.split("\n") { lines.push("$l") }
+        std.r#test.assert_eq("lines", lines.len(), 5)
+        assert lines[0].starts_with("t/pkg/p/m/t.type.json:1:2: error[invalid_json]: ")
+        assert lines[1].starts_with("t/pkg/p/m/u.type.json: error[missing_member]: ")
+        // The name on the disk, also for a file that does not belong to a JSON tree.
+        assert lines[2].starts_with("t/pkg/p/m/x.value.yaml: error[invalid_distribution_shape]: ")
+        assert lines[3] == "3 problems in 3 files" && lines[4] == ""
+    }
+}
+
+test "an input that cannot be read has exit code 2" {
+    provide { std.sys.MemFs } {
+        write_tree_with("t", TYPE)?
+        std.sys.write_text("model.YAML", "formatVersion: 4")?
+        std.sys.Fs.symlink("t/pkg/p/m/t.type.json", "t/pkg/p/m/link.type.json")?
+        assert on_disk(["validate", "none.json"]) == told(2, "none.json: error[cannot_read]: ${std.sys.IoKind.NotFound.message()}\n")
+        assert on_disk(["validate", "model.YAML"]) == told(2, "model.YAML: error[cannot_read]: this version reads only JSON\n")
+        assert on_disk(["validate", "t"]) == told(2, "t/pkg/p/m/link.type.json: error[cannot_read]: a tree cannot have symbolic links\n")
+    }
+}
+
+test "a disk error is not a wrong model" {
+    let failed: u64 = 0
+    for i in 1..40 {
+        for is_read in [true, false] {
+            provide { std.sim.SimDisk(), std.sys.SimFs } {
+                write_tree_with("t", TYPE)?
+                let none = std.sim.SimFsFaults { eio_at: 0, space: 1000000 }
+                std.sim.Disk.faults(if is_read { std.sim.SimFsFaults { read_eio_at: i, ..none } } else { std.sim.SimFsFaults { meta_eio_at: i, ..none } })
+                let found = on_disk(words("validate t"))
+                if found.code == 2 {
+                    failed += 1
+                    assert found.err.contains("error[cannot_read]: ")
+                } else {
+                    assert found.code == 0
+                }
+            }
+        }
+    }
+    assert failed > 0
+}
+
+test "a wrong command line has exit code 2" {
+    provide { std.sys.MemFs } {
+        for line in ["validate", "validate a b", "validate a --jso", "valdate a"] {
+            let found = on_disk(words(line))
+            assert found.code == 2 && found.out == "" && found.err.starts_with("error: ")
+        }
+        assert on_disk([]).code == 2
+        assert on_disk(["validate", "a", "--jso"]).err.contains("'--json'")
+    }
+}
+
+test "the help and the version go to the standard output" {
+    provide { std.sys.MemFs } {
+        let help = on_disk(["--help"])
+        assert help.code == 0 && help.err == "" && help.out.contains("  validate  Check the structure of a model.")
+        assert on_disk(["--version"]) == Outcome { code: 0, out: "morphir-blood $VERSION\n", err: "" }
+    }
+}
+
+test "a full disk behind the standard output has exit code 2" {
+    let done = Outcome { code: 0, out: "x", err: "" }
+    assert provide { std.sys.Stdio.Full } { deliver(done) } == 2
+    provide { std.sys.Stdio.Capture } {
+        assert deliver(Outcome { code: 1, out: "data", err: "text" }) == 1
+        assert std.sys.Stdio.Capture.stdout_text()? == "data" && std.sys.Stdio.Capture.stderr_text()? == "text"
+    }
+}
+
+test "a control character of a model does not go to the terminal" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("m.json", r#"{"formatVersion":4,"distribution":{"Library":{"\u001b]0;x\u0007\u009b":1}}}"#)?
+        let found = on_disk(["validate", "m.json"])
+        assert found.code == 1 && !found.err.contains("\u{1b}") && !found.err.contains("\u{7}") && !found.err.contains("\u{9b}")
+    }
+}
+
+priv const HEAD: str = r#"{"profile":"morphir/command-result","contractVersion":"0.1.0","command":"#
+
+test "the JSON result of a success" {
+    provide { std.sys.MemFs } {
+        write_tree_with("t", TYPE)?
+        std.sys.write_text("t/pkg/p/package.json", "{}")?
+        let found = on_disk(["validate", "--json", "t"])
+        assert found.code == 0 && found.err == ""
+        let doc = std.json.Doc.parse(found.out)?
+        let message = doc.root().get("diagnostics").get()?.elems()
+        let .Some(first) = message.next(doc.root().get("diagnostics").get()?) else { assert false; return }
+        let text: str = first.get("message").get()?.as_str() ?? ""
+        std.r#test.assert_eq("result", found.out, "$HEAD\"validate\",\"state\":\"succeeded\",\"exitCode\":0,\"result\":{\"input\":\"t\",\"layout\":\"vfs\",\"version\":\"4.0.0\",\"distribution\":\"Library\",\"checks\":[\"structure\"]},\"diagnostics\":[{\"severity\":\"warning\",\"code\":\"tree_file_ignored\",\"message\":\"$text\",\"file\":\"t/pkg/p/package.json\",\"path\":\"\"}]}\n")
+    }
+}
+
+test "the JSON result of a failure" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("wrong.json", WRONG)?
+        std.sys.write_text("text.json", "{\n,}")?
+        let wrong = on_disk(["validate", "wrong.json", "--json"])
+        assert wrong.code == 1 && wrong.err == ""
+        std.r#test.assert_eq("wrong", wrong.out, "$HEAD\"validate\",\"state\":\"failed\",\"exitCode\":1,\"error\":{\"code\":\"invalid_model\",\"message\":\"1 problem in 1 file\"},\"diagnostics\":[{\"severity\":\"error\",\"code\":\"missing_member\",\"message\":\"missing member \\\"packageName\\\"\",\"file\":\"wrong.json\",\"path\":\"/distribution/Library\"}]}\n")
+        assert on_disk(["validate", "text.json", "--json"]).out.contains(r#""file":"text.json","path":"","line":2,"column":1}]}"#)
+        let none = on_disk(["validate", "none.json", "--json"])
+        assert none.code == 2 && none.out.contains(r#""error":{"code":"cannot_read","message":"none.json: "#)
+    }
+}
+
+test "the JSON result of a wrong command line, the help and the version" {
+    provide { std.sys.MemFs } {
+        let found = on_disk(["validate", "--json"])
+        assert found.code == 2 && found.err == ""
+        std.r#test.assert_eq("syntax", found.out, "$HEAD\"morphir-blood\",\"state\":\"failed\",\"exitCode\":2,\"error\":{\"code\":\"syntax\",\"message\":\"the following required arguments were not provided:\\n  <INPUT>\"},\"diagnostics\":[]}\n")
+        // After `--` the text is an operand.
+        assert on_disk(["validate", "a", "--", "--json"]).out == ""
+        assert on_disk(["validate", "--json", "--help"]).out.starts_with("$HEAD\"morphir-blood\",\"state\":\"succeeded\",\"exitCode\":0,\"result\":{\"help\":")
+        assert on_disk(["--version", "--json"]).out.contains("\"result\":{\"version\":\"morphir-blood $VERSION\"}")
+    }
+}
+
+/// Copies a fixture tree into the file system of the caller.
+priv fn copy(files: Vec<morphir_ir.TreeFile>, root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for f in files {
+        let path = "$root/${f.path}"
+        let parent: str = if std.path.parent_view_in(std.path.host_flavor(), path) is .Some(p) { "$p" } else { "" }
+        std.sys.Fs.make_dir_all(parent)?
+        std.sys.write_text(path, f.text)?
+    }
+}
+
+test "the commands of the README give the text of the README" {
+    provide { std.sys.Host } {
+        let readme = std.sys.Fs.read_text("morphir_cli/README.md")?
+        let model = std.sys.Fs.read_text("$FIXTURES/v3/example-project.json")?
+        let tree = "$FIXTURES/trees/acme-orders/v4/tree"
+        let files = provide { morphir_ir_fs.Directory(tree.clone()) } {
+            let out: Vec<morphir_ir.TreeFile> = []
+            for path in morphir_ir.TreeSource.paths()? {
+                let text = if path.ends_with("order.type.json") || path.ends_with("int.type.json") { r#"{"formatVersion":4}"# } else { std.sys.Fs.read_text("$tree/$path")? }
+                out.push(morphir_ir.TreeFile { path: path.clone(), text })
+            }
+            out
+        }
+        provide { std.sys.MemFs } {
+            std.sys.write_text("morphir-ir.json", model)?
+            std.sys.write_text("wrong.json", WRONG)?
+            copy(files, "orders.morphir-dist")?
+            let count: u64 = 0
+            for part in readme.split("```console\n$ morphir-blood ") {
+                count += 1
+                // The first part comes before the first command.
+                if count == 1 { continue }
+                let block: str = part[0..(part.find("```") ?? part.len())]
+                let end = block.find("\n") ?? 0
+                let found = on_disk(words(block[0..end]))
+                std.r#test.assert_eq("README: ${block[0..end]}", "${found.err}${found.out}", "${block[end + 1..block.len()]}")
+            }
+            assert count == 5
+        }
+    }
+}

@@ -130,6 +130,10 @@ files.
 - **WHEN** two type files of a tree are wrong
 - **THEN** one run reports both files
 
+#### Scenario: Model in another format
+- **WHEN** a user validates a file with the extension `.yaml`, `.yml` or `.ion`
+- **THEN** the command says that it reads only JSON and does not say that the model is wrong, and the exit code is 2
+
 #### Scenario: Reference to a type that does not exist
 - **WHEN** a model has the correct structure and a reference to a type that no package has
 - **THEN** the exit code is 0
@@ -152,6 +156,10 @@ The program SHALL write to the standard output only the migrated model, a JSON r
 #### Scenario: Model to the standard output
 - **WHEN** a user runs `migrate` without `--output` and the conversion gives a warning
 - **THEN** the standard output has only the model, and the warning is in the standard error output
+
+#### Scenario: Control character in a model
+- **WHEN** a name in a wrong model has a control character of the terminal
+- **THEN** the text for people has a replacement character in its place
 
 #### Scenario: Failed migration to the standard output
 - **WHEN** the conversion fails and the user gave no `--output`

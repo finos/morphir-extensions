@@ -4,14 +4,14 @@ Bead `morphir-qlfe` (label `repo:morphir-extensions`). The four groups can be on
 
 ## 1. The program and `validate`
 
-- [ ] 1.1 Add the package `bindings/blood/morphir_cli` with the entry `morphir-blood`, the services `ModelInput` and
-  `ModelOutput`, the exit codes and the texts for people (CLI-1, CLI-2, CLI-4, CLI-5); verify that `blood:check` has no findings and
+- [x] 1.1 Add the package `bindings/blood/morphir_cli` with the entry `morphir-blood`, the service `ModelInput`,
+  the exit codes and the texts for people (CLI-1, CLI-2, CLI-4, CLI-5); verify that `blood:check` has no findings and
   that a program with a file operation in `validate` does not compile.
-- [ ] 1.2 Add `validate` for a file and a tree (CLI-3); verify each scenario of "The structure of a model can be validated" and
+- [x] 1.2 Add `validate` for a file and a tree (CLI-3); verify each scenario of "The structure of a model can be validated" and
   "Exit codes separate the model from the command" with tests on the file system in memory.
-- [ ] 1.3 Add `--json` to `validate`, also for a wrong command line (CLI-5); verify the complete text of one success, one
+- [x] 1.3 Add `--json` to `validate`, also for a wrong command line (CLI-5); verify the complete text of one success, one
   failure and one syntax error.
-- [ ] 1.4 Add the README of the package with the commands, the exit codes, the JSON members and the
+- [x] 1.4 Add the README of the package with the commands, the exit codes, the JSON members and the
   difference from the extension `morphir-blood`, and `CHANGELOG.md`; verify
   that a test runs the commands of the README.
 
@@ -19,7 +19,7 @@ Bead `morphir-qlfe` (label `repo:morphir-extensions`). The four groups can be on
 
 - [ ] 2.1 Add `migrate` with `--target-version`, the rule for the exact version, and the standard output (CLI-3, CLI-6); verify with
   the fixtures of each version, a version 3.1 Specs tree, and a refused downgrade.
-- [ ] 2.2 Write one file with line breaks, or with `--no-indent`, and replace it as one step (CLI-7, CLI-8); verify with
+- [ ] 2.2 Add the service `ModelOutput` (CLI-2). Write one file with line breaks, or with `--no-indent`, and replace it as one step (CLI-7, CLI-8); verify with
   tests for input equal to output, a symbolic link, a disk error at each step, and a 30-digit number.
 - [ ] 2.3 Add `--drop` and the messages that name it (CLI-6); verify with a tree that has a version, and with source locations.
 - [ ] 2.4 Add `--json` to `migrate` and extend the README; verify the complete text of one success and one failure.
