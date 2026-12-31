@@ -2,11 +2,11 @@
 namespace morphir_sdk.basics
 
 /// Morphir `Order`.
-@derive(Eq, Show, Copy)
+@derive(Eq, Ord, Show, Copy)
 pub enum Order { LT, EQ, GT }
 
 /// Morphir `Never`: a type without a value.
-@derive(Eq, Show)
+@derive(Eq, Ord, Show)
 pub enum Never { JustOneMore(Box<morphir_sdk.basics.Never>) }
 
 /// The types that the Morphir type variable `number` can be: `Int` and `Float`.

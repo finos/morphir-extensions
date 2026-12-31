@@ -1,0 +1,68 @@
+/// The Morphir SDK module `Set`. The items are sorted, so two sets with the same items are equal, and
+/// each function goes from the lowest item to the highest.
+namespace morphir_sdk.set
+
+/// Morphir `Set`.
+@derive(Eq, Ord, Show)
+pub struct Set<A> { priv items: morphir_sdk.dict.Dict<A, ()> }
+
+pub fn empty<A>() -> Set<A> { Set<A> { items: morphir_sdk.dict.empty<A, ()>() } }
+
+pub fn singleton<Comparable: std.Clone>(a: Comparable) -> Set<Comparable> { Set<Comparable> { items: morphir_sdk.dict.singleton(a, ()) } }
+
+pub fn insert<Comparable: std.Ord + std.Clone + std.Storable>(a: Comparable, set: Set<Comparable>) -> Set<Comparable> {
+    Set<Comparable> { items: morphir_sdk.dict.insert(a, (), set.items) }
+}
+
+pub fn remove<Comparable: std.Ord + std.Clone + std.Storable>(a: Comparable, set: Set<Comparable>) -> Set<Comparable> {
+    Set<Comparable> { items: morphir_sdk.dict.remove(a, set.items) }
+}
+
+pub fn is_empty<Comparable>(set: Set<Comparable>) -> bool { morphir_sdk.dict.is_empty(set.items) }
+
+pub fn member<Comparable: std.Ord>(a: Comparable, set: Set<Comparable>) -> bool { morphir_sdk.dict.member(a, set.items) }
+
+pub fn size<Comparable>(set: Set<Comparable>) -> i64 { morphir_sdk.dict.size(set.items) }
+
+pub fn to_list<A: std.Clone>(set: Set<A>) -> Vec<A> { morphir_sdk.dict.keys(set.items) }
+
+pub fn from_list<Comparable: std.Ord + std.Clone + std.Storable>(list: Vec<Comparable>) -> Set<Comparable> {
+    let entries: Vec<(Comparable, ())> = []
+    for a in list { entries.push((a.clone(), ())) }
+    Set<Comparable> { items: morphir_sdk.dict.from_list(entries) }
+}
+
+/// Two items can give the same result, so the new set can be smaller.
+pub fn map<Comparable, Comparable2: std.Ord + std.Clone + std.Storable>(set: Set<Comparable>, f: Comparable -> Comparable2) -> Set<Comparable2> {
+    let out: Vec<Comparable2> = []
+    for entry in set.items.entries { out.push(f(entry.0)) }
+    morphir_sdk.set.from_list(out)
+}
+
+/// Starts with `z` and goes from the lowest item to the highest.
+pub fn foldl<A, B: std.Clone>(z: B, set: Set<A>, f: (A, B) -> B) -> B { morphir_sdk.dict.foldl(z, set.items, { a, _, b => f(a, b) }) }
+
+/// Starts with `z` and goes from the highest item to the lowest.
+pub fn foldr<A, B: std.Clone>(z: B, set: Set<A>, f: (A, B) -> B) -> B { morphir_sdk.dict.foldr(z, set.items, { a, _, b => f(a, b) }) }
+
+pub fn filter<Comparable: std.Clone + std.Storable>(set: Set<Comparable>, f: Comparable -> bool) -> Set<Comparable> {
+    Set<Comparable> { items: morphir_sdk.dict.filter(set.items, { a, _ => f(a) }) }
+}
+
+/// The items for which `f` is true, and the others.
+pub fn partition<Comparable: std.Clone + std.Storable>(set: Set<Comparable>, f: Comparable -> bool) -> (Set<Comparable>, Set<Comparable>) {
+    (morphir_sdk.set.filter(set, f), morphir_sdk.set.filter(set, { a => !f(a) }))
+}
+
+pub fn union<Comparable: std.Ord + std.Clone + std.Storable>(set_1: Set<Comparable>, set_2: Set<Comparable>) -> Set<Comparable> {
+    Set<Comparable> { items: morphir_sdk.dict.union(set_1.items, set_2.items) }
+}
+
+pub fn intersect<Comparable: std.Ord + std.Clone + std.Storable>(set_1: Set<Comparable>, set_2: Set<Comparable>) -> Set<Comparable> {
+    Set<Comparable> { items: morphir_sdk.dict.intersect(set_1.items, set_2.items) }
+}
+
+/// The items of the first set that are not in the second one.
+pub fn diff<Comparable: std.Ord + std.Clone + std.Storable>(set_1: Set<Comparable>, set_2: Set<Comparable>) -> Set<Comparable> {
+    Set<Comparable> { items: morphir_sdk.dict.diff(set_1.items, set_2.items) }
+}

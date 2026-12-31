@@ -10,7 +10,8 @@ struct Expression {
     node: Node
 }
 
-/// The numbers are indexes of `Body.expressions`, `Body.patterns` and `Body.locals`.
+/// The numbers are indexes of `Body.expressions`, `Body.patterns`, `Body.locals` and
+/// `Body.functions`.
 enum Node {
     Literal { literal: morphir_ir.v4.Literal }
     Local { local: u64 }
@@ -26,6 +27,14 @@ enum Node {
     If { condition: u64, then_branch: u64, else_branch: u64 }
     /// A `let` with a pattern is a match with one case.
     Match { value: u64, cases: Vec<MatchCase> }
+    /// A function as an argument.
+    Closure { params: Vec<u64>, body: u64 }
+    /// A function of the Library or of the SDK as an argument.
+    Function { key: str }
+    /// A call of a parameter that is a function.
+    Invoke { local: u64, args: Vec<u64> }
+    /// A call of a local function.
+    CallLocal { function: u64, args: Vec<u64> }
     Unit
     /// A part that has a problem.
     Missing
@@ -60,12 +69,19 @@ enum PatternForm {
 
 /// A parameter or a name of a `let` or a pattern.
 struct Local {
-    name: morphir_ir.Name
+    /// A name that the generator made has no Morphir name, so no value can use it.
+    name: Option<morphir_ir.Name>
     text: str
     tpe: u64
     is_used: bool
     /// The name has a `Box` in Blood.
     is_boxed: bool
+    /// The local function with this name.
+    function: Option<u64>
+    /// The local function that has the name, plus 1, or 0 for the definition.
+    owner: u64
+    /// Another local that this name means. Blood cannot give a function a second name.
+    same_as: Option<u64>
 }
 
 /// The field `name` of a record whose type was not known at that place.
@@ -89,6 +105,11 @@ struct Body {
     /// The first segments of the full Blood names, which a local name must not hide.
     roots: Vec<str>
     type_params: Vec<morphir_ir.Name>
+    functions: Vec<LocalFunction>
+    /// The local function in work, plus 1, or 0.
+    owner: u64
+    /// The expressions that can be a function, because they are arguments of a call.
+    function_args: Set<u64>
     problems: Vec<Problem>
     /// The number of names for parts of patterns around the current place.
     parts: u64
@@ -115,6 +136,9 @@ fn Body.new(root: str, type_params: Vec<morphir_ir.Name>) -> Body {
         extra_names: Set.new()
         roots: [root.clone(), "morphir_sdk", "std"]
         type_params: type_params.clone()
+        functions: []
+        owner: 0
+        function_args: Set.new()
         problems: []
         parts: 0
         depth: 0
@@ -127,19 +151,19 @@ fn Body.problem(mut b: Body, code: str, message: str) {
     if !b.problems.contains(problem) { b.problems.push(problem) }
 }
 
-priv fn Body.add(mut b: Body, tpe: u64, node: Node) -> u64 {
+fn Body.add(mut b: Body, tpe: u64, node: Node) -> u64 {
     b.expressions.push(Expression { tpe, node: node.clone() })
     b.expressions.len() - 1
 }
 
-priv fn Body.missing(mut b: Body) -> u64 {
+fn Body.missing(mut b: Body) -> u64 {
     let tpe = b.terms.open()
     b.add(tpe, .Missing)
 }
 
-priv fn Body.sdk(mut b: Body, name: str) -> u64 { b.terms.sdk(sdk_name(name), []) }
+fn Body.sdk(mut b: Body, name: str) -> u64 { b.terms.sdk(sdk_name(name), []) }
 
-priv fn Body.list_of(mut b: Body, item: u64) -> u64 { b.terms.sdk(sdk_name("morphir/SDK:list#list"), [item]) }
+fn Body.list_of(mut b: Body, item: u64) -> u64 { b.terms.sdk(sdk_name("morphir/SDK:list#list"), [item]) }
 
 /// Makes two types equal. `what` starts the message, for example "the condition of an `if`".
 fn Body.expect(mut b: Body, found: u64, needed: u64, what: str) {
@@ -158,10 +182,16 @@ fn Body.extra_name(mut b: Body, base: str) -> str {
     let count: u64 = 1
     while true {
         let text = extra_name(base, count)
-        if b.extra_names.insert(text.clone()) { return text }
         count += 1
+        if b.has_text(text) { continue }
+        if b.extra_names.insert(text.clone()) { return text }
     }
     ""
+}
+
+priv fn Body.has_text(b: Body, text: str) -> bool {
+    for i in b.active { if b.locals[i].text == text { return true } }
+    false
 }
 
 /// A name for a part of a pattern.
@@ -176,30 +206,83 @@ fn Body.bind(mut b: Body, name: morphir_ir.Name, tpe: u64) -> u64 {
     let text = value_name(name)
     let is_hidden = b.roots.contains(text)
     for i in b.active {
-        if b.locals[i].name == name {
+        // This name is not in the output.
+        if b.locals[i].same_as is .Some(_) { continue }
+        let other = b.locals[i].name.clone() ?? continue
+        if other == name {
             is_hidden = true
         } else if b.locals[i].text == text {
-            b.problem("name_collision", "has the local names `${b.locals[i].name.text()}` and `${name.text()}`, which both become `$text`")
+            b.problem("name_collision", "has the local names `${other.text()}` and `${name.text()}`, which both become `$text`")
         }
     }
     if is_hidden { text = b.extra_name(name.text()) }
-    b.locals.push(Local { name: name.clone(), text, tpe, is_used: false, is_boxed: false })
+    b.add_local(Local { name: .Some(name.clone()), text, tpe, is_used: false, is_boxed: false, function: .None, owner: b.owner, same_as: .None })
+}
+
+priv fn Body.add_local(mut b: Body, local: Local) -> u64 {
+    b.locals.push(local.clone())
     b.active.push(b.locals.len() - 1)
     b.locals.len() - 1
+}
+
+/// Gives a parameter that is a function the name of the pattern. Other arguments give `false`.
+priv fn Body.bind_same(mut b: Body, pattern: morphir_ir.v4.Pattern, argument: u64) -> bool {
+    let .Local { local } = b.expressions[argument].node else { return false }
+    if !b.terms.is_function(b.expressions[argument].tpe) { return false }
+    let _ = b.function_args.insert(argument)
+    match pattern.node {
+        .Wildcard => true
+        .As { pattern: inner, name } if inner.view().node is .Wildcard => {
+            let same = b.locals[local].clone()
+            same.name = .Some(name.clone())
+            same.same_as = .Some(local)
+            let _ = b.add_local(same)
+            true
+        }
+        _ => false
+    }
+}
+
+/// Adds a local that has no name in the model.
+fn Body.hidden(mut b: Body, tpe: u64) -> u64 {
+    let count: u64 = 1
+    while b.has_text(extra_name("arg", count)) || b.extra_names.contains(extra_name("arg", count)) { count += 1 }
+    let text = extra_name("arg", count)
+    b.add_local(Local { name: .None, text, tpe, is_used: false, is_boxed: false, function: .None, owner: b.owner, same_as: .None })
+}
+
+/// The nearest local with this name.
+fn Body.find(b: Body, name: morphir_ir.Name) -> Option<u64> {
+    for i in 0..b.active.len() {
+        let local = b.active[b.active.len() - 1 - i]
+        if b.locals[local].name is .Some(found) && found == name { return .Some(b.locals[local].same_as ?? local) }
+    }
+    .None
+}
+
+/// The expression for the value of a local.
+fn Body.use_local(mut b: Body, local: u64) -> u64 {
+    b.locals[local].is_used = true
+    let tpe = b.locals[local].tpe
+    b.add(tpe, .Local { local })
 }
 
 // Values --------------------------------------------------------------------------------------
 
 /// Adds the expression for `value` and gives its index.
-fn Generator.lower(mut g: Generator, mut b: Body, value: morphir_ir.v4.Value) -> u64 {
-    let args: Vec<u64> = []
-    let out = g.lower_node(mut b, value, mut args)
+fn Generator.lower(mut g: Generator, mut b: Body, value: morphir_ir.v4.Value) -> u64 { g.lower_with(mut b, value, []) }
+
+/// The expression for `value` with `args`, which start with the last one.
+fn Generator.lower_with(mut g: Generator, mut b: Body, value: morphir_ir.v4.Value, args: Vec<u64>) -> u64 {
+    let rest = args.clone()
+    let out = g.lower_node(mut b, value, mut rest)
+    if !args.is_empty() { return out }
     if value.attributes.inferred_type is .Some(tpe) { g.use_attribute(mut b, b.expressions[out].tpe, tpe) }
     out
 }
 
 /// Uses the type attribute of a node when a part of the type is not known.
-priv fn Generator.use_attribute(mut g: Generator, mut b: Body, term: u64, tpe: morphir_ir.v4.Type) {
+fn Generator.use_attribute(mut g: Generator, mut b: Body, term: u64, tpe: morphir_ir.v4.Type) {
     if b.terms.is_closed(term) { return }
     let full = g.expander.expand(tpe) catch { Unsupported { .. } => return }
     let open: Map<str, u64> = Map.new()
@@ -209,12 +292,16 @@ priv fn Generator.use_attribute(mut g: Generator, mut b: Body, term: u64, tpe: m
 }
 
 /// The expression for `value` with `args`, which start with the last one. All of them are used.
-priv fn Generator.lower_node(mut g: Generator, mut b: Body, value: morphir_ir.v4.Value, mut args: Vec<u64>) -> u64 {
+fn Generator.lower_node(mut g: Generator, mut b: Body, value: morphir_ir.v4.Value, mut args: Vec<u64>) -> u64 {
     match value.node {
         .Apply { function, argument } => {
-            args.push(g.lower(mut b, argument.view()))
+            if g.lower_aggregate(mut b, value, args) is .Some(out) { return out }
+            if g.lower_composition(mut b, value, args) is .Some(out) { return out }
+            let arity = g.argument_arity(b, function.view(), 0)
+            args.push(if arity == 0 { g.lower(mut b, argument.view()) } else { g.lower_function(mut b, argument.view(), arity) })
             g.lower_node(mut b, function.view(), mut args)
         }
+        .Variable { name } => g.lower_variable(mut b, name, args)
         .Reference { name } => g.lower_call(mut b, name, args)
         .Constructor { name } => g.lower_constructor(mut b, name, args)
         .FieldFunction { name } => {
@@ -226,6 +313,11 @@ priv fn Generator.lower_node(mut g: Generator, mut b: Body, value: morphir_ir.v4
             let argument = args[args.len() - 1]
             args.truncate(args.len() - 1)
             let depth = b.active.len()
+            if b.bind_same(pattern, argument) {
+                let out = g.lower_node(mut b, body.view(), mut args)
+                b.active.truncate(depth)
+                return out
+            }
             let tree = g.lower_pattern(mut b, pattern)
             b.expect(b.patterns[tree].tpe, b.expressions[argument].tpe, "the argument of a lambda")
             let out = g.lower_node(mut b, body.view(), mut args)
@@ -244,6 +336,8 @@ priv fn Generator.lower_node(mut g: Generator, mut b: Body, value: morphir_ir.v4
             let tpe = b.expressions[out].tpe
             b.add(tpe, .Match { value: source, cases: [MatchCase { pattern: tree, body: out }] })
         }
+        .LetRecursion { definitions, body } => g.lower_recursion(mut b, definitions, body.view(), mut args)
+        .IfThenElse { .. } | .PatternMatch { .. } => g.lower_branches(mut b, value, args)
         _ => {
             if !args.is_empty() { return b.function_value("the result of an expression") }
             g.lower_data(mut b, value)
@@ -251,9 +345,44 @@ priv fn Generator.lower_node(mut g: Generator, mut b: Body, value: morphir_ir.v4
     }
 }
 
-priv fn Body.function_value(mut b: Body, what: str) -> u64 {
-    b.problem("unsupported_value", "uses $what as a function value; this version supports only calls with all arguments")
+fn Body.function_value(mut b: Body, what: str) -> u64 {
+    b.problem("unsupported_value", "uses $what as a value; in Blood a function can only be an argument of a call")
     b.missing()
+}
+
+/// The expression for an `if` or a `case`. When its results are functions, each branch gets the
+/// arguments. A `let` before it computes them one time.
+@inline(never)
+priv fn Generator.lower_branches(mut g: Generator, mut b: Body, value: morphir_ir.v4.Value, args: Vec<u64>) -> u64 {
+    let depth = b.active.len()
+    let rest = args.clone()
+    let lets: Vec<(u64, u64)> = []
+    for i in 0..rest.len() {
+        let at = rest[i]
+        if b.expressions[at].node is .Local { .. } || b.expressions[at].node is .Literal { .. } { continue }
+        let tpe = b.expressions[at].tpe
+        let local = b.hidden(tpe)
+        lets.push((local, at))
+        rest[i] = b.use_local(local)
+    }
+    let out = match value.node {
+        .IfThenElse { condition, then_branch, else_branch } => {
+            let test_value = g.lower(mut b, condition.view())
+            let boolean = b.sdk("morphir/SDK:basics#bool")
+            b.expect(b.expressions[test_value].tpe, boolean, "the condition of an `if`")
+            let first = g.lower_with(mut b, then_branch.view(), rest)
+            let second = g.lower_with(mut b, else_branch.view(), rest)
+            let tpe = b.expressions[first].tpe
+            b.expect(b.expressions[second].tpe, tpe, "the branches of an `if`")
+            b.add(tpe, .If { condition: test_value, then_branch: first, else_branch: second })
+        }
+        .PatternMatch { value: inner, cases } => g.lower_match(mut b, inner.view(), cases, rest)
+        _ => b.missing()
+    }
+    b.active.truncate(depth)
+    let tpe = b.expressions[out].tpe
+    for pair in lets { out = b.add(tpe, .Let { local: pair.0, value: pair.1, body: out }) }
+    out
 }
 
 /// The expression for a value that is not a call and has no names of its own.
@@ -262,17 +391,6 @@ priv fn Generator.lower_data(mut g: Generator, mut b: Body, value: morphir_ir.v4
         .Literal { literal } => {
             let tpe = b.literal_type(literal)
             b.add(tpe, .Literal { literal: literal.clone() })
-        }
-        .Variable { name } => {
-            for i in 0..b.active.len() {
-                let local = b.active[b.active.len() - 1 - i]
-                if b.locals[local].name != name { continue }
-                b.locals[local].is_used = true
-                let tpe = b.locals[local].tpe
-                return b.add(tpe, .Local { local })
-            }
-            b.problem("unsupported_value", "uses the name `${name.text()}`, which has no definition")
-            b.missing()
         }
         .Tuple { elements } => {
             let items = g.lower_all(mut b, elements)
@@ -307,24 +425,9 @@ priv fn Generator.lower_data(mut g: Generator, mut b: Body, value: morphir_ir.v4
             let record = g.lower(mut b, target.view())
             g.lower_field(mut b, record, name)
         }
-        .IfThenElse { condition, then_branch, else_branch } => {
-            let test_value = g.lower(mut b, condition.view())
-            let boolean = b.sdk("morphir/SDK:basics#bool")
-            b.expect(b.expressions[test_value].tpe, boolean, "the condition of an `if`")
-            let first = g.lower(mut b, then_branch.view())
-            let second = g.lower(mut b, else_branch.view())
-            let tpe = b.expressions[first].tpe
-            b.expect(b.expressions[second].tpe, tpe, "the branches of an `if`")
-            b.add(tpe, .If { condition: test_value, then_branch: first, else_branch: second })
-        }
-        .PatternMatch { value: inner, cases } => g.lower_match(mut b, inner.view(), cases)
         .Unit => {
             let tpe = b.terms.add(.Unit)
             b.add(tpe, .Unit)
-        }
-        .LetRecursion { definitions, .. } => {
-            for item in definitions { b.local_function(item.name) }
-            b.missing()
         }
         .Hole { .. } => {
             b.problem("unsupported_value", "has a hole, which is a part that is not written yet")
@@ -333,10 +436,6 @@ priv fn Generator.lower_data(mut g: Generator, mut b: Body, value: morphir_ir.v4
         // `lower_node` has the other forms.
         _ => b.missing()
     }
-}
-
-priv fn Body.local_function(mut b: Body, name: morphir_ir.Name) {
-    b.problem("unsupported_value", "defines the local function `${name.text()}`; this version supports only local values")
 }
 
 priv fn Generator.lower_all(mut g: Generator, mut b: Body, values: Vec<morphir_ir.v4.Value>) -> Vec<u64> {
@@ -390,20 +489,24 @@ fn Body.finish(mut b: Body) {
 
 @inline(never)
 priv fn Generator.lower_let(mut g: Generator, mut b: Body, name: morphir_ir.Name, definition: morphir_ir.v4.ValueDefinition, body: morphir_ir.v4.Value, mut args: Vec<u64>) -> u64 {
-    let source: Option<u64> = .None
-    if !definition.inputs.is_empty() {
-        b.local_function(name)
-    } else {
-        match definition.body {
-            .Expression { output, body: value } => {
-                let found = g.lower(mut b, value)
-                g.use_declared(mut b, b.expressions[found].tpe, output, name)
-                source = .Some(found)
-            }
-            _ => b.problem("unsupported_value", "has the local value `${name.text()}`, which has no Morphir expression")
-        }
+    if g.declare_function(mut b, name, definition) is .Some(index) {
+        g.define_function(mut b, index, definition)
+        let depth = b.active.len()
+        b.bind_function(index)
+        let out = g.lower_node(mut b, body, mut args)
+        b.active.truncate(depth)
+        return out
     }
-    let value = match source { .Some(found) => found, .None => b.missing() }
+    let value = match definition.body {
+        .Expression { output, body: inner } => {
+            let found = g.lower(mut b, inner)
+            let open: Map<str, u64> = Map.new()
+            let needed = g.declared_term(mut b, output, mut open, name)
+            b.expect(b.expressions[found].tpe, needed, "the local value `${name.text()}`")
+            found
+        }
+        _ => b.missing()
+    }
     let depth = b.active.len()
     let local = b.bind(name, b.expressions[value].tpe)
     let out = g.lower_node(mut b, body, mut args)
@@ -412,23 +515,21 @@ priv fn Generator.lower_let(mut g: Generator, mut b: Body, name: morphir_ir.Name
     b.add(tpe, .Let { local, value, body: out })
 }
 
-/// Uses the declared type of a local value. Its variables are the type parameters of the definition,
-/// or types that the producer did not find.
-priv fn Generator.use_declared(mut g: Generator, mut b: Body, found: u64, tpe: morphir_ir.v4.Type, name: morphir_ir.Name) {
+/// The declared type of a local value or of a parameter of a local function. Its variables are the
+/// type parameters of the definition, or types that the producer did not find.
+fn Generator.declared_term(mut g: Generator, mut b: Body, tpe: morphir_ir.v4.Type, mut open: Map<str, u64>, name: morphir_ir.Name) -> u64 {
     let full = g.expander.expand(tpe) catch { e => {
         b.problem(e.code, "has a problem in the local value `${name.text()}`: ${e.reason}")
-        return
+        return b.terms.open()
     } }
     let names: Vec<morphir_ir.Name> = []
     add_variables(full, mut names)
-    let open: Map<str, u64> = Map.new()
-    for variable in names { if !b.type_params.contains(variable) { open.insert(variable.text(), b.terms.open()) } }
-    let needed = b.terms.add_type(full, open)
-    b.expect(found, needed, "the local value `${name.text()}`")
+    for variable in names { if !b.type_params.contains(variable) && !open.contains(variable.text()) { open.insert(variable.text(), b.terms.open()) } }
+    b.terms.add_type(full, open)
 }
 
 @inline(never)
-priv fn Generator.lower_match(mut g: Generator, mut b: Body, value: morphir_ir.v4.Value, cases: Vec<morphir_ir.v4.Case>) -> u64 {
+priv fn Generator.lower_match(mut g: Generator, mut b: Body, value: morphir_ir.v4.Value, cases: Vec<morphir_ir.v4.Case>, args: Vec<u64>) -> u64 {
     let source = g.lower(mut b, value)
     let tpe = b.terms.open()
     let out: Vec<MatchCase> = []
@@ -436,7 +537,7 @@ priv fn Generator.lower_match(mut g: Generator, mut b: Body, value: morphir_ir.v
         let depth = b.active.len()
         let pattern = g.lower_pattern(mut b, case.pattern)
         b.expect(b.patterns[pattern].tpe, b.expressions[source].tpe, "the patterns of a `case`")
-        let body = g.lower(mut b, case.body)
+        let body = g.lower_with(mut b, case.body, args)
         b.expect(b.expressions[body].tpe, tpe, "the results of a `case`")
         b.active.truncate(depth)
         out.push(MatchCase { pattern, body })
@@ -467,7 +568,7 @@ priv fn Body.literal_type(mut b: Body, literal: morphir_ir.v4.Literal) -> u64 {
 
 /// The call of the function `name`. `args` starts with the last argument.
 @inline(never)
-priv fn Generator.lower_call(mut g: Generator, mut b: Body, name: morphir_ir.FQName, args: Vec<u64>) -> u64 {
+fn Generator.lower_call(mut g: Generator, mut b: Body, name: morphir_ir.FQName, args: Vec<u64>) -> u64 {
     let key = name.text()
     let found = g.callees.functions.get_cloned(key)
     if found is .None { return g.unknown_function(mut b, name) }
@@ -480,14 +581,16 @@ priv fn Generator.lower_call(mut g: Generator, mut b: Body, name: morphir_ir.FQN
     for i in 0..args.len() {
         if i >= callee.inputs.len() { break }
         let needed = b.terms.add_type(callee.inputs[i], open)
-        b.expect(b.expressions[args[args.len() - 1 - i]].tpe, needed, "argument ${i + 1} of `$key`")
+        let arg = args[args.len() - 1 - i]
+        b.expect(b.expressions[arg].tpe, needed, "argument ${i + 1} of `$key`")
+        if is_function(callee.inputs[i]) { let _ = b.function_args.insert(arg) }
     }
     if !is_complete { return b.function_value("`$key` with ${args.len()} of ${callee.inputs.len()} arguments") }
     let tpe = b.terms.add_type(callee.output, open)
     b.add(tpe, .Call { key, types, args: reversed(args) })
 }
 
-priv fn reversed(items: Vec<u64>) -> Vec<u64> {
+fn reversed(items: Vec<u64>) -> Vec<u64> {
     let out: Vec<u64> = []
     for i in 0..items.len() { out.push(items[items.len() - 1 - i]) }
     out
@@ -499,6 +602,8 @@ priv fn Generator.unknown_function(mut g: Generator, mut b: Body, name: morphir_
     if name.package == g.package {
         // The other definition reports its problem.
         if !g.callees.broken.contains(key) { b.problem("unsupported_value", "uses `$key`, which the Library does not have") }
+    } else if is_aggregate_call(name) {
+        b.problem("unsupported_value", "uses `$key` as a value; an aggregation can only be an argument of an aggregator or of `aggregateMap`")
     } else if name.package.text() == SDK {
         b.problem("unsupported_sdk_function", "uses `$key`, which `morphir_sdk` does not have")
     } else {
@@ -580,7 +685,7 @@ priv fn Body.add_pattern(mut b: Body, tpe: u64, node: PatternForm) -> u64 {
 }
 
 /// Adds a pattern and its names.
-priv fn Generator.lower_pattern(mut g: Generator, mut b: Body, pattern: morphir_ir.v4.Pattern) -> u64 {
+fn Generator.lower_pattern(mut g: Generator, mut b: Body, pattern: morphir_ir.v4.Pattern) -> u64 {
     let out = g.lower_pattern_node(mut b, pattern)
     if pattern.attributes.inferred_type is .Some(tpe) { g.use_attribute(mut b, b.patterns[out].tpe, tpe) }
     out

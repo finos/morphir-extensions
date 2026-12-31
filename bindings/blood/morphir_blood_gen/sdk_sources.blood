@@ -4,15 +4,92 @@ namespace morphir_blood_gen
 
 fn sdk_sources() -> Vec<SourceFile> {
     [
+        SourceFile { path: "morphir_sdk/aggregate.blood", text: r#"/// The Morphir SDK module `Aggregate`. A Morphir `Aggregation` holds functions, which Blood data
+/// cannot do. Generated code therefore calls these functions with the items of a group: `inputs
+/// (sumOf .amount)` is `sum_of(inputs, { a => a.amount })`. The result for no items is 0, as in
+/// Morphir.
+namespace morphir_sdk.aggregate
+
+/// The number of items.
+pub fn count<A>(list: Vec<A>) -> f64 { list.len().to_f64() }
+
+pub fn sum_of<A>(list: Vec<A>, get_value: A -> f64) -> f64 {
+    let out = 0.0
+    for a in list { out += get_value(a) }
+    out
+}
+
+pub fn average_of<A>(list: Vec<A>, get_value: A -> f64) -> f64 {
+    if list.is_empty() { 0.0 } else { morphir_sdk.aggregate.sum_of(list, get_value) / morphir_sdk.aggregate.count(list) }
+}
+
+pub fn minimum_of<A>(list: Vec<A>, get_value: A -> f64) -> f64 {
+    morphir_sdk.maybe.with_default(0.0, morphir_sdk.list.minimum(morphir_sdk.list.map(list, get_value)))
+}
+
+pub fn maximum_of<A>(list: Vec<A>, get_value: A -> f64) -> f64 {
+    morphir_sdk.maybe.with_default(0.0, morphir_sdk.list.maximum(morphir_sdk.list.map(list, get_value)))
+}
+
+pub fn weighted_average_of<A>(list: Vec<A>, get_weight: A -> f64, get_value: A -> f64) -> f64 {
+    if list.is_empty() { return 0.0 }
+    morphir_sdk.aggregate.sum_of(list, { a => get_weight(a) * get_value(a) }) / morphir_sdk.aggregate.sum_of(list, get_weight)
+}
+
+/// The indexes of the items with the same key, from the lowest key to the highest.
+priv fn groups<A, Key: std.Ord>(list: Vec<A>, get_key: A -> Key) -> Vec<Vec<u64>> {
+    let keys: Vec<(Key, u64)> = []
+    for i in 0..list.len() { keys.push((get_key(list[i]), i)) }
+    keys.sort()
+    let out: Vec<Vec<u64>> = []
+    let group: Vec<u64> = []
+    for i in 0..keys.len() {
+        group.push(keys[i].1)
+        if i + 1 < keys.len() && keys[i].0.cmp(keys[i + 1].0) == .Equal { continue }
+        out.push(std.mem.take(mut group))
+    }
+    out
+}
+
+priv fn items_at<A: std.Clone>(list: Vec<A>, indexes: Vec<u64>) -> Vec<A> {
+    let out: Vec<A> = []
+    for i in indexes { out.push(list[i].clone()) }
+    out
+}
+
+/// The items with the same key, in the order of the list.
+pub fn group_by<A: std.Clone, Key: std.Ord>(list: Vec<A>, get_key: A -> Key) -> morphir_sdk.dict.Dict<Key, Vec<A>> {
+    let entries: Vec<(Key, Vec<A>)> = []
+    for indexes in groups(list, get_key) { entries.push((get_key(list[indexes[0]]), items_at(list, indexes))) }
+    morphir_sdk.dict.from_sorted(entries)
+}
+
+/// One result for each group.
+pub fn aggregate<Key, A, B>(dict: morphir_sdk.dict.Dict<Key, Vec<A>>, f: (Key, Vec<A>) -> B) -> Vec<B> {
+    let out: Vec<B> = []
+    for entry in dict.entries { out.push(f(entry.0, entry.1)) }
+    out
+}
+
+/// For each item, the value of its group. Morphir has it as a part of `aggregateMap`.
+pub fn group_values<A: std.Clone, Key: std.Ord>(list: Vec<A>, get_key: A -> Key, get_value: Vec<A> -> f64) -> Vec<f64> {
+    let out = morphir_sdk.list.repeat(list.len().to_i64(), 0.0)
+    for indexes in groups(list, get_key) {
+        let value = get_value(items_at(list, indexes))
+        for i in indexes { out[i] = value }
+    }
+    out
+}
+"# }
         SourceFile { path: "morphir_sdk/basics.blood", text: r#"/// The functions of the Morphir SDK module `Basics` that Blood has no operator for.
 namespace morphir_sdk.basics
 
 /// Morphir `Order`.
-@derive(Eq, Show, Copy)
+@derive(Eq, Ord, Show, Copy)
 pub enum Order { LT, EQ, GT }
 
 /// Morphir `Never`: a type without a value.
-@derive(Eq, Show)
+@derive(Eq, Ord, Show)
 pub enum Never { JustOneMore(Box<morphir_sdk.basics.Never>) }
 
 /// The types that the Morphir type variable `number` can be: `Int` and `Float`.
@@ -296,6 +373,200 @@ pub fn from_code(c: i64) -> morphir_sdk.char.Char {
     .Scalar(std.text.Char(if is_character { c.to_u32() } else { 0xfffd }))
 }
 "# }
+        SourceFile { path: "morphir_sdk/dict.blood", text: r#"/// The Morphir SDK module `Dict`. The entries are sorted by key, so two dictionaries with the same
+/// entries are equal, and each function goes from the lowest key to the highest.
+namespace morphir_sdk.dict
+
+/// Morphir `Dict`.
+@derive(Eq, Ord, Show)
+pub struct Dict<K, V> { entries: Vec<(K, V)> }
+
+/// The place of a key: the index of the first entry whose key is not lower.
+@derive(Copy)
+priv struct Place {
+    index: u64
+    is_found: bool
+}
+
+priv fn place<K: std.Ord, V>(entries: Vec<(K, V)>, key: K) -> Place {
+    let low: u64 = 0
+    let high = entries.len()
+    while low < high {
+        let middle = (low + high) / 2
+        match entries[middle].0.cmp(key) {
+            .Less => { low = middle + 1 }
+            .Greater => { high = middle }
+            .Equal => return Place { index: middle, is_found: true }
+        }
+    }
+    Place { index: low, is_found: false }
+}
+
+/// A dictionary from entries that are sorted and have different keys.
+fn from_sorted<K, V>(move entries: Vec<(K, V)>) -> Dict<K, V> { Dict<K, V> { entries } }
+
+pub fn empty<K, V>() -> Dict<K, V> { Dict<K, V> { entries: [] } }
+
+pub fn singleton<Comparable: std.Clone, V: std.Clone>(key: Comparable, value: V) -> Dict<Comparable, V> {
+    Dict<Comparable, V> { entries: [(key.clone(), value.clone())] }
+}
+
+/// Replaces the value when the key is there.
+pub fn insert<Comparable: std.Ord + std.Clone + std.Storable, V: std.Clone + std.Storable>(key: Comparable, value: V, dict: Dict<Comparable, V>) -> Dict<Comparable, V> {
+    let at = place(dict.entries, key)
+    let entries = dict.entries[..at.index].to_vec()
+    entries.push((key.clone(), value.clone()))
+    let next = if at.is_found { at.index + 1 } else { at.index }
+    for entry in dict.entries[next..] { entries.push(entry.clone()) }
+    Dict<Comparable, V> { entries }
+}
+
+/// Changes, adds or removes the value of a key.
+pub fn update<Comparable: std.Ord + std.Clone + std.Storable, V: std.Clone + std.Storable>(key: Comparable, dict: Dict<Comparable, V>, f: Option<V> -> Option<V>) -> Dict<Comparable, V> {
+    match f(morphir_sdk.dict.get(key, dict)) {
+        .Some(value) => morphir_sdk.dict.insert(key, value, dict)
+        .None => morphir_sdk.dict.remove(key, dict)
+    }
+}
+
+pub fn remove<Comparable: std.Ord + std.Clone + std.Storable, V: std.Clone + std.Storable>(key: Comparable, dict: Dict<Comparable, V>) -> Dict<Comparable, V> {
+    let at = place(dict.entries, key)
+    if !at.is_found { return dict.clone() }
+    let entries = dict.entries[..at.index].to_vec()
+    for entry in dict.entries[at.index + 1..] { entries.push(entry.clone()) }
+    Dict<Comparable, V> { entries }
+}
+
+pub fn is_empty<Comparable, V>(dict: Dict<Comparable, V>) -> bool { dict.entries.is_empty() }
+
+pub fn member<Comparable: std.Ord, V>(key: Comparable, dict: Dict<Comparable, V>) -> bool { place(dict.entries, key).is_found }
+
+pub fn get<Comparable: std.Ord, V: std.Clone>(key: Comparable, dict: Dict<Comparable, V>) -> Option<V> {
+    let at = place(dict.entries, key)
+    if at.is_found { .Some(dict.entries[at.index].1.clone()) } else { .None }
+}
+
+pub fn size<Comparable, V>(dict: Dict<Comparable, V>) -> i64 { dict.entries.len().to_i64() }
+
+pub fn keys<K: std.Clone, V>(dict: Dict<K, V>) -> Vec<K> {
+    let out: Vec<K> = []
+    for entry in dict.entries { out.push(entry.0.clone()) }
+    out
+}
+
+pub fn values<K, V: std.Clone>(dict: Dict<K, V>) -> Vec<V> {
+    let out: Vec<V> = []
+    for entry in dict.entries { out.push(entry.1.clone()) }
+    out
+}
+
+pub fn to_list<K: std.Clone + std.Storable, V: std.Clone + std.Storable>(dict: Dict<K, V>) -> Vec<(K, V)> { dict.entries.clone() }
+
+/// The last value of a key counts.
+pub fn from_list<Comparable: std.Ord + std.Clone + std.Storable, V: std.Clone + std.Storable>(list: Vec<(Comparable, V)>) -> Dict<Comparable, V> {
+    // The index keeps the order of equal keys.
+    let order: Vec<(Comparable, u64)> = []
+    for i in 0..list.len() { order.push((list[i].0.clone(), i)) }
+    order.sort()
+    let entries: Vec<(Comparable, V)> = []
+    for i in 0..order.len() {
+        if i + 1 < order.len() && order[i].0.cmp(order[i + 1].0) == .Equal { continue }
+        entries.push(list[order[i].1].clone())
+    }
+    Dict<Comparable, V> { entries }
+}
+
+pub fn map<K: std.Clone, A, B>(dict: Dict<K, A>, f: (K, A) -> B) -> Dict<K, B> {
+    let entries: Vec<(K, B)> = []
+    for entry in dict.entries { entries.push((entry.0.clone(), f(entry.0, entry.1))) }
+    Dict<K, B> { entries }
+}
+
+/// Starts with `z` and goes from the lowest key to the highest.
+pub fn foldl<K, V, B: std.Clone>(z: B, list: Dict<K, V>, f: (K, V, B) -> B) -> B {
+    let out = z.clone()
+    for entry in list.entries { out = f(entry.0, entry.1, out) }
+    out
+}
+
+/// Starts with `z` and goes from the highest key to the lowest.
+pub fn foldr<K, V, B: std.Clone>(z: B, list: Dict<K, V>, f: (K, V, B) -> B) -> B {
+    let out = z.clone()
+    let left = list.entries.len()
+    while left > 0 {
+        left -= 1
+        out = f(list.entries[left].0, list.entries[left].1, out)
+    }
+    out
+}
+
+pub fn filter<Comparable: std.Clone + std.Storable, V: std.Clone + std.Storable>(dict: Dict<Comparable, V>, f: (Comparable, V) -> bool) -> Dict<Comparable, V> {
+    let entries: Vec<(Comparable, V)> = []
+    for entry in dict.entries { if f(entry.0, entry.1) { entries.push(entry.clone()) } }
+    Dict<Comparable, V> { entries }
+}
+
+/// The entries for which `f` is true, and the others.
+pub fn partition<Comparable: std.Clone + std.Storable, V: std.Clone + std.Storable>(dict: Dict<Comparable, V>, f: (Comparable, V) -> bool) -> (Dict<Comparable, V>, Dict<Comparable, V>) {
+    let yes: Vec<(Comparable, V)> = []
+    let no: Vec<(Comparable, V)> = []
+    for entry in dict.entries { if f(entry.0, entry.1) { yes.push(entry.clone()) } else { no.push(entry.clone()) } }
+    (Dict<Comparable, V> { entries: yes }, Dict<Comparable, V> { entries: no })
+}
+
+/// All entries. The first dictionary counts for a key that both have.
+pub fn union<Comparable: std.Ord + std.Clone + std.Storable, V: std.Clone + std.Storable>(dict_1: Dict<Comparable, V>, dict_2: Dict<Comparable, V>) -> Dict<Comparable, V> {
+    let entries: Vec<(Comparable, V)> = []
+    let start: u64 = 0
+    for entry in dict_1.entries {
+        while start < dict_2.entries.len() && dict_2.entries[start].0.cmp(entry.0) == .Less {
+            entries.push(dict_2.entries[start].clone())
+            start += 1
+        }
+        if start < dict_2.entries.len() && dict_2.entries[start].0.cmp(entry.0) == .Equal { start += 1 }
+        entries.push(entry.clone())
+    }
+    while start < dict_2.entries.len() {
+        entries.push(dict_2.entries[start].clone())
+        start += 1
+    }
+    Dict<Comparable, V> { entries }
+}
+
+/// The entries of the first dictionary whose key is also in the second one.
+pub fn intersect<Comparable: std.Ord + std.Clone + std.Storable, V: std.Clone + std.Storable>(dict_1: Dict<Comparable, V>, dict_2: Dict<Comparable, V>) -> Dict<Comparable, V> {
+    morphir_sdk.dict.filter(dict_1, { key, _ => morphir_sdk.dict.member(key, dict_2) })
+}
+
+/// The entries of the first dictionary whose key is not in the second one.
+pub fn diff<Comparable: std.Ord + std.Clone + std.Storable, V: std.Clone + std.Storable>(dict_1: Dict<Comparable, V>, dict_2: Dict<Comparable, V>) -> Dict<Comparable, V> {
+    morphir_sdk.dict.filter(dict_1, { key, _ => !morphir_sdk.dict.member(key, dict_2) })
+}
+
+/// Goes through the keys of both dictionaries from the lowest to the highest. One function is for a
+/// key that only the left one has, one for a key in both, and one for a key in the right one.
+pub fn merge<Comparable: std.Ord, A, B, Result: std.Clone>(left_dict: Dict<Comparable, A>, right_dict: Dict<Comparable, B>, initial_result: Result, left_only: (Comparable, A, Result) -> Result, both: (Comparable, A, B, Result) -> Result, right_only: (Comparable, B, Result) -> Result) -> Result {
+    let out = initial_result.clone()
+    let start: u64 = 0
+    for entry in left_dict.entries {
+        while start < right_dict.entries.len() && right_dict.entries[start].0.cmp(entry.0) == .Less {
+            out = right_only(right_dict.entries[start].0, right_dict.entries[start].1, out)
+            start += 1
+        }
+        if start < right_dict.entries.len() && right_dict.entries[start].0.cmp(entry.0) == .Equal {
+            out = both(entry.0, entry.1, right_dict.entries[start].1, out)
+            start += 1
+        } else {
+            out = left_only(entry.0, entry.1, out)
+        }
+    }
+    while start < right_dict.entries.len() {
+        out = right_only(right_dict.entries[start].0, right_dict.entries[start].1, out)
+        start += 1
+    }
+    out
+}
+"# }
         SourceFile { path: "morphir_sdk/int.blood", text: r#"/// The Morphir SDK module `Int`: integers with a fixed size.
 namespace morphir_sdk.int
 
@@ -317,6 +588,75 @@ pub fn from_int_64(n: i64) -> i64 { n }
 
 /// `Int` has 64 bits in Blood, so there is always a result.
 pub fn to_int_64(n: i64) -> Option<i64> { .Some(n) }
+"# }
+        SourceFile { path: "morphir_sdk/key.blood", text: r#"/// The Morphir SDK module `Key`. A key with more than 3 parts is a tuple with a tuple at its end, as in
+/// Morphir, where a tuple has 3 parts at most.
+namespace morphir_sdk.key
+
+/// The key with no parts, which is 0 for each item.
+pub fn no_key<A>(_a: A) -> i64 { 0 }
+
+pub fn key_0<A>(_a: A) -> i64 { 0 }
+
+pub fn key_2<A, B1, B2>(a: A, get_key_1: A -> B1, get_key_2: A -> B2) -> (B1, B2) {
+    (get_key_1(a), get_key_2(a))
+}
+
+pub fn key_3<A, B1, B2, B3>(a: A, get_key_1: A -> B1, get_key_2: A -> B2, get_key_3: A -> B3) -> (B1, B2, B3) {
+    (get_key_1(a), get_key_2(a), get_key_3(a))
+}
+
+pub fn key_4<A, B1, B2, B3, B4>(a: A, get_key_1: A -> B1, get_key_2: A -> B2, get_key_3: A -> B3, get_key_4: A -> B4) -> (B1, B2, (B3, B4)) {
+    (get_key_1(a), get_key_2(a), (get_key_3(a), get_key_4(a)))
+}
+
+pub fn key_5<A, B1, B2, B3, B4, B5>(a: A, get_key_1: A -> B1, get_key_2: A -> B2, get_key_3: A -> B3, get_key_4: A -> B4, get_key_5: A -> B5) -> (B1, B2, (B3, B4, B5)) {
+    (get_key_1(a), get_key_2(a), (get_key_3(a), get_key_4(a), get_key_5(a)))
+}
+
+pub fn key_6<A, B1, B2, B3, B4, B5, B6>(a: A, get_key_1: A -> B1, get_key_2: A -> B2, get_key_3: A -> B3, get_key_4: A -> B4, get_key_5: A -> B5, get_key_6: A -> B6) -> (B1, B2, (B3, B4, (B5, B6))) {
+    (get_key_1(a), get_key_2(a), (get_key_3(a), get_key_4(a), (get_key_5(a), get_key_6(a))))
+}
+
+pub fn key_7<A, B1, B2, B3, B4, B5, B6, B7>(a: A, get_key_1: A -> B1, get_key_2: A -> B2, get_key_3: A -> B3, get_key_4: A -> B4, get_key_5: A -> B5, get_key_6: A -> B6, get_key_7: A -> B7) -> (B1, B2, (B3, B4, (B5, B6, B7))) {
+    (get_key_1(a), get_key_2(a), (get_key_3(a), get_key_4(a), (get_key_5(a), get_key_6(a), get_key_7(a))))
+}
+
+pub fn key_8<A, B1, B2, B3, B4, B5, B6, B7, B8>(a: A, get_key_1: A -> B1, get_key_2: A -> B2, get_key_3: A -> B3, get_key_4: A -> B4, get_key_5: A -> B5, get_key_6: A -> B6, get_key_7: A -> B7, get_key_8: A -> B8) -> (B1, B2, (B3, B4, (B5, B6, (B7, B8)))) {
+    (get_key_1(a), get_key_2(a), (get_key_3(a), get_key_4(a), (get_key_5(a), get_key_6(a), (get_key_7(a), get_key_8(a)))))
+}
+
+pub fn key_9<A, B1, B2, B3, B4, B5, B6, B7, B8, B9>(a: A, get_key_1: A -> B1, get_key_2: A -> B2, get_key_3: A -> B3, get_key_4: A -> B4, get_key_5: A -> B5, get_key_6: A -> B6, get_key_7: A -> B7, get_key_8: A -> B8, get_key_9: A -> B9) -> (B1, B2, (B3, B4, (B5, B6, (B7, B8, B9)))) {
+    (get_key_1(a), get_key_2(a), (get_key_3(a), get_key_4(a), (get_key_5(a), get_key_6(a), (get_key_7(a), get_key_8(a), get_key_9(a)))))
+}
+
+pub fn key_10<A, B1, B2, B3, B4, B5, B6, B7, B8, B9, B10>(a: A, get_key_1: A -> B1, get_key_2: A -> B2, get_key_3: A -> B3, get_key_4: A -> B4, get_key_5: A -> B5, get_key_6: A -> B6, get_key_7: A -> B7, get_key_8: A -> B8, get_key_9: A -> B9, get_key_10: A -> B10) -> (B1, B2, (B3, B4, (B5, B6, (B7, B8, (B9, B10))))) {
+    (get_key_1(a), get_key_2(a), (get_key_3(a), get_key_4(a), (get_key_5(a), get_key_6(a), (get_key_7(a), get_key_8(a), (get_key_9(a), get_key_10(a))))))
+}
+
+pub fn key_11<A, B1, B2, B3, B4, B5, B6, B7, B8, B9, B10, B11>(a: A, get_key_1: A -> B1, get_key_2: A -> B2, get_key_3: A -> B3, get_key_4: A -> B4, get_key_5: A -> B5, get_key_6: A -> B6, get_key_7: A -> B7, get_key_8: A -> B8, get_key_9: A -> B9, get_key_10: A -> B10, get_key_11: A -> B11) -> (B1, B2, (B3, B4, (B5, B6, (B7, B8, (B9, B10, B11))))) {
+    (get_key_1(a), get_key_2(a), (get_key_3(a), get_key_4(a), (get_key_5(a), get_key_6(a), (get_key_7(a), get_key_8(a), (get_key_9(a), get_key_10(a), get_key_11(a))))))
+}
+
+pub fn key_12<A, B1, B2, B3, B4, B5, B6, B7, B8, B9, B10, B11, B12>(a: A, get_key_1: A -> B1, get_key_2: A -> B2, get_key_3: A -> B3, get_key_4: A -> B4, get_key_5: A -> B5, get_key_6: A -> B6, get_key_7: A -> B7, get_key_8: A -> B8, get_key_9: A -> B9, get_key_10: A -> B10, get_key_11: A -> B11, get_key_12: A -> B12) -> (B1, B2, (B3, B4, (B5, B6, (B7, B8, (B9, B10, (B11, B12)))))) {
+    (get_key_1(a), get_key_2(a), (get_key_3(a), get_key_4(a), (get_key_5(a), get_key_6(a), (get_key_7(a), get_key_8(a), (get_key_9(a), get_key_10(a), (get_key_11(a), get_key_12(a)))))))
+}
+
+pub fn key_13<A, B1, B2, B3, B4, B5, B6, B7, B8, B9, B10, B11, B12, B13>(a: A, get_key_1: A -> B1, get_key_2: A -> B2, get_key_3: A -> B3, get_key_4: A -> B4, get_key_5: A -> B5, get_key_6: A -> B6, get_key_7: A -> B7, get_key_8: A -> B8, get_key_9: A -> B9, get_key_10: A -> B10, get_key_11: A -> B11, get_key_12: A -> B12, get_key_13: A -> B13) -> (B1, B2, (B3, B4, (B5, B6, (B7, B8, (B9, B10, (B11, B12, B13)))))) {
+    (get_key_1(a), get_key_2(a), (get_key_3(a), get_key_4(a), (get_key_5(a), get_key_6(a), (get_key_7(a), get_key_8(a), (get_key_9(a), get_key_10(a), (get_key_11(a), get_key_12(a), get_key_13(a)))))))
+}
+
+pub fn key_14<A, B1, B2, B3, B4, B5, B6, B7, B8, B9, B10, B11, B12, B13, B14>(a: A, get_key_1: A -> B1, get_key_2: A -> B2, get_key_3: A -> B3, get_key_4: A -> B4, get_key_5: A -> B5, get_key_6: A -> B6, get_key_7: A -> B7, get_key_8: A -> B8, get_key_9: A -> B9, get_key_10: A -> B10, get_key_11: A -> B11, get_key_12: A -> B12, get_key_13: A -> B13, get_key_14: A -> B14) -> (B1, B2, (B3, B4, (B5, B6, (B7, B8, (B9, B10, (B11, B12, (B13, B14))))))) {
+    (get_key_1(a), get_key_2(a), (get_key_3(a), get_key_4(a), (get_key_5(a), get_key_6(a), (get_key_7(a), get_key_8(a), (get_key_9(a), get_key_10(a), (get_key_11(a), get_key_12(a), (get_key_13(a), get_key_14(a))))))))
+}
+
+pub fn key_15<A, B1, B2, B3, B4, B5, B6, B7, B8, B9, B10, B11, B12, B13, B14, B15>(a: A, get_key_1: A -> B1, get_key_2: A -> B2, get_key_3: A -> B3, get_key_4: A -> B4, get_key_5: A -> B5, get_key_6: A -> B6, get_key_7: A -> B7, get_key_8: A -> B8, get_key_9: A -> B9, get_key_10: A -> B10, get_key_11: A -> B11, get_key_12: A -> B12, get_key_13: A -> B13, get_key_14: A -> B14, get_key_15: A -> B15) -> (B1, B2, (B3, B4, (B5, B6, (B7, B8, (B9, B10, (B11, B12, (B13, B14, B15))))))) {
+    (get_key_1(a), get_key_2(a), (get_key_3(a), get_key_4(a), (get_key_5(a), get_key_6(a), (get_key_7(a), get_key_8(a), (get_key_9(a), get_key_10(a), (get_key_11(a), get_key_12(a), (get_key_13(a), get_key_14(a), get_key_15(a))))))))
+}
+
+pub fn key_16<A, B1, B2, B3, B4, B5, B6, B7, B8, B9, B10, B11, B12, B13, B14, B15, B16>(a: A, get_key_1: A -> B1, get_key_2: A -> B2, get_key_3: A -> B3, get_key_4: A -> B4, get_key_5: A -> B5, get_key_6: A -> B6, get_key_7: A -> B7, get_key_8: A -> B8, get_key_9: A -> B9, get_key_10: A -> B10, get_key_11: A -> B11, get_key_12: A -> B12, get_key_13: A -> B13, get_key_14: A -> B14, get_key_15: A -> B15, get_key_16: A -> B16) -> (B1, B2, (B3, B4, (B5, B6, (B7, B8, (B9, B10, (B11, B12, (B13, B14, (B15, B16)))))))) {
+    (get_key_1(a), get_key_2(a), (get_key_3(a), get_key_4(a), (get_key_5(a), get_key_6(a), (get_key_7(a), get_key_8(a), (get_key_9(a), get_key_10(a), (get_key_11(a), get_key_12(a), (get_key_13(a), get_key_14(a), (get_key_15(a), get_key_16(a)))))))))
+}
 "# }
         SourceFile { path: "morphir_sdk/list.blood", text: r#"/// The Morphir SDK module `List`. A Morphir `List` is a `Vec` in Blood.
 namespace morphir_sdk.list
@@ -721,6 +1061,75 @@ pub fn map_error<A: std.Clone, X, Y>(result: Result<A, X>, f: X -> Y) -> Result<
         .Ok(a) => .Ok(a.clone())
         .Err(x) => .Err(f(x))
     }
+}
+"# }
+        SourceFile { path: "morphir_sdk/set.blood", text: r#"/// The Morphir SDK module `Set`. The items are sorted, so two sets with the same items are equal, and
+/// each function goes from the lowest item to the highest.
+namespace morphir_sdk.set
+
+/// Morphir `Set`.
+@derive(Eq, Ord, Show)
+pub struct Set<A> { priv items: morphir_sdk.dict.Dict<A, ()> }
+
+pub fn empty<A>() -> Set<A> { Set<A> { items: morphir_sdk.dict.empty<A, ()>() } }
+
+pub fn singleton<Comparable: std.Clone>(a: Comparable) -> Set<Comparable> { Set<Comparable> { items: morphir_sdk.dict.singleton(a, ()) } }
+
+pub fn insert<Comparable: std.Ord + std.Clone + std.Storable>(a: Comparable, set: Set<Comparable>) -> Set<Comparable> {
+    Set<Comparable> { items: morphir_sdk.dict.insert(a, (), set.items) }
+}
+
+pub fn remove<Comparable: std.Ord + std.Clone + std.Storable>(a: Comparable, set: Set<Comparable>) -> Set<Comparable> {
+    Set<Comparable> { items: morphir_sdk.dict.remove(a, set.items) }
+}
+
+pub fn is_empty<Comparable>(set: Set<Comparable>) -> bool { morphir_sdk.dict.is_empty(set.items) }
+
+pub fn member<Comparable: std.Ord>(a: Comparable, set: Set<Comparable>) -> bool { morphir_sdk.dict.member(a, set.items) }
+
+pub fn size<Comparable>(set: Set<Comparable>) -> i64 { morphir_sdk.dict.size(set.items) }
+
+pub fn to_list<A: std.Clone>(set: Set<A>) -> Vec<A> { morphir_sdk.dict.keys(set.items) }
+
+pub fn from_list<Comparable: std.Ord + std.Clone + std.Storable>(list: Vec<Comparable>) -> Set<Comparable> {
+    let entries: Vec<(Comparable, ())> = []
+    for a in list { entries.push((a.clone(), ())) }
+    Set<Comparable> { items: morphir_sdk.dict.from_list(entries) }
+}
+
+/// Two items can give the same result, so the new set can be smaller.
+pub fn map<Comparable, Comparable2: std.Ord + std.Clone + std.Storable>(set: Set<Comparable>, f: Comparable -> Comparable2) -> Set<Comparable2> {
+    let out: Vec<Comparable2> = []
+    for entry in set.items.entries { out.push(f(entry.0)) }
+    morphir_sdk.set.from_list(out)
+}
+
+/// Starts with `z` and goes from the lowest item to the highest.
+pub fn foldl<A, B: std.Clone>(z: B, set: Set<A>, f: (A, B) -> B) -> B { morphir_sdk.dict.foldl(z, set.items, { a, _, b => f(a, b) }) }
+
+/// Starts with `z` and goes from the highest item to the lowest.
+pub fn foldr<A, B: std.Clone>(z: B, set: Set<A>, f: (A, B) -> B) -> B { morphir_sdk.dict.foldr(z, set.items, { a, _, b => f(a, b) }) }
+
+pub fn filter<Comparable: std.Clone + std.Storable>(set: Set<Comparable>, f: Comparable -> bool) -> Set<Comparable> {
+    Set<Comparable> { items: morphir_sdk.dict.filter(set.items, { a, _ => f(a) }) }
+}
+
+/// The items for which `f` is true, and the others.
+pub fn partition<Comparable: std.Clone + std.Storable>(set: Set<Comparable>, f: Comparable -> bool) -> (Set<Comparable>, Set<Comparable>) {
+    (morphir_sdk.set.filter(set, f), morphir_sdk.set.filter(set, { a => !f(a) }))
+}
+
+pub fn union<Comparable: std.Ord + std.Clone + std.Storable>(set_1: Set<Comparable>, set_2: Set<Comparable>) -> Set<Comparable> {
+    Set<Comparable> { items: morphir_sdk.dict.union(set_1.items, set_2.items) }
+}
+
+pub fn intersect<Comparable: std.Ord + std.Clone + std.Storable>(set_1: Set<Comparable>, set_2: Set<Comparable>) -> Set<Comparable> {
+    Set<Comparable> { items: morphir_sdk.dict.intersect(set_1.items, set_2.items) }
+}
+
+/// The items of the first set that are not in the second one.
+pub fn diff<Comparable: std.Ord + std.Clone + std.Storable>(set_1: Set<Comparable>, set_2: Set<Comparable>) -> Set<Comparable> {
+    Set<Comparable> { items: morphir_sdk.dict.diff(set_1.items, set_2.items) }
 }
 "# }
         SourceFile { path: "morphir_sdk/string.blood", text: r#"/// The Morphir SDK module `String`.

@@ -1,0 +1,71 @@
+namespace morphir_sdk.dict
+
+priv fn dict(entries: Vec<(str, i64)>) -> Dict<str, i64> { morphir_sdk.dict.from_list(entries) }
+priv fn letters(text: str) -> Dict<str, i64> {
+    let out: Dict<str, i64> = morphir_sdk.dict.empty()
+    for i in 0..text.len() { out = morphir_sdk.dict.insert(text[i..i + 1].clone(), i.to_i64(), out) }
+    out
+}
+priv fn text(d: Dict<str, i64>) -> str { morphir_sdk.dict.foldl("", d, { k, v, out => "$out$k$v " }) }
+
+test "the entries are sorted by key" {
+    assert text(letters("bdac")) == "a2 b0 c3 d1 "
+    assert text(dict([("b", 1), ("a", 2), ("b", 3)])) == "a2 b3 "
+    assert dict([("b", 1), ("a", 2)]) == dict([("a", 2), ("b", 1)])
+    assert morphir_sdk.dict.keys(letters("cab")) == ["a", "b", "c"].to_vec()
+    assert morphir_sdk.dict.values(letters("cab")) == [1i64, 2, 0].to_vec()
+    assert morphir_sdk.dict.to_list(letters("ba")) == [("a", 1i64), ("b", 0)].to_vec()
+    assert morphir_sdk.dict.foldr("", letters("cab"), { k, _, out => "$out$k" }) == "cba"
+}
+
+test "insert, get and remove" {
+    let d = letters("abcde")
+    assert morphir_sdk.dict.get("c", d) == .Some(2) && morphir_sdk.dict.get("x", d) == .None && morphir_sdk.dict.get("", d) == .None
+    assert morphir_sdk.dict.member("e", d) && !morphir_sdk.dict.member("f", d)
+    assert text(morphir_sdk.dict.insert("c", 9, d)) == "a0 b1 c9 d3 e4 "
+    assert text(morphir_sdk.dict.remove("a", d)) == "b1 c2 d3 e4 " && text(morphir_sdk.dict.remove("e", d)) == "a0 b1 c2 d3 "
+    assert morphir_sdk.dict.remove("x", d) == d
+    assert morphir_sdk.dict.size(d) == 5 && !morphir_sdk.dict.is_empty(d)
+    assert morphir_sdk.dict.is_empty(morphir_sdk.dict.remove("a", morphir_sdk.dict.singleton("a", 1i64)))
+}
+
+/// Removes 0, adds 1 to another number, and starts with 100.
+priv fn next(v: Option<i64>) -> Option<i64> {
+    match v {
+        .Some(n) => if n == 0 { .None } else { .Some(n + 1) }
+        .None => .Some(100)
+    }
+}
+
+test "change one entry" {
+    let d = letters("ab")
+    assert text(morphir_sdk.dict.update("a", d, next)) == "b1 "
+    assert text(morphir_sdk.dict.update("b", d, next)) == "a0 b2 "
+    assert text(morphir_sdk.dict.update("c", d, next)) == "a0 b1 c100 "
+}
+
+test "map, filter and partition" {
+    let d = letters("abcd")
+    assert morphir_sdk.dict.get("b", morphir_sdk.dict.map(d, { k, v => "$k$v" })) == .Some("b1")
+    assert text(morphir_sdk.dict.filter(d, { _, v => v % 2 == 1 })) == "b1 d3 "
+    let parts = morphir_sdk.dict.partition(d, { k, _ => k < "c" })
+    assert text(parts.0) == "a0 b1 " && text(parts.1) == "c2 d3 "
+}
+
+test "two dictionaries" {
+    let left = dict([("a", 1), ("c", 3), ("d", 4)])
+    let right = dict([("b", 20), ("c", 30), ("e", 50)])
+    assert text(morphir_sdk.dict.union(left, right)) == "a1 b20 c3 d4 e50 "
+    assert text(morphir_sdk.dict.union(right, left)) == "a1 b20 c30 d4 e50 "
+    assert text(morphir_sdk.dict.intersect(left, right)) == "c3 "
+    assert text(morphir_sdk.dict.diff(left, right)) == "a1 d4 "
+    let empty: Dict<str, i64> = morphir_sdk.dict.empty()
+    assert morphir_sdk.dict.union(left, empty) == left && morphir_sdk.dict.union(empty, left) == left
+    let steps = morphir_sdk.dict.merge(left, right, "", { k, a, out => "$out$k<$a " }, { k, a, b, out => "$out$k=$a,$b " }, { k, b, out => "$out$k>$b " })
+    assert steps == "a<1 b>20 c=3,30 d<4 e>50 "
+}
+
+test "keys with more than one part" {
+    let list: Vec<((i64, str), bool)> = [((2, "a"), true), ((1, "b"), false), ((1, "a"), true)]
+    assert morphir_sdk.dict.keys(morphir_sdk.dict.from_list(list)) == [(1i64, "a"), (1, "b"), (2, "a")].to_vec()
+}

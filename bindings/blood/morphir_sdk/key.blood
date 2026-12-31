@@ -1,0 +1,68 @@
+/// The Morphir SDK module `Key`. A key with more than 3 parts is a tuple with a tuple at its end, as in
+/// Morphir, where a tuple has 3 parts at most.
+namespace morphir_sdk.key
+
+/// The key with no parts, which is 0 for each item.
+pub fn no_key<A>(_a: A) -> i64 { 0 }
+
+pub fn key_0<A>(_a: A) -> i64 { 0 }
+
+pub fn key_2<A, B1, B2>(a: A, get_key_1: A -> B1, get_key_2: A -> B2) -> (B1, B2) {
+    (get_key_1(a), get_key_2(a))
+}
+
+pub fn key_3<A, B1, B2, B3>(a: A, get_key_1: A -> B1, get_key_2: A -> B2, get_key_3: A -> B3) -> (B1, B2, B3) {
+    (get_key_1(a), get_key_2(a), get_key_3(a))
+}
+
+pub fn key_4<A, B1, B2, B3, B4>(a: A, get_key_1: A -> B1, get_key_2: A -> B2, get_key_3: A -> B3, get_key_4: A -> B4) -> (B1, B2, (B3, B4)) {
+    (get_key_1(a), get_key_2(a), (get_key_3(a), get_key_4(a)))
+}
+
+pub fn key_5<A, B1, B2, B3, B4, B5>(a: A, get_key_1: A -> B1, get_key_2: A -> B2, get_key_3: A -> B3, get_key_4: A -> B4, get_key_5: A -> B5) -> (B1, B2, (B3, B4, B5)) {
+    (get_key_1(a), get_key_2(a), (get_key_3(a), get_key_4(a), get_key_5(a)))
+}
+
+pub fn key_6<A, B1, B2, B3, B4, B5, B6>(a: A, get_key_1: A -> B1, get_key_2: A -> B2, get_key_3: A -> B3, get_key_4: A -> B4, get_key_5: A -> B5, get_key_6: A -> B6) -> (B1, B2, (B3, B4, (B5, B6))) {
+    (get_key_1(a), get_key_2(a), (get_key_3(a), get_key_4(a), (get_key_5(a), get_key_6(a))))
+}
+
+pub fn key_7<A, B1, B2, B3, B4, B5, B6, B7>(a: A, get_key_1: A -> B1, get_key_2: A -> B2, get_key_3: A -> B3, get_key_4: A -> B4, get_key_5: A -> B5, get_key_6: A -> B6, get_key_7: A -> B7) -> (B1, B2, (B3, B4, (B5, B6, B7))) {
+    (get_key_1(a), get_key_2(a), (get_key_3(a), get_key_4(a), (get_key_5(a), get_key_6(a), get_key_7(a))))
+}
+
+pub fn key_8<A, B1, B2, B3, B4, B5, B6, B7, B8>(a: A, get_key_1: A -> B1, get_key_2: A -> B2, get_key_3: A -> B3, get_key_4: A -> B4, get_key_5: A -> B5, get_key_6: A -> B6, get_key_7: A -> B7, get_key_8: A -> B8) -> (B1, B2, (B3, B4, (B5, B6, (B7, B8)))) {
+    (get_key_1(a), get_key_2(a), (get_key_3(a), get_key_4(a), (get_key_5(a), get_key_6(a), (get_key_7(a), get_key_8(a)))))
+}
+
+pub fn key_9<A, B1, B2, B3, B4, B5, B6, B7, B8, B9>(a: A, get_key_1: A -> B1, get_key_2: A -> B2, get_key_3: A -> B3, get_key_4: A -> B4, get_key_5: A -> B5, get_key_6: A -> B6, get_key_7: A -> B7, get_key_8: A -> B8, get_key_9: A -> B9) -> (B1, B2, (B3, B4, (B5, B6, (B7, B8, B9)))) {
+    (get_key_1(a), get_key_2(a), (get_key_3(a), get_key_4(a), (get_key_5(a), get_key_6(a), (get_key_7(a), get_key_8(a), get_key_9(a)))))
+}
+
+pub fn key_10<A, B1, B2, B3, B4, B5, B6, B7, B8, B9, B10>(a: A, get_key_1: A -> B1, get_key_2: A -> B2, get_key_3: A -> B3, get_key_4: A -> B4, get_key_5: A -> B5, get_key_6: A -> B6, get_key_7: A -> B7, get_key_8: A -> B8, get_key_9: A -> B9, get_key_10: A -> B10) -> (B1, B2, (B3, B4, (B5, B6, (B7, B8, (B9, B10))))) {
+    (get_key_1(a), get_key_2(a), (get_key_3(a), get_key_4(a), (get_key_5(a), get_key_6(a), (get_key_7(a), get_key_8(a), (get_key_9(a), get_key_10(a))))))
+}
+
+pub fn key_11<A, B1, B2, B3, B4, B5, B6, B7, B8, B9, B10, B11>(a: A, get_key_1: A -> B1, get_key_2: A -> B2, get_key_3: A -> B3, get_key_4: A -> B4, get_key_5: A -> B5, get_key_6: A -> B6, get_key_7: A -> B7, get_key_8: A -> B8, get_key_9: A -> B9, get_key_10: A -> B10, get_key_11: A -> B11) -> (B1, B2, (B3, B4, (B5, B6, (B7, B8, (B9, B10, B11))))) {
+    (get_key_1(a), get_key_2(a), (get_key_3(a), get_key_4(a), (get_key_5(a), get_key_6(a), (get_key_7(a), get_key_8(a), (get_key_9(a), get_key_10(a), get_key_11(a))))))
+}
+
+pub fn key_12<A, B1, B2, B3, B4, B5, B6, B7, B8, B9, B10, B11, B12>(a: A, get_key_1: A -> B1, get_key_2: A -> B2, get_key_3: A -> B3, get_key_4: A -> B4, get_key_5: A -> B5, get_key_6: A -> B6, get_key_7: A -> B7, get_key_8: A -> B8, get_key_9: A -> B9, get_key_10: A -> B10, get_key_11: A -> B11, get_key_12: A -> B12) -> (B1, B2, (B3, B4, (B5, B6, (B7, B8, (B9, B10, (B11, B12)))))) {
+    (get_key_1(a), get_key_2(a), (get_key_3(a), get_key_4(a), (get_key_5(a), get_key_6(a), (get_key_7(a), get_key_8(a), (get_key_9(a), get_key_10(a), (get_key_11(a), get_key_12(a)))))))
+}
+
+pub fn key_13<A, B1, B2, B3, B4, B5, B6, B7, B8, B9, B10, B11, B12, B13>(a: A, get_key_1: A -> B1, get_key_2: A -> B2, get_key_3: A -> B3, get_key_4: A -> B4, get_key_5: A -> B5, get_key_6: A -> B6, get_key_7: A -> B7, get_key_8: A -> B8, get_key_9: A -> B9, get_key_10: A -> B10, get_key_11: A -> B11, get_key_12: A -> B12, get_key_13: A -> B13) -> (B1, B2, (B3, B4, (B5, B6, (B7, B8, (B9, B10, (B11, B12, B13)))))) {
+    (get_key_1(a), get_key_2(a), (get_key_3(a), get_key_4(a), (get_key_5(a), get_key_6(a), (get_key_7(a), get_key_8(a), (get_key_9(a), get_key_10(a), (get_key_11(a), get_key_12(a), get_key_13(a)))))))
+}
+
+pub fn key_14<A, B1, B2, B3, B4, B5, B6, B7, B8, B9, B10, B11, B12, B13, B14>(a: A, get_key_1: A -> B1, get_key_2: A -> B2, get_key_3: A -> B3, get_key_4: A -> B4, get_key_5: A -> B5, get_key_6: A -> B6, get_key_7: A -> B7, get_key_8: A -> B8, get_key_9: A -> B9, get_key_10: A -> B10, get_key_11: A -> B11, get_key_12: A -> B12, get_key_13: A -> B13, get_key_14: A -> B14) -> (B1, B2, (B3, B4, (B5, B6, (B7, B8, (B9, B10, (B11, B12, (B13, B14))))))) {
+    (get_key_1(a), get_key_2(a), (get_key_3(a), get_key_4(a), (get_key_5(a), get_key_6(a), (get_key_7(a), get_key_8(a), (get_key_9(a), get_key_10(a), (get_key_11(a), get_key_12(a), (get_key_13(a), get_key_14(a))))))))
+}
+
+pub fn key_15<A, B1, B2, B3, B4, B5, B6, B7, B8, B9, B10, B11, B12, B13, B14, B15>(a: A, get_key_1: A -> B1, get_key_2: A -> B2, get_key_3: A -> B3, get_key_4: A -> B4, get_key_5: A -> B5, get_key_6: A -> B6, get_key_7: A -> B7, get_key_8: A -> B8, get_key_9: A -> B9, get_key_10: A -> B10, get_key_11: A -> B11, get_key_12: A -> B12, get_key_13: A -> B13, get_key_14: A -> B14, get_key_15: A -> B15) -> (B1, B2, (B3, B4, (B5, B6, (B7, B8, (B9, B10, (B11, B12, (B13, B14, B15))))))) {
+    (get_key_1(a), get_key_2(a), (get_key_3(a), get_key_4(a), (get_key_5(a), get_key_6(a), (get_key_7(a), get_key_8(a), (get_key_9(a), get_key_10(a), (get_key_11(a), get_key_12(a), (get_key_13(a), get_key_14(a), get_key_15(a))))))))
+}
+
+pub fn key_16<A, B1, B2, B3, B4, B5, B6, B7, B8, B9, B10, B11, B12, B13, B14, B15, B16>(a: A, get_key_1: A -> B1, get_key_2: A -> B2, get_key_3: A -> B3, get_key_4: A -> B4, get_key_5: A -> B5, get_key_6: A -> B6, get_key_7: A -> B7, get_key_8: A -> B8, get_key_9: A -> B9, get_key_10: A -> B10, get_key_11: A -> B11, get_key_12: A -> B12, get_key_13: A -> B13, get_key_14: A -> B14, get_key_15: A -> B15, get_key_16: A -> B16) -> (B1, B2, (B3, B4, (B5, B6, (B7, B8, (B9, B10, (B11, B12, (B13, B14, (B15, B16)))))))) {
+    (get_key_1(a), get_key_2(a), (get_key_3(a), get_key_4(a), (get_key_5(a), get_key_6(a), (get_key_7(a), get_key_8(a), (get_key_9(a), get_key_10(a), (get_key_11(a), get_key_12(a), (get_key_13(a), get_key_14(a), (get_key_15(a), get_key_16(a)))))))))
+}

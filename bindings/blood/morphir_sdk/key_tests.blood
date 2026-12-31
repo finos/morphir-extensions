@@ -1,0 +1,10 @@
+namespace morphir_sdk.key
+
+test "keys" {
+    let a = (1i64, "b")
+    assert morphir_sdk.key.no_key(a) == 0 && morphir_sdk.key.key_0(a) == 0
+    assert morphir_sdk.key.key_2(a, { x => x.0 }, { x => x.1.clone() }) == (1, "b")
+    assert morphir_sdk.key.key_3(a, { x => x.0 }, { x => x.1.clone() }, { x => x.0 + 1 }) == (1, "b", 2)
+    assert morphir_sdk.key.key_4(a, { x => x.0 }, { x => x.0 + 1 }, { x => x.0 + 2 }, { x => x.0 + 3 }) == (1, 2, (3, 4))
+    assert morphir_sdk.key.key_7(a, { x => x.0 }, { x => x.0 + 1 }, { x => x.0 + 2 }, { x => x.0 + 3 }, { x => x.0 + 4 }, { x => x.0 + 5 }, { x => x.0 + 6 }) == (1, 2, (3, 4, (5, 6, 7)))
+}

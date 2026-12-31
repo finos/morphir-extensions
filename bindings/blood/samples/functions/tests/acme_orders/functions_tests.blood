@@ -1,0 +1,73 @@
+/// Calls the functions of the sample. The expected texts come from the same calls in Elm.
+namespace acme_orders
+
+priv fn joined<A>(items: Vec<A>, text: A -> str) -> str { std.text.join(morphir_sdk.list.map(items, text), ",") }
+priv fn ints(items: Vec<i64>) -> str { joined(items, { n => "$n" }) }
+priv fn floats(items: Vec<f64>) -> str { joined(items, { n => morphir_sdk.string.from_float(n) }) }
+priv fn line(sku: str, qty: i64) -> acme_orders.functions.Line { acme_orders.functions.Line { sku: sku.clone(), qty } }
+priv fn lines() -> Vec<acme_orders.functions.Line> { [line("a", 5), line("b", 1), line("c", 0), line("d", 2), line("aa", 2)] }
+priv fn line_text(items: Vec<acme_orders.functions.Line>) -> str { joined(items, { l => "${l.sku}${l.qty}" }) }
+priv fn maybe(value: Option<i64>) -> str { match value { .Some(n) => "$n", .None => "none" } }
+priv fn row(area: str, product: str, kind: acme_orders.reports.Kind, value: f64) -> acme_orders.reports.Row {
+    acme_orders.reports.Row { r#region: area.clone(), product: product.clone(), kind: kind.clone(), value }
+}
+priv fn rows() -> Vec<acme_orders.reports.Row> {
+    [
+        row("n", "p", .Big, 1.0), row("s", "q", .Small(2), 8.0), row("n", "q", .Small(1), 2.5), row("n", "p", .Big, 4.0)
+        row("s", "p", .Small(1), 16.0), row("e", "r", .Small(2), 0.5), row("e", "q", .Big, -3.0)
+    ]
+}
+
+test "functions as arguments" {
+    assert ints(acme_orders.functions.pipeline(lines())) == "12,6,6"
+    assert acme_orders.functions.folds([3, 9, 2]) == 63
+    assert joined(acme_orders.functions.patterns([(1, "x"), (2, "y")]), { s => s.clone() }) == "1,2,x,y,k,k"
+    assert line_text(acme_orders.functions.constructors([("x", 1), ("y", 2)])) == "x1,y2"
+    assert joined(acme_orders.functions.wrapped([1, 2]), { m => maybe(m) }) == "1,2"
+    assert acme_orders.functions.nested([[1, 2], [], [3]], 10) == [[13i64, 14].to_vec(), [], [14]].to_vec()
+    assert maybe(acme_orders.functions.maybes(.None)) == "none" && maybe(acme_orders.functions.maybes(.Some(line("a", 4)))) == "8"
+    assert maybe(acme_orders.functions.maybes(.Some(line("a", 0)))) == "none"
+    assert line_text(acme_orders.functions.sorted(lines())) == "b1,aa2,d2,a5"
+}
+
+test "functions as parameters" {
+    assert acme_orders.functions.apply_to(4i64, { x: i64 => x * x }) == 16
+    assert acme_orders.functions.combine({ x, y => x * 7 - y }, 5) == 30
+    assert ints(acme_orders.functions.forward({ x => x * 3 }, [1, 2])) == "3,6,9,18,3,3"
+    assert acme_orders.functions.use_parameters(line("z", 7)) == (7, "z!", 52)
+}
+
+test "results that are functions" {
+    assert acme_orders.functions.at_least(5, line("a", 5)) && !acme_orders.functions.at_least(6, line("a", 5))
+    assert line_text(acme_orders.functions.between(1, 5, lines())) == "b1,d2,aa2"
+    assert ints(acme_orders.functions.adjust_all([1, 10])) == "-1,8,1,10"
+}
+
+test "local functions" {
+    assert acme_orders.functions.simple(3) == 63 && acme_orders.functions.generic(["a", "b"].to_vec()) == 2
+    assert acme_orders.functions.multiply(6, 7) == 42
+    assert joined([0i64, 1, 7, 10].to_vec(), { n => "${acme_orders.functions.is_even(n)}" }) == "true,false,false,true"
+    assert ints(acme_orders.functions.values(4)) == "8,13"
+    assert ints(acme_orders.functions.captures(lines(), 3)) == "34,10,4,16,16,35,11,5,17,17"
+    assert acme_orders.functions.fill("q", [1i64, 2, 3].to_vec()) == ["q", "q", "q"].to_vec()
+}
+
+test "aggregations" {
+    let totals = joined(acme_orders.reports.totals(rows()), { t => "${t.r#region},${floats([t.count, t.sum, t.max, t.min])}" })
+    assert totals == "e,2,-2.5,0.5,-3,n,3,7.5,4,1,s,0,24,16,8"
+    let kinds = acme_orders.reports.by_kind(rows())
+    assert kinds == [(acme_orders.reports.Kind.Big, 2.0f64 / 3.0), (.Small(1), 9.25), (.Small(2), 4.25)].to_vec()
+    let shares = joined(acme_orders.reports.shares(rows()), { s => "${s.0}${morphir_sdk.string.from_float(s.1)}" })
+    assert shares == "p0.13333333333333333,q0.3333333333333333,q0.3333333333333333,p0.5333333333333333,p0.6666666666666666,r-0.2,q1.2"
+    assert floats(acme_orders.reports.four(rows(), 3.0)) == "126.33333333333333,37.333333333333336,31.833333333333332,36.333333333333336,45.333333333333336,5.833333333333333"
+    assert acme_orders.reports.totals([]).len() == 0 && acme_orders.reports.four([], 0.0).len() == 0
+}
+
+test "dictionaries and sets" {
+    let index = acme_orders.reports.index(rows())
+    assert joined(acme_orders.reports.sizes(index), { s => s.clone() }) == "e2,n3,s2"
+    assert floats(morphir_sdk.maybe.with_default(Vec<f64>.new(), morphir_sdk.dict.get("n", index))) == "4,2.5,1"
+    assert joined(morphir_sdk.set.to_list(acme_orders.reports.regions(rows())), { s => s.clone() }) == "e,n,s,z"
+    let ages = morphir_sdk.dict.singleton("a", 3i64)
+    assert acme_orders.reports.find("a", ages) == 3 && acme_orders.reports.find("b", ages) == -1
+}

@@ -1,0 +1,464 @@
+/// Functions in values. Blood can pass a function only as an argument of a call, so a lambda or a
+/// call with too few arguments becomes a closure there. A local function moves out of its
+/// definition and gets the names that it uses as more parameters.
+namespace morphir_blood_gen
+
+/// A function that a definition has in a `let`.
+struct LocalFunction {
+    name: morphir_ir.Name
+    inputs: Vec<u64>
+    output: u64
+    /// The locals for the parameters, and the expression of the body.
+    params: Vec<u64>
+    body: u64
+    /// What the function uses from around it: locals, and type parameters of the definition.
+    captures: Vec<u64>
+    type_params: Vec<morphir_ir.Name>
+    /// The full Blood name.
+    path: str
+}
+
+// Types of functions --------------------------------------------------------------------------
+
+/// Adds the parameters of a function type to `inputs` and gives the type of the result.
+/// `a -> b -> c` has two parameters.
+fn split_function(tpe: morphir_ir.v4.Type, mut inputs: Vec<morphir_ir.v4.Type>) -> morphir_ir.v4.Type {
+    match tpe.node {
+        .Function { parameter, result } => {
+            inputs.push(parameter.get())
+            split_function(result.view(), mut inputs)
+        }
+        _ => tpe.clone()
+    }
+}
+
+fn is_function(tpe: morphir_ir.v4.Type) -> bool { tpe.node is .Function { .. } }
+
+fn Terms.is_function(t: Terms, term: u64) -> bool { t.get(term) is .Function { .. } }
+
+/// The type of a function with these parameters.
+fn Terms.function(mut t: Terms, inputs: Vec<u64>, output: u64) -> u64 {
+    let out = output
+    for i in 0..inputs.len() { out = t.add(.Function { parameter: inputs[inputs.len() - 1 - i], result: out }) }
+    out
+}
+
+/// The number of parameters of a type.
+priv fn Terms.arity(t: Terms, term: u64) -> u64 { match t.get(term) { .Function { result, .. } => 1 + t.arity(result), _ => 0 } }
+
+priv fn arity_of(tpe: morphir_ir.v4.Type) -> u64 { match tpe.node { .Function { result, .. } => 1 + arity_of(result.view()), _ => 0 } }
+
+priv fn less(from: u64, given: u64) -> u64 { if from > given { from - given } else { 0 } }
+
+/// The number of arguments that `value` still needs after `given` ones, when no type says it.
+priv fn Generator.missing_args(g: Generator, b: Body, value: morphir_ir.v4.Value, given: u64) -> u64 {
+    match value.node {
+        .Apply { function, .. } => g.missing_args(b, function.view(), given + 1)
+        .Reference { name } => match g.callees.functions.get_view(name.text()) {
+            .Some(callee) => less(callee.inputs.len(), given)
+            .None => 0
+        }
+        .Constructor { name } => match g.callees.constructors.get_view(name.text()) {
+            .Some(constructor) => less(constructor.args.len(), given)
+            .None => 0
+        }
+        .FieldFunction { .. } => less(1, given)
+        .Lambda { body, .. } => if given > 0 { g.missing_args(b, body.view(), given - 1) } else { 1 + g.missing_args(b, body.view(), 0) }
+        .Variable { name } => {
+            let found = b.find(name) ?? return 0
+            if b.locals[found].function is .Some(index) { return less(b.functions[index].inputs.len(), given) }
+            less(b.terms.arity(b.locals[found].tpe), given)
+        }
+        .LetDefinition { body, .. } | .LetRecursion { body, .. } | .Destructure { body, .. } => g.missing_args(b, body.view(), given)
+        .IfThenElse { then_branch, .. } => g.missing_args(b, then_branch.view(), given)
+        .PatternMatch { cases, .. } => if cases.is_empty() { 0 } else { g.missing_args(b, cases[0].body, given) }
+        _ => 0
+    }
+}
+
+/// The number of parameters of the function that `function` needs as its next argument, or 0 when it
+/// needs a value. `given` is the number of arguments that come after it.
+fn Generator.argument_arity(g: Generator, b: Body, function: morphir_ir.v4.Value, index: u64) -> u64 {
+    match function.node {
+        .Apply { function: inner, .. } => g.argument_arity(b, inner.view(), index + 1)
+        .Reference { name } => match g.callees.functions.get_view(name.text()) {
+            .Some(callee) => if index < callee.inputs.len() { arity_of(callee.inputs[index]) } else { 0 }
+            .None => 0
+        }
+        .Variable { name } => {
+            let found = b.find(name) ?? return 0
+            let owner = b.locals[found].function ?? return 0
+            if index < b.functions[owner].inputs.len() { b.terms.arity(b.functions[owner].inputs[index]) } else { 0 }
+        }
+        _ => 0
+    }
+}
+
+// Arguments -----------------------------------------------------------------------------------
+
+/// The expression for an argument that must be a function with `arity` parameters.
+@inline(never)
+fn Generator.lower_function(mut g: Generator, mut b: Body, value: morphir_ir.v4.Value, arity: u64) -> u64 {
+    if value.node is .Reference { name } && g.named_function(mut b, name, arity) is .Some(out) { return out }
+    if value.node is .Variable { name } && b.find(name) is .Some(found) && b.locals[found].function is .None {
+        let known = b.terms.arity(b.locals[found].tpe)
+        if known == arity || known == 0 { return g.lower(mut b, value) }
+    }
+    let types: Vec<u64> = []
+    for _ in 0..arity { types.push(b.terms.open()) }
+    let depth = b.active.len()
+    let params: Vec<u64> = []
+    let body = g.lower_parameters(mut b, value, types, mut params)
+    b.active.truncate(depth)
+    let tpe = b.terms.function(types, b.expressions[body].tpe)
+    if value.attributes.inferred_type is .Some(attribute) { g.use_attribute(mut b, tpe, attribute) }
+    b.add(tpe, .Closure { params, body })
+}
+
+/// A function that can be an argument without a closure.
+priv fn Generator.named_function(mut g: Generator, mut b: Body, name: morphir_ir.FQName, arity: u64) -> Option<u64> {
+    let key = name.text()
+    let callee = g.callees.functions.get_cloned(key) ?? return .None
+    if callee.inputs.len() != arity || has_own_code(key) { return .None }
+    let named: Vec<morphir_ir.Name> = []
+    for input in callee.inputs {
+        if is_function(input) { return .None }
+        add_variables(input, mut named)
+    }
+    // Blood cannot find a type that only the result has.
+    if named.len() < callee.type_params.len() { return .None }
+    let open: Map<str, u64> = Map.new()
+    for param in callee.type_params { open.insert(param.text(), b.terms.add(.Open { class: class_of(param) })) }
+    let inputs: Vec<u64> = []
+    for input in callee.inputs { inputs.push(b.terms.add_type(input, open)) }
+    let output = b.terms.add_type(callee.output, open)
+    let tpe = b.terms.function(inputs, output)
+    .Some(b.add(tpe, .Function { key }))
+}
+
+/// Binds a parameter for each type after `params`, and gives the expression of the body. A lambda
+/// gives the names of its parameters.
+fn Generator.lower_parameters(mut g: Generator, mut b: Body, value: morphir_ir.v4.Value, types: Vec<u64>, mut params: Vec<u64>) -> u64 {
+    if params.len() < types.len() && value.node is .Lambda { pattern, body } {
+        let tpe = types[params.len()]
+        if pattern.attributes.inferred_type is .Some(attribute) { g.use_attribute(mut b, tpe, attribute) }
+        if pattern.node is .As { pattern: inner, name } && inner.view().node is .Wildcard {
+            params.push(b.bind(name, tpe))
+            return g.lower_parameters(mut b, body.view(), types, mut params)
+        }
+        let local = b.hidden(tpe)
+        params.push(local)
+        if pattern.node is .Wildcard { return g.lower_parameters(mut b, body.view(), types, mut params) }
+        let source = b.use_local(local)
+        let tree = g.lower_pattern(mut b, pattern)
+        b.expect(b.patterns[tree].tpe, tpe, "the argument of a lambda")
+        let out = g.lower_parameters(mut b, body.view(), types, mut params)
+        let result = b.expressions[out].tpe
+        return b.add(result, .Match { value: source, cases: [MatchCase { pattern: tree, body: out }] })
+    }
+    let args: Vec<u64> = []
+    for i in params.len()..types.len() {
+        let local = b.hidden(types[i])
+        params.push(local)
+        args.push(b.use_local(local))
+    }
+    g.lower_with(mut b, value, reversed(args))
+}
+
+/// The expression for `f << g` and `f >> g` with an argument.
+fn Generator.lower_composition(mut g: Generator, mut b: Body, value: morphir_ir.v4.Value, args: Vec<u64>) -> Option<u64> {
+    if args.is_empty() { return .None }
+    let .Apply { function, argument: right } = value.node else { return .None }
+    let .Apply { function: operator, argument: left } = function.view().node else { return .None }
+    let .Reference { name } = operator.view().node else { return .None }
+    let is_right = name.text() == "morphir/SDK:basics#compose-right"
+    if !is_right && name.text() != "morphir/SDK:basics#compose-left" { return .None }
+    let rest = args.clone()
+    let argument = rest.pop() ?? return .None
+    let inner = g.lower_with(mut b, if is_right { left.view() } else { right.view() }, [argument])
+    rest.push(inner)
+    .Some(g.lower_with(mut b, if is_right { right.view() } else { left.view() }, rest))
+}
+
+// Calls of names ------------------------------------------------------------------------------
+
+/// The expression for a name with `args`, which start with the last one.
+@inline(never)
+fn Generator.lower_variable(mut g: Generator, mut b: Body, name: morphir_ir.Name, args: Vec<u64>) -> u64 {
+    if b.find(name) is .None {
+        b.problem("unsupported_value", "uses the name `${name.text()}`, which has no definition")
+        return b.missing()
+    }
+    let local = b.find(name) ?? 0
+    let values = reversed(args)
+    if b.locals[local].function is .Some(index) {
+        let inputs = b.functions[index].inputs.clone()
+        if inputs.len() != values.len() { return b.function_value("the local function `${name.text()}` with ${values.len()} of ${inputs.len()} arguments") }
+        for i in 0..values.len() {
+            b.expect(b.expressions[values[i]].tpe, inputs[i], "argument ${i + 1} of `${name.text()}`")
+            let _ = b.function_args.insert(values[i])
+        }
+        let tpe = b.functions[index].output
+        return b.add(tpe, .CallLocal { function: index, args: values })
+    }
+    if values.is_empty() { return b.use_local(local) }
+    b.locals[local].is_used = true
+    let at = b.locals[local].tpe
+    for i in 0..values.len() {
+        let found = b.expressions[values[i]].tpe
+        if b.terms.get(at) is .Open { .. } {
+            let result = b.terms.open()
+            let function = b.terms.function([found], result)
+            b.expect(at, function, "`${name.text()}`")
+        }
+        let .Function { parameter, result } = b.terms.get(at) else { return b.function_value("the result of `${name.text()}`") }
+        b.expect(found, parameter, "argument ${i + 1} of `${name.text()}`")
+        at = result
+    }
+    if b.terms.is_function(at) { return b.function_value("`${name.text()}` with ${values.len()} of ${values.len() + b.terms.arity(at)} arguments") }
+    b.add(at, .Invoke { local, args: values })
+}
+
+/// Reports a function in a place where Blood needs a value.
+fn Body.check_functions(mut b: Body) {
+    for i in 0..b.expressions.len() {
+        if b.terms.is_function(b.expressions[i].tpe) && !b.function_args.contains(i) { let _ = b.function_value("a function in data") }
+    }
+}
+
+// Local functions -----------------------------------------------------------------------------
+
+/// Adds a local function without its body, or gives `None` for a local value.
+fn Generator.declare_function(mut g: Generator, mut b: Body, name: morphir_ir.Name, definition: morphir_ir.v4.ValueDefinition) -> Option<u64> {
+    let .Expression { output, body } = definition.body else {
+        b.problem("unsupported_value", "has the local value `${name.text()}`, which has no Morphir expression")
+        return .None
+    }
+    let open: Map<str, u64> = Map.new()
+    let inputs: Vec<u64> = []
+    for input in definition.inputs { inputs.push(g.declared_term(mut b, input.tpe, mut open, name)) }
+    let result = g.declared_term(mut b, output, mut open, name)
+    // The producer writes a variable for a type that it did not find.
+    if b.terms.get(result) is .Open { .. } {
+        let count = g.missing_args(b, body, 0)
+        if count > 0 {
+            let types: Vec<u64> = []
+            for _ in 0..count { types.push(b.terms.open()) }
+            let last = b.terms.open()
+            let function = b.terms.function(types, last)
+            b.expect(result, function, "the local function `${name.text()}`")
+        }
+    }
+    while b.terms.get(result) is .Function { parameter, result: next } {
+        inputs.push(parameter)
+        result = next
+    }
+    if inputs.is_empty() { return .None }
+    b.functions.push(LocalFunction { name: name.clone(), inputs, output: result, params: [], body: 0, captures: [], type_params: [], path: "" })
+    .Some(b.functions.len() - 1)
+}
+
+/// Adds the body of a local function.
+@inline(never)
+fn Generator.define_function(mut g: Generator, mut b: Body, index: u64, definition: morphir_ir.v4.ValueDefinition) {
+    let .Expression { body: value, .. } = definition.body else { return }
+    let around = b.owner
+    b.owner = index + 1
+    let depth = b.active.len()
+    let types = b.functions[index].inputs.clone()
+    let params: Vec<u64> = []
+    for input in definition.inputs { params.push(b.bind(input.name, types[params.len()])) }
+    let body = g.lower_parameters(mut b, value, types, mut params)
+    b.expect(b.expressions[body].tpe, b.functions[index].output, "the result of the local function `${b.functions[index].name.text()}`")
+    b.active.truncate(depth)
+    b.owner = around
+    b.functions[index].params = params
+    b.functions[index].body = body
+}
+
+/// Local functions that can call each other.
+@inline(never)
+fn Generator.lower_recursion(mut g: Generator, mut b: Body, definitions: Vec<morphir_ir.v4.NamedDefinition>, body: morphir_ir.v4.Value, mut args: Vec<u64>) -> u64 {
+    let depth = b.active.len()
+    let indexes: Vec<u64> = []
+    for item in definitions {
+        let found = g.declare_function(mut b, item.name, item.definition) ?? {
+            b.problem("unsupported_value", "has the local value `${item.name.text()}`, which uses itself")
+            return b.missing()
+        }
+        indexes.push(found)
+    }
+    for index in indexes { b.bind_function(index) }
+    for i in 0..indexes.len() { g.define_function(mut b, indexes[i], definitions[i].definition) }
+    let out = g.lower_node(mut b, body, mut args)
+    b.active.truncate(depth)
+    out
+}
+
+fn Body.bind_function(mut b: Body, index: u64) {
+    let name = b.functions[index].name.clone()
+    let local = b.bind(name, b.functions[index].output)
+    b.locals[local].function = .Some(index)
+}
+
+// What a local function uses ------------------------------------------------------------------
+
+/// The local functions that the expression `from` calls, also through another one.
+fn Body.used_functions(mut b: Body, from: u64) -> Vec<u64> {
+    let found: Set<u64> = Set.new()
+    let work = b.uses(from).functions
+    while true {
+        let index = work.pop() ?? break
+        if !found.insert(index) { continue }
+        let uses = b.uses(b.functions[index].body)
+        work.append_cloned(uses.functions)
+    }
+    let out: Vec<u64> = []
+    for i in 0..b.functions.len() { if found.contains(i) { out.push(i) } }
+    out
+}
+
+struct Uses {
+    /// All expressions in the expression.
+    parts: Vec<u64>
+    locals: Vec<u64>
+    functions: Vec<u64>
+    params: Vec<morphir_ir.Name>
+}
+
+/// Finds the captures of the functions `used`. A function also needs what the functions that it calls
+/// need.
+fn Body.find_captures(mut b: Body, used: Vec<u64>) {
+    let calls: Vec<Vec<u64>> = []
+    for index in used {
+        let found = b.uses(b.functions[index].body)
+        for term in b.functions[index].inputs.clone() { b.add_params(term, mut found.params) }
+        b.add_params(b.functions[index].output, mut found.params)
+        b.add_captures(index, found.locals, found.params)
+        calls.push(found.functions)
+    }
+    let is_changed = true
+    while is_changed {
+        is_changed = false
+        for i in 0..used.len() {
+            for other in calls[i] {
+                let locals = b.functions[other].captures.clone()
+                let params = b.functions[other].type_params.clone()
+                if b.add_captures(used[i], locals, params) { is_changed = true }
+            }
+        }
+    }
+    for index in used {
+        b.functions[index].captures.sort()
+        // The order of the definition.
+        let params: Vec<morphir_ir.Name> = []
+        for param in b.type_params { if b.functions[index].type_params.contains(param) { params.push(param.clone()) } }
+        b.functions[index].type_params = params
+    }
+}
+
+/// Refuses a call that uses one function parameter in two of its function arguments, also in a closure.
+/// Blood lends a function to one argument at a time.
+fn Body.check_shared_functions(mut b: Body, result: u64, used: Vec<u64>) {
+    let is_needed = false
+    for local in b.locals { is_needed = is_needed || b.terms.is_function(local.tpe) }
+    if !is_needed { return }
+    let parts = b.uses(result).parts
+    for index in used {
+        let uses = b.uses(b.functions[index].body)
+        parts.append_cloned(uses.parts)
+    }
+    for at in parts {
+        let found: Set<u64> = Set.new()
+        let args: Vec<u64> = match b.expressions[at].node {
+            .Call { args, .. } | .Invoke { args, .. } => args.clone()
+            .CallLocal { function, args } => {
+                // The function gets its captures as arguments.
+                for local in b.functions[function].captures { if b.terms.is_function(b.locals[local].tpe) { let _ = found.insert(local) } }
+                args.clone()
+            }
+            _ => []
+        }
+        for arg in args {
+            if !b.terms.is_function(b.expressions[arg].tpe) { continue }
+            for local in b.used_locals(arg) {
+                if !b.terms.is_function(b.locals[local].tpe) || found.insert(local) { continue }
+                b.problem("unsupported_value", "uses the function `${b.locals[local].text}` in two arguments of one call, which Blood does not permit")
+            }
+        }
+    }
+}
+
+/// The locals that an expression uses, also through the local functions that it calls.
+priv fn Body.used_locals(mut b: Body, from: u64) -> Vec<u64> {
+    let out = b.uses(from)
+    for index in out.functions.clone() {
+        for local in b.functions[index].captures { if !out.locals.contains(local) { out.locals.push(local) } }
+    }
+    out.locals.clone()
+}
+
+/// Adds the locals that do not belong to the function. The result is true when one is new.
+priv fn Body.add_captures(mut b: Body, index: u64, locals: Vec<u64>, params: Vec<morphir_ir.Name>) -> bool {
+    let is_new = false
+    let all = params.clone()
+    for local in locals {
+        if b.locals[local].owner == index + 1 || b.functions[index].captures.contains(local) { continue }
+        b.functions[index].captures.push(local)
+        b.add_params(b.locals[local].tpe, mut all)
+        is_new = true
+    }
+    for param in all {
+        if b.functions[index].type_params.contains(param) { continue }
+        b.functions[index].type_params.push(param.clone())
+        is_new = true
+    }
+    is_new
+}
+
+/// Adds the type parameters in a type.
+priv fn Body.add_params(mut b: Body, term: u64, mut out: Vec<morphir_ir.Name>) {
+    if !b.type_params.is_empty() { add_variables(b.terms.type_of(term), mut out) }
+}
+
+/// The names that an expression uses.
+priv fn Body.uses(mut b: Body, from: u64) -> Uses {
+    let out = Uses { parts: [], locals: [], functions: [], params: [] }
+    let seen: Set<u64> = Set.new()
+    let work: Vec<u64> = [from]
+    while true {
+        let at = work.pop() ?? break
+        if !seen.insert(at) { continue }
+        out.parts.push(at)
+        b.add_params(b.expressions[at].tpe, mut out.params)
+        match b.expressions[at].node {
+            .Local { local } => { if !out.locals.contains(local) { out.locals.push(local) } }
+            .Invoke { local, args } => {
+                if !out.locals.contains(local) { out.locals.push(local) }
+                work.append_cloned(args)
+            }
+            .CallLocal { function, args } => {
+                if !out.functions.contains(function) { out.functions.push(function) }
+                work.append_cloned(args)
+            }
+            .Call { args, .. } | .Construct { args, .. } => work.append_cloned(args)
+            .Tuple { elements } => work.append_cloned(elements)
+            .List { items } => work.append_cloned(items)
+            .Record { fields } => { for field in fields { work.push(field.value) } }
+            .Update { target, fields } => {
+                work.push(target)
+                for field in fields { work.push(field.value) }
+            }
+            .Field { target, .. } => work.push(target)
+            .Let { value, body, .. } => work.append_cloned([value, body])
+            .If { condition, then_branch, else_branch } => work.append_cloned([condition, then_branch, else_branch])
+            .Match { value, cases } => {
+                work.push(value)
+                for case in cases { work.push(case.body) }
+            }
+            .Closure { body, .. } => work.push(body)
+            .Literal { .. } | .Function { .. } | .Unit | .Missing => ()
+        }
+    }
+    out
+}

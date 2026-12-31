@@ -1,0 +1,28 @@
+namespace morphir_sdk.set
+
+priv fn set(items: Vec<i64>) -> Set<i64> { morphir_sdk.set.from_list(items) }
+
+test "the items are sorted and different" {
+    let s = set([3, 1, 2, 3])
+    assert morphir_sdk.set.to_list(s) == [1i64, 2, 3].to_vec() && morphir_sdk.set.size(s) == 3
+    assert morphir_sdk.set.insert(2, morphir_sdk.set.insert(3, morphir_sdk.set.singleton(1i64))) == s
+    assert morphir_sdk.set.insert(2, s) == s
+    assert morphir_sdk.set.member(2, s) && !morphir_sdk.set.member(4, s)
+    assert morphir_sdk.set.to_list(morphir_sdk.set.remove(2, s)) == [1i64, 3].to_vec()
+    assert morphir_sdk.set.is_empty(morphir_sdk.set.empty<i64>()) && !morphir_sdk.set.is_empty(s)
+}
+
+test "functions on all items" {
+    let s = set([4, 1, 3, 2])
+    assert morphir_sdk.set.foldl("", s, { a, out => "$out$a" }) == "1234" && morphir_sdk.set.foldr("", s, { a, out => "$out$a" }) == "4321"
+    assert morphir_sdk.set.to_list(morphir_sdk.set.map(s, { a => -(a / 2) })) == [-2i64, -1, 0].to_vec()
+    assert morphir_sdk.set.filter(s, { a => a > 2 }) == set([3, 4])
+    let parts = morphir_sdk.set.partition(s, { a => a % 2 == 0 })
+    assert parts.0 == set([2, 4]) && parts.1 == set([1, 3])
+}
+
+test "two sets" {
+    assert morphir_sdk.set.union(set([1, 3]), set([2, 3])) == set([1, 2, 3])
+    assert morphir_sdk.set.intersect(set([1, 3]), set([2, 3])) == set([3])
+    assert morphir_sdk.set.diff(set([1, 3]), set([2, 3])) == set([1])
+}

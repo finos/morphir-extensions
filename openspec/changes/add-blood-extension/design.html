@@ -84,7 +84,7 @@ total rate lines =
 <p>The extension turns it into this Blood code:</p>
 <pre><code class="language-blood">namespace acme_orders.pricing
 
-@derive(Eq, Show)
+@derive(Eq, Ord, Show)
 pub struct Line { pub sku: str, pub qty: i64, pub price: f64 }
 
 pub fn total(rate: f64, lines: Vec&lt;acme_orders.pricing.Line&gt;) -&gt; f64 {
@@ -204,7 +204,7 @@ function. Its namespace does not change.</li>
 <li>A package that becomes <code>std</code>, <code>morphir_sdk</code> or <code>decimal</code>
 has the code <code>name_collision</code>.</li>
 </ul>
-<p>Task group 4 added these rules. They were decided by agents, pending Damian review:</p>
+<p>Task group 4 added these rules. They were decided by agents and approved by Damian on 2026-12-31:</p>
 <ul>
 <li>A file name that ends with <code>_test</code> or <code>_spec</code>, and a file or package
 <code>tests</code>, also gets <code>_</code>. Blood reads such files as tests and does not give them to
@@ -252,6 +252,15 @@ can have 32 levels, the limit of Blood 0.0.27.</li>
 which each one contains the next. The README will state it (task 6.3).</li>
 </ul>
 
+<p>Task group 5 added these rules. They were decided by agents and wait for the approval of Damian:</p>
+<ul>
+<li>Each generated type also derives <code>Ord</code>, and each type parameter needs
+<code>std.Ord</code>. Morphir can group items by each type, for example
+<code>groupBy .kind</code>, and a sorted <code>Dict</code> needs an order for its keys.</li>
+<li>A key with more than 3 parts becomes tuples in tuples: <code>(a, b, (c, d))</code>. Morphir
+defines <code>Key4</code> to <code>Key16</code> the same way.</li>
+</ul>
+
 <h3 id="typ-2">TYP-2. The generator knows the type of each value</h3>
 <p>Blood needs some types that a Morphir file does not always state. For example, the Morphir
 literal <code>0</code> in <code>total</code> is <code>0.0</code> in Blood, because the
@@ -259,7 +268,7 @@ result is a <code>Float</code>. A record in a lambda needs the name of its struc
 <p>The generator finds the type from the declared types of definitions, parameters, fields,
 constructors and SDK functions. When this gives no answer, the result has the code
 <code>type_unknown</code>. The extension does not guess.</p>
-<p>Task group 4 added these rules. They were decided by agents, pending Damian review:</p>
+<p>Task group 4 added these rules. They were decided by agents and approved by Damian on 2026-12-31:</p>
 <ul>
 <li>The declared types come first. The generator uses the type attribute of a node only for a part
 that is still unknown. The first plan was the opposite: attributes first. With this order, a version
@@ -302,6 +311,35 @@ a direct SDK call, for example <code>sum_of(items, { a =&gt; a.amount })</code><
 and refused a closure that came before its list. A function in a record, a list or a result
 that the rules do not cover is refused. A data type for each function value could support
 them, but the code would be hard to read, and the LCR example does not need it.</p>
+<p>Task group 5 added these rules. They were decided by agents and wait for the approval of Damian:</p>
+<ul>
+<li><strong>Closures.</strong> A lambda keeps the names of its parameters. A function with too few
+arguments becomes a closure with the names <code>arg_</code>, <code>arg_2_</code>:
+<code>List.map (max n) xs</code> is
+<code>morphir_sdk.list.map(xs, { arg_ =&gt; morphir_sdk.basics.max(n, arg_) })</code>. Morphir
+computes <code>n</code> one time, and the closure computes it for each item. The result is the same,
+because Morphir functions have no effects. A function that has exactly the needed parameters
+is passed by its name.</li>
+<li><strong>Composition.</strong> <code>f &gt;&gt; g</code> is written as <code>g(f(x))</code>.</li>
+<li><strong>More parameters.</strong> A definition with the type <code>Int -&gt; Rule</code> gets the
+parameters of <code>Rule</code>. The names come from the lambda, or are <code>arg_</code>. When an
+<code>if</code> or a <code>case</code> gives functions, each branch gets the arguments.</li>
+<li><strong>Local functions.</strong> The local function <code>go</code> of <code>fill</code> becomes
+<code>priv fn fill_go_</code>, after <code>fill</code>. First come the local values that it uses, then
+its own parameters. This also works for functions that call each other. A local function without a use
+is not in the output. It has one type, as in morphir-elm.</li>
+<li><strong>Aggregations.</strong> An <code>Aggregation</code> has functions in it, so it is not data
+in Blood. The generator writes it where it is used, and an aggregator is the list of the items.
+<code>withFilter</code> becomes <code>list.filter</code>. <code>aggregateMap</code> becomes
+<code>list.map_2</code> with <code>aggregate.group_values</code>, the one function of
+<code>morphir_sdk.aggregate</code> that Morphir does not have. An aggregation that comes from a name is
+refused.</li>
+<li><strong>Refused.</strong> Three forms have the code <code>unsupported_value</code> or
+<code>unsupported_type</code>, because Blood 0.0.27 has no form for them: a function in data; a
+function argument that itself has a function as its parameter; and one function parameter that two
+function arguments of the same call use, for example <code>compose g g</code> in a function with the
+parameter <code>g</code>.</li>
+</ul>
 
 <h3 id="pat-1">PAT-1. List patterns become guards</h3>
 <p>Blood has no patterns for lists. A <code>case</code> without list patterns becomes a
@@ -317,7 +355,7 @@ them, but the code would be hard to read, and the LCR example does not need it.<
 generator adds a case that stops the program. A complete Morphir
 <code>case</code> never comes there. A recursive function that takes the tail of a list copies
 the list each time; the documentation says so.</p>
-<p>Task group 4 added these rules. They were decided by agents, pending Damian review:</p>
+<p>Task group 4 added these rules. They were decided by agents and approved by Damian on 2026-12-31:</p>
 <ul>
 <li>A pattern in the content of a <code>Box</code> and a <code>Float</code> pattern also become
 guards, because Blood has no patterns for them.</li>
@@ -327,7 +365,7 @@ a match with a list pattern.</li>
 </ul>
 
 <h3 id="lim-1">LIM-1. Limits for one expression</h3>
-<p>Task group 4 added these rules. They were decided by agents, pending Damian review:</p>
+<p>Task group 4 added these rules. They were decided by agents and approved by Damian on 2026-12-31:</p>
 <ul>
 <li>Blood 0.0.27 reads at most 128 levels in one expression, and has a second limit for long chains
 of <code>let</code>, <code>else if</code> and operators in many levels. The generator refuses such a
@@ -377,6 +415,18 @@ often comes from a user.</li>
 the SDK. The generator writes them directly.</li>
 <li>When the program stops, Blood reports the functions and the lines, but no message. The SDK source
 at that line gives the reason.</li>
+</ul>
+
+<p>Task group 5 added these rules. They were decided by agents and wait for the approval of Damian:</p>
+<ul>
+<li><code>Dict</code> is a list of entries that is sorted by key, and <code>Set</code> uses it. The
+approved specification needs sorted keys, as in <code>elm/core</code>. The implementation of
+morphir-elm gives the last new key first, so this is a documented difference.</li>
+<li>A change of a <code>Dict</code> makes a copy, so it needs time in proportion to the size. The
+function <code>fromList</code> sorts one time.</li>
+<li>The groups of <code>groupBy</code> are sorted by key. The items of a group keep the order of the
+list, as in the documentation of Morphir. The code of morphir-elm reverses them.</li>
+<li>An aggregation of no items gives 0, as in morphir-elm.</li>
 </ul>
 
 <h3 id="err-1">ERR-1. All problems, no partial output</h3>

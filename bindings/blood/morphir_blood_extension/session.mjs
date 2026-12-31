@@ -1,10 +1,12 @@
 // Runs the extension module in a small Extism host and writes the generated files.
-// Usage: node session.mjs <module.wasm> <output folder>
+// Usage: node session.mjs <module.wasm> <output folder> [<model.json>...]
+// Without a model, it uses the samples.
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const [modulePath, outputFolder] = process.argv.slice(2);
+const [modulePath, outputFolder, ...models] = process.argv.slice(2);
 const module = new WebAssembly.Module(readFileSync(modulePath));
 
 const other = WebAssembly.Module.imports(module).filter((i) => i.module !== "extism:host/env" || i.kind !== "function");
@@ -121,18 +123,26 @@ for (const levels of [1001, 9000]) {
 const tooDeep = JSON.parse(plugin.send(nested(20000)));
 assert.equal(tooDeep.error.code, -32700);
 
-for (const sample of ["customer", "types", "values"]) {
-  const ir = JSON.parse(readFileSync(new URL(`../samples/${sample}/model.json`, import.meta.url), "utf8"));
+if (models.length === 0) {
+  for (const sample of ["customer", "types", "values", "functions"]) {
+    models.push(fileURLToPath(new URL(`../samples/${sample}/model.json`, import.meta.url)));
+  }
+}
+for (const model of models) {
+  // A sample has the name of its folder.
+  const name = basename(model) === "model.json" ? basename(dirname(model)) : basename(model, ".json");
+  const ir = JSON.parse(readFileSync(model, "utf8"));
   const first = plugin.request(5, "morphir.backend.generate", { ir, target, options }).result;
   assert.equal(first.success, true, JSON.stringify(first.diagnostics));
+  assert.deepEqual(first.diagnostics, []);
   assert.deepEqual(plugin.request(6, "morphir.backend.generate", { ir, target }).result, first, "two runs are equal");
   for (const { path, content, binary } of first.artifacts) {
     assert.equal(binary, false);
-    const file = join(outputFolder, sample, path);
+    const file = join(outputFolder, name, path);
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, content);
   }
-  console.log(`${sample}: ${first.artifacts.length} files`);
+  console.log(`${name}: ${first.artifacts.length} files`);
 }
 
 assert.deepEqual(plugin.request(7, "morphir.shutdown").result, {});

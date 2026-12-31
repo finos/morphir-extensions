@@ -18,8 +18,11 @@ Each extension has its own version and release tag `extension/<short-id>/v<versi
 - `bindings/blood/morphir_blood_extension`, the start of an extension `morphir-blood` that
   generates Blood code from a Morphir Library of IR version 3 or 4. It speaks MEP `0.1` and
   generates records, custom types, aliases and functions with literals, operators, calls,
-  records, `let`, `if` and matches; functions as values give a diagnostic. Its package
-  `morphir_sdk` has the SDK modules Basics, Char, String, List, Maybe, Result, Tuple and Int.
+  records, `let`, `if` and matches. Lambdas, partial applications and local functions work
+  as arguments of a call; functions in data give a diagnostic. Its package `morphir_sdk` has
+  the SDK modules Basics, Char, String, List, Maybe, Result, Tuple, Dict, Set, Int, Key and
+  Aggregate. `mise run blood:lcr` generates and checks the full Liquidity Coverage Ratio
+  example of finos/morphir.
   There is no release (OpenSpec change `add-blood-extension`).
 
 ### Changed

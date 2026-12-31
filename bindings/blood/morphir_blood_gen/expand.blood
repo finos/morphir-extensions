@@ -44,6 +44,34 @@ priv fn Expander.count(mut e: Expander, level: u64) fails { Unsupported } {
     if level > MAX_LEVELS { fail unsupported("the type has more than $MAX_LEVELS levels after its aliases are replaced") }
 }
 
+/// The Morphir name of the type of an aggregator, which has only the type of the items here.
+const AGGREGATOR: str = "aggregate#aggregator"
+
+/// True for the SDK definition `name`, for example `dict#dict`.
+fn is_sdk(found: morphir_ir.FQName, name: str) -> bool { found.package.text() == SDK && "${found.module.text()}#${found.local.text()}" == name }
+
+/// The type of an aggregator: `Aggregation a key -> Float`, which Blood has as the list of the items.
+priv fn aggregator(item: morphir_ir.v4.Type) -> morphir_ir.v4.Type { plain(.Reference { name: sdk_name("$SDK:$AGGREGATOR"), args: [item.clone()] }) }
+
+/// Replaces an alias of the SDK. A key with more than 3 parts has a tuple at its end.
+priv fn sdk_alias(name: morphir_ir.FQName, args: Vec<morphir_ir.v4.Type>) -> morphir_ir.v4.Type {
+    let same = plain(.Reference { name: name.clone(), args: args.clone() })
+    if is_sdk(name, AGGREGATOR) && args.len() == 2 { return aggregator(args[0]) }
+    if is_sdk(name, "key#key-0") && args.is_empty() { return sdk_type("$SDK:basics#int") }
+    if !is_sdk(name, "key#key-${args.len()}") || args.len() < 2 { return same }
+    key_type(args, 0)
+}
+
+/// `(a, b, c)`, or `(a, b, (c, d))` for more than 3 parts.
+priv fn key_type(parts: Vec<morphir_ir.v4.Type>, from: u64) -> morphir_ir.v4.Type {
+    let elements = parts[from..].to_vec()
+    if elements.len() > 3 {
+        elements.truncate(2)
+        elements.push(key_type(parts, from + 2))
+    }
+    plain(.Tuple { elements })
+}
+
 priv fn plain(node: morphir_ir.v4.TypeNode) -> morphir_ir.v4.Type { morphir_ir.v4.Type { node: node.clone() } }
 
 priv fn Expander.step(mut e: Expander, tpe: morphir_ir.v4.Type, level: u64) -> morphir_ir.v4.Type fails { Unsupported } {
@@ -53,7 +81,7 @@ priv fn Expander.step(mut e: Expander, tpe: morphir_ir.v4.Type, level: u64) -> m
             let full: Vec<morphir_ir.v4.Type> = []
             for arg in args { full.push(e.step(arg, level + 1)?) }
             let key = name.text()
-            if !e.aliases.contains(key) { return plain(.Reference { name: name.clone(), args: full }) }
+            if !e.aliases.contains(key) { return sdk_alias(name, full) }
             let target = e.target(key, level)?
             let params: Vec<morphir_ir.Name> = match e.aliases.get_view(key) { .Some(alias) => alias.params.clone(), .None => [] }
             if params.len() != full.len() { fail unsupported("`$key` has ${full.len()} type arguments and needs ${params.len()}") }
@@ -73,6 +101,7 @@ priv fn Expander.step(mut e: Expander, tpe: morphir_ir.v4.Type, level: u64) -> m
         .Function { parameter, result } => {
             let left = e.step(parameter.view(), level + 1)?
             let right = e.step(result.view(), level + 1)?
+            if left.node is .Reference { name, args } && is_sdk(name, "aggregate#aggregation") && args.len() == 2 { return aggregator(args[0]) }
             plain(.Function { parameter: Box.new(left), result: Box.new(right) })
         }
         .ExtensibleRecord { .. } => fail unsupported("Blood has no extensible records"),
