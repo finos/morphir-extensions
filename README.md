@@ -59,8 +59,8 @@ done
 
 To release an extension (maintainers only):
 
-1. Set the crate version, update `claims/expected.json` of the crate and
-   `CHANGELOG.md`, and merge to `main`.
+1. Set the version of the crate or the Blood package, update its
+   `claims/expected.json` and `CHANGELOG.md`, and merge to `main`.
 2. Run the release workflow as a dry run:
    `gh workflow run extension-release.yml -f tag=extension/<short-id>/v<version> -f publish=false`.
 3. Download its bundle artifact and qualify it on the MoonBit worker host:
@@ -70,8 +70,9 @@ To release an extension (maintainers only):
    bundle, attests it, verifies the attestations and creates the release. It
    never replaces an existing release.
 
-A new extension needs only an entry in `rust/extensions.toml` and a
-`claims/expected.json`; the workflow does not change.
+A new extension needs only an entry in `rust/extensions.toml` or
+`bindings/blood/extensions.toml`, and a `claims/expected.json`; the workflow does
+not change.
 
 ## Development setup
 

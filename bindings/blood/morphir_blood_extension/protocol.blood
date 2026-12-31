@@ -3,10 +3,11 @@
 namespace morphir_blood_extension
 
 /// The state that the host session is in.
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 enum Session {
     New
-    Ready
+    /// `model` is the agreement on model envelopes. A session on MEP 0.1 has none.
+    Ready { model: Option<Transport> }
     Ended
 }
 
@@ -24,7 +25,7 @@ priv struct Reply {
 
 /// A JSON-RPC error. `data` is JSON.
 @derive(Eq, Show)
-priv struct Failure {
+struct Failure {
     code: i64
     message: str
     data: Option<str> = .None
@@ -37,11 +38,11 @@ priv const MAX_DEPTH: u64 = 10000
 /// Answers one request. A request that fails does not end the session.
 fn answer(request: [u8], session: Session) -> Answer {
     let doc = std.json.Doc.parse_bytes_with(request, std.json.ParseOptions { max_depth: MAX_DEPTH }) catch {
-        e => { return Answer { text: error_text("null", Failure { code: -32700, message: "the request is not valid JSON: ${e.format_in(request)}" }), session } }
+        e => { return Answer { text: error_text("null", Failure { code: -32700, message: "the request is not valid JSON: ${e.format_in(request)}" }), session: session.clone() } }
     }
     let root = doc.root()
     let id = request_id(root)
-    let reply = respond(root, session) catch { e => { return Answer { text: error_text(id, e), session } } }
+    let reply = respond(root, session) catch { e => { return Answer { text: error_text(id, e), session: session.clone() } } }
     Answer { text: "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":${reply.result}}", session: reply.session }
 }
 
@@ -77,7 +78,7 @@ priv fn request_id(root: std.json.DocNode) -> str {
 }
 
 priv fn invalid_request(message: str) -> Failure { Failure { code: -32600, message: message.clone() } }
-priv fn invalid_params(message: str) -> Failure { Failure { code: -32602, message: message.clone() } }
+fn invalid_params(message: str) -> Failure { Failure { code: -32602, message: message.clone() } }
 
 priv fn respond(root: std.json.DocNode, session: Session) -> Reply fails { Failure } {
     if !root.is_object() { fail invalid_request("the request is not an object") }
@@ -92,29 +93,48 @@ priv fn respond(root: std.json.DocNode, session: Session) -> Reply fails { Failu
     allow(method, session)?
     match method {
         "morphir.extension.describe" => {
-            offered_version(params_of(root)?)?
-            Reply { result: claims(), session }
+            let _ = selected_version(params_of(root)?, PROTOCOL_VERSIONS)?
+            Reply { result: claims(), session: session.clone() }
         }
         "morphir.initialize" => {
             let params = params_of(root)?
-            offered_version(params)?
             check_host(params)?
-            Reply { result: initialized(), session: .Ready }
+            let model = agreement(params)?
+            Reply { result: initialized(model), session: .Ready { model } }
         }
-        "morphir.ping" => Reply { result: "{\"ok\":true}", session },
-        "morphir.extension.info" => Reply { result: extension_info(), session },
-        "morphir.extension.capabilities" => Reply { result: capabilities(), session },
-        "morphir.backend.generate" => Reply { result: generate(params_of(root)?)?, session },
+        "morphir.ping" => Reply { result: "{\"ok\":true}", session: session.clone() },
+        "morphir.extension.info" => Reply { result: extension_info(), session: session.clone() },
+        "morphir.extension.capabilities" => Reply { result: capabilities(session.model()), session: session.clone() },
+        "morphir.backend.generate" => {
+            let params = params_of(root)?
+            Reply { result: generate(params, member(params, "ir")?.raw_bytes())?, session: session.clone() }
+        }
+        "morphir.backend.generateModel" => {
+            let model = session.model() ?? fail not_agreed()
+            if model.ir_versions.is_empty() { fail not_agreed() }
+            let params = params_of(root)?
+            Reply { result: generate(params, admit(params, model)?)?, session: session.clone() }
+        }
         "morphir.shutdown" | "morphir.exit" => Reply { result: "{}", session: .Ended },
         _ => fail Failure { code: -32601, message: "Method not found: $method" },
     }
 }
 
+/// The agreement on model envelopes in a session.
+priv fn Session.model(s: Session) -> Option<Transport> {
+    match s {
+        .Ready { model } => model.clone(),
+        .New | .Ended => .None,
+    }
+}
+
+priv fn not_agreed() -> Failure { Failure { code: -32013, message: "Model method was not negotiated" } }
+
 /// Refuses a method that the state of the session does not permit.
 priv fn allow(method: str, session: Session) fails { Failure } {
     let allowed = match session {
         .New => method == "morphir.initialize" || method == "morphir.extension.describe" || method == "morphir.ping" || method == "morphir.exit",
-        .Ready => {
+        .Ready { .. } => {
             if method == "morphir.initialize" { fail invalid_request("Extension is already initialized") }
             true
         }
@@ -123,7 +143,7 @@ priv fn allow(method: str, session: Session) fails { Failure } {
     if !allowed { fail Failure { code: -32014, message: "Request is not allowed before initialization or after shutdown" } }
 }
 
-priv fn text_of(n: std.json.DocNode, key: str) -> Option<str> {
+fn text_of(n: std.json.DocNode, key: str) -> Option<str> {
     match n.get(key) {
         .Some(v) => match v.as_str() {
             .Some(text) => .Some(text.clone()),
@@ -141,28 +161,38 @@ priv fn member(params: std.json.DocNode, key: str) -> std.json.DocNode from { pa
     params.get(key) ?? fail invalid_params("\"params\" has no member \"$key\"")
 }
 
-/// Refuses an offer without the protocol version of this extension.
-priv fn offered_version(params: std.json.DocNode) fails { Failure } {
+/// The first of `own` that the host offers.
+priv fn selected_version(params: std.json.DocNode, own: [str]) -> str fails { Failure } {
     let offer = member(params, "protocolVersions")?
     if !offer.is_array() { fail invalid_params("\"protocolVersions\" is not a list") }
-    let found = false
+    let versions: Vec<str> = []
     let it = offer.elems()
     while it.next(offer) is .Some(v) {
         let version = v.as_str() ?? fail invalid_params("\"protocolVersions\" has an item that is not text")
-        if version == PROTOCOL_VERSION { found = true }
+        versions.push(version.clone())
     }
-    if found { return }
+    for version in own { if versions.contains(version) { return version.clone() } }
     let out = morphir_ir.codec.Out.new()
     out.open_object()
-    out.key("hostVersions")
-    out.node(offer)
-    text_list(mut out, "extensionVersions", [PROTOCOL_VERSION])
+    text_list(mut out, "hostVersions", versions)
+    text_list(mut out, "extensionVersions", own)
     out.close_object()
     fail Failure {
         code: -32011
-        message: "No compatible Morphir Extension Protocol version. The extension supports $PROTOCOL_VERSION"
+        message: "No compatible Morphir Extension Protocol version. The extension supports ${std.text.join(own.to_vec(), ", ")}"
         data: .Some(out.finish())
     }
+}
+
+/// Selects the protocol version. The version with model envelopes needs an offer for them.
+priv fn agreement(params: std.json.DocNode) -> Option<Transport> fails { Failure } {
+    let offer = params.get("modelTransport")
+    if offer is .None || offer is .Some(n) && n.is_null() {
+        let _ = selected_version(params, [PLAIN_PROTOCOL])?
+        return .None
+    }
+    if selected_version(params, PROTOCOL_VERSIONS)? != MODEL_PROTOCOL { return .None }
+    .Some(agree(member(params, "modelTransport")?)?)
 }
 
 priv fn check_host(params: std.json.DocNode) fails { Failure } {
@@ -172,9 +202,9 @@ priv fn check_host(params: std.json.DocNode) fails { Failure } {
     }
 }
 
-/// The result of `morphir.backend.generate`.
-priv fn generate(params: std.json.DocNode) -> str fails { Failure } {
-    let ir = member(params, "ir")?
+/// The result of `morphir.backend.generate` and of `morphir.backend.generateModel`. `ir` is the text of
+/// the model.
+priv fn generate(params: std.json.DocNode, ir: [u8]) -> str fails { Failure } {
     let target = member(params, "target")?.as_str() ?? fail invalid_params("\"target\" is not text")
     let problems: Vec<morphir_blood_gen.Diagnostic> = []
     if target != TARGET { problems.push(request_problem("unknown_target", "the target \"$target\" is not known; use \"$TARGET\"")) }
@@ -186,7 +216,7 @@ priv fn generate(params: std.json.DocNode) -> str fails { Failure } {
         }
     }
     if !problems.is_empty() { return outcome_text(morphir_blood_gen.Outcome { files: [], diagnostics: problems }) }
-    outcome_text(morphir_blood_gen.from_json(ir.raw_bytes()))
+    outcome_text(morphir_blood_gen.from_json(ir))
 }
 
 priv fn request_problem(code: str, message: str) -> morphir_blood_gen.Diagnostic {

@@ -62,7 +62,7 @@ MISE_ENV=rust mise run rust:test
 MISE_ENV=rust mise run rust:wasm    # build, validate, import check
 MISE_ENV=rust mise run rust:guest-check   # Extism session: parity with native, claims
 MISE_ENV=rust mise run rust:avro-idl      # Apache Avro Tools on the IDL goldens (Java)
-MISE_ENV=rust mise run rust:bundle <short-id>   # local bundle in rust/target/bundle
+MISE_ENV=rust mise run rust:bundle <short-id>   # local bundle in rust/target/bundle, also for Blood
 ```
 
 A guest may import only `extism:host/env`. `rust:wasm` fails on any other import.
@@ -70,6 +70,8 @@ A guest may import only `extism:host/env`. `rust:wasm` fails on any other import
 - `rust/extensions.toml` declares each extension (short id, crate, extension id,
   module, extra release checks). The release workflow and the bundle script read
   it; a new extension needs one entry there and no workflow change.
+  `bindings/blood/extensions.toml` does the same for the extensions in Blood. A short
+  id must be in only one of the two lists.
 - Each crate has `claims/expected.json`: the claims that the module must
   describe. Update it with any change to the identity or capabilities.
 - `crates/extension-guest-check` (not published) loads a built module with the
@@ -78,7 +80,8 @@ A guest may import only `extism:host/env`. `rust:wasm` fails on any other import
   `release.json`.
 - `mise run qualify:moonbit` runs a bundle on the MoonBit worker host (native and
   Node CLI), with plain IR and, when the claims hold the JSON model tuple, with a
-  model envelope. Run it before each release tag and put its record in the pull
+  model envelope. `--model <file>` replaces its fixtures: use the files in
+  `bindings/blood/samples` for `morphir-blood`, which refuses one fixture. Run it before each release tag and put its record in the pull
   request or issue that prepares the tag.
 
 ### Blood binding
@@ -91,7 +94,7 @@ A guest may import only `extism:host/env`. `rust:wasm` fails on any other import
 | `morphir_ir` | The library: reads, writes and converts IR versions 1 to 4 |
 | `morphir_mck_adapter` | Adapter for the Morphir Compatibility Kit |
 | `morphir_wasm_check` | WebAssembly self-test at the depth limit |
-| `morphir_blood_extension` | The extension `morphir-blood`, target `blood`: an Extism guest on MEP `0.1` |
+| `morphir_blood_extension` | The extension `morphir-blood`, target `blood`: an Extism guest on MEP `0.2.0-draft.1` and `0.1` |
 | `morphir_blood_gen` | The generator: a Morphir Library to Blood source files or diagnostics |
 | `morphir_sdk` | The Morphir SDK functions that generated code calls; a part of each output |
 | `morphir_sdk_check` | Tests of `morphir_sdk` that stop a program; they need a C capability |
@@ -107,6 +110,7 @@ MISE_ENV=blood mise run blood:check   # types, ownership and lint
 MISE_ENV=blood mise run blood:test
 MISE_ENV=blood mise run blood:mck     # Morphir Compatibility Kit
 MISE_ENV=blood mise run blood:wasm    # needs clang and wasm-ld of one LLVM version
+MISE_ENV=blood mise run blood:module        # build only; needs the same tools
 MISE_ENV=blood mise run blood:extension     # build, import check, Node session; needs the same tools
 MISE_ENV=blood mise run blood:lcr           # the LCR example, after a generator change; uses the network
 MISE_ENV=blood mise run blood:sdk-sources   # after a change in morphir_sdk

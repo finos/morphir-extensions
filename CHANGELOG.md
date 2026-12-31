@@ -16,14 +16,18 @@ Each extension has its own version and release tag `extension/<short-id>/v<versi
   release; use a Git dependency with a full commit (OpenSpec change
   `add-blood-ir-binding`).
 - `bindings/blood/morphir_blood_extension`, the start of an extension `morphir-blood` that
-  generates Blood code from a Morphir Library of IR version 3 or 4. It speaks MEP `0.1` and
+  generates Blood code from a Morphir Library of IR version 3 or 4. It speaks MEP
+  `0.2.0-draft.1`, with model envelopes for IR `3.0.0` and `4.0.0`, and MEP `0.1`. It
   generates records, custom types, aliases and functions with literals, operators, calls,
   records, `let`, `if` and matches. Lambdas, partial applications and local functions work
   as arguments of a call; functions in data give a diagnostic. Its package `morphir_sdk` has
   the SDK modules Basics, Char, String, List, Maybe, Result, Tuple, Dict, Set, Int, Decimal,
-  Key and Aggregate. `bindings/blood/samples` has models with their generated code. `mise run blood:lcr` generates and checks the full Liquidity Coverage Ratio
-  example of finos/morphir.
-  There is no release (OpenSpec change `add-blood-extension`).
+  Key and Aggregate. `bindings/blood/samples` has models with their generated code.
+  `mise run blood:lcr` generates and checks the full Liquidity Coverage Ratio example of
+  finos/morphir. There is no release (OpenSpec change `add-blood-extension`).
+- The release workflow and `rust:bundle` can also release an extension that is written in
+  Blood: `bindings/blood/extensions.toml` declares it. `qualify:moonbit` accepts
+  `--model <file>` to replace its fixtures.
 
 ### Changed
 

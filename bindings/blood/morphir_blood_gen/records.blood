@@ -19,7 +19,8 @@ struct RecordAlias {
 struct Records {
     /// In the order of the model.
     all: Vec<RecordAlias>
-    /// The items of `all` for each list of field names.
+    /// The items of `all` for each list of field names. Of aliases with equal fields, only the first
+    /// one is here, because `find` does not select another one.
     priv by_fields: Map<str, Vec<u64>>
     priv by_definition: Map<str, u64>
 }
@@ -36,9 +37,15 @@ priv fn key_of(fields: Vec<morphir_ir.v4.NamedType>) -> str {
 }
 
 fn Records.add(mut r: Records, move alias: RecordAlias) {
-    r.by_fields.push_entry(key_of(alias.fields), r.all.len())
+    let key = key_of(alias.fields)
+    if !r.has_fields(key, alias.fields) { r.by_fields.push_entry(key, r.all.len()) }
     r.by_definition.insert(alias.definition.clone(), r.all.len())
     r.all.push(move alias)
+}
+
+priv fn Records.has_fields(r: Records, key: str, fields: Vec<morphir_ir.v4.NamedType>) -> bool {
+    for index in r.by_fields.get_cloned(key) ?? [] { if r.all[index].fields == fields { return true } }
+    false
 }
 
 /// The item of `all` for a definition. There is none if the record has a problem.

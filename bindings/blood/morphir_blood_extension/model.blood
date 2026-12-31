@@ -1,0 +1,340 @@
+/// The model line of MEP 0.2.0-draft.1: the two peers agree on transport tuples and limits, and the
+/// model comes in an envelope with its length and its digest.
+///
+/// A problem with the envelope is an error of the request. A problem in the model that the envelope
+/// carries is a diagnostic, as for `morphir.backend.generate`.
+namespace morphir_blood_extension
+
+const GENERATE_MODEL: str = "morphir.backend.generateModel"
+priv const ENVELOPE_VERSION: str = "0.1.0-draft.1"
+/// The profile and the codec that this extension reads.
+priv const PROFILE: str = "morphir-ir"
+priv const CODEC: str = "morphir-json"
+/// The protocol permits no larger limit.
+priv const MAX_LIMIT: u64 = 2147483647
+
+/// The limits for all payloads of one message. The root of a document is at depth 1.
+@derive(Copy, Eq, Show)
+struct Limits {
+    encoded: u64
+    decoded: u64
+    depth: u64
+    nodes: u64
+}
+
+/// The support for model envelopes. Only the IR version is different between the tuples of this
+/// extension. It knows no guarantees.
+@derive(Eq, Show)
+struct Transport {
+    ir_versions: Vec<str>
+    limits: Limits
+}
+
+@derive(Eq, Show)
+priv struct Tuple {
+    operation: str
+    profile: str
+    codec: str
+    envelope_version: str
+    ir_version: str
+}
+
+/// The support that the extension claims.
+fn own_transport() -> Transport {
+    Transport {
+        ir_versions: ["3.0.0", "4.0.0"]
+        limits: Limits { encoded: 67108864, decoded: 50331648, depth: 1024, nodes: 16777216 }
+    }
+}
+
+/// Writes the value of `modelTransport`.
+fn write_transport(mut out: morphir_ir.codec.Out, t: Transport) {
+    out.open_object()
+    out.key("tuples")
+    out.open_array()
+    for version in t.ir_versions {
+        out.open_object()
+        text_member(mut out, "operation", GENERATE_MODEL)
+        text_member(mut out, "profile", PROFILE)
+        text_member(mut out, "codec", CODEC)
+        text_member(mut out, "envelopeVersion", ENVELOPE_VERSION)
+        text_member(mut out, "irVersion", version)
+        out.close_object()
+    }
+    out.close_array()
+    out.key("limits")
+    out.open_object()
+    let limits: Vec<(str, u64)> = [
+        ("maxEncodedBytes", t.limits.encoded)
+        ("maxDecodedBytes", t.limits.decoded)
+        ("maxDepth", t.limits.depth)
+        ("maxNodes", t.limits.nodes)
+    ]
+    for limit in limits {
+        out.key(limit.0)
+        out.raw("${limit.1}")
+    }
+    out.close_object()
+    text_list(mut out, "guarantees", [])
+    out.close_object()
+}
+
+/// The part of the offer of the host that this extension supports: the shared tuples in the order of
+/// the host, and the lower of each limit. An offer that is not valid is refused in full.
+fn agree(offer: std.json.DocNode) -> Transport fails { Failure } {
+    let own = own_transport()
+    let limits = offer.get("limits") ?? fail bad_offer("limits")
+    let agreed = Limits {
+        encoded: lower_limit(limits, "maxEncodedBytes", own.limits.encoded)?
+        decoded: lower_limit(limits, "maxDecodedBytes", own.limits.decoded)?
+        depth: lower_limit(limits, "maxDepth", own.limits.depth)?
+        nodes: lower_limit(limits, "maxNodes", own.limits.nodes)?
+    }
+    let ir_versions: Vec<str> = []
+    let seen: Vec<Tuple> = []
+    let tuples = offer.get("tuples") ?? fail bad_offer("tuples")
+    if !tuples.is_array() { fail bad_offer("tuples") }
+    let it = tuples.elems()
+    while it.next(tuples) is .Some(n) {
+        let tuple = tuple_of(n) ?? fail bad_offer("tuples")
+        if !is_known(tuple) || seen.contains(tuple) { fail bad_offer("tuples") }
+        if tuple.operation == GENERATE_MODEL && tuple.codec == CODEC && own.ir_versions.contains(tuple.ir_version) {
+            ir_versions.push(tuple.ir_version.clone())
+        }
+        seen.push(tuple)
+    }
+    check_guarantees(offer)?
+    Transport { ir_versions, limits: agreed }
+}
+
+priv fn bad_offer(name: str) -> Failure { invalid_params("Invalid model transport offer: \"$name\"") }
+
+priv fn lower_limit(limits: std.json.DocNode, name: str, own: u64) -> u64 fails { Failure } {
+    let limit = number_of(limits, name) ?? fail bad_offer(name)
+    if limit == 0 || limit > MAX_LIMIT { fail bad_offer(name) }
+    if limit < own { limit } else { own }
+}
+
+/// Checks the list of the host. This extension knows no guarantees, so it agrees on none.
+priv fn check_guarantees(offer: std.json.DocNode) fails { Failure } {
+    let list = offer.get("guarantees") ?? return
+    if !list.is_array() { fail bad_offer("guarantees") }
+    let seen: Vec<str> = []
+    let it = list.elems()
+    while it.next(list) is .Some(n) {
+        let name = n.as_str() ?? fail bad_offer("guarantees")
+        if is_blank(name) || seen.contains(name) { fail bad_offer("guarantees") }
+        seen.push(name.clone())
+    }
+}
+
+priv fn tuple_of(n: std.json.DocNode) -> Option<Tuple> {
+    .Some(Tuple {
+        operation: text_of(n, "operation")?
+        profile: text_of(n, "profile")?
+        codec: text_of(n, "codec")?
+        envelope_version: text_of(n, "envelopeVersion")?
+        ir_version: text_of(n, "irVersion")?
+    })
+}
+
+/// True for a tuple that this version of the protocol defines. The host can offer more of them than
+/// this extension supports.
+priv fn is_known(t: Tuple) -> bool {
+    let operation = t.operation == GENERATE_MODEL || t.operation == "morphir.frontend.compileModel"
+    let content = (t.profile == PROFILE && t.codec == CODEC) || (t.profile == "morphir-model" && t.codec == "ion-binary")
+    operation && content && t.envelope_version == ENVELOPE_VERSION && is_ir_release(t.ir_version)
+}
+
+priv fn is_ir_release(text: str) -> bool {
+    let version = morphir_ir.FormatVersion.from_release(text) catch { morphir_ir.Refusal { .. } => { return false } }
+    version.major == 3 || version.major == 4
+}
+
+/// The bytes of the model in a request, after all checks of the envelope. The checks of the size come
+/// before the decoder and the JSON reader.
+fn admit(params: std.json.DocNode, agreed: Transport) -> Vec<u8> fails { Failure } {
+    let model = part(params, "model")?
+    let payload = part(model, "payload")?
+    let evidence = list_part(model, "evidence")?
+    let size = Size { encoded: 0, decoded: 0, nodes: 0 }
+    size.add(payload, agreed.limits)?
+    if evidence is .Some(list) {
+        let it = list.elems()
+        while it.next(list) is .Some(n) { size.add(part(n, "evidence")?, agreed.limits)? }
+    }
+
+    let input = tuple_of(part(params, "input")?) ?? fail refused("invalid_params")
+    if !agreed.accepts(input) { fail refused("unsupported_tuple") }
+    if !is_digest(text_part(params, "contextDigest")?) { fail refused("invalid_params") }
+    let sent = Tuple {
+        operation: input.operation.clone()
+        profile: text_part(model, "profile")?
+        codec: text_part(payload, "codec")?
+        envelope_version: text_part(model, "envelopeVersion")?
+        ir_version: text_part(model, "irVersion")?
+    }
+    if sent != input { fail refused("unsupported_tuple") }
+    if is_blank(text_part(model, "modelId")?) || is_blank(text_part(model, "revision")?) { fail refused("invalid_identity") }
+    if list_part(model, "critical")? is .Some(list) {
+        let it = list.elems()
+        while it.next(list) is .Some(n) {
+            let path = n.as_str() ?? fail refused("invalid_params")
+            if is_registered(path) { continue }
+            fail refused(if path.len() > 160 { "unknown_critical_path" } else { "unknown_critical_path at ${std.text.fmt_quoted(path)}" })
+        }
+    }
+
+    let bytes = size.open(payload, agreed.limits)?
+    if version_of(bytes, agreed.limits.depth)? != Option.Some(input.ir_version) { fail refused("unsupported_ir_version") }
+    if evidence is .Some(list) {
+        let it = list.elems()
+        while it.next(list) is .Some(n) { check_evidence(mut size, n, agreed.limits)? }
+    }
+    if list_part(params, "requiredGuarantees")? is .Some(list) && list.len() > 0 { fail refused("unknown_required_guarantee") }
+    bytes
+}
+
+/// The codes are those of the Morphir extension SDK. The message has no content of the model.
+priv fn refused(code: str) -> Failure { invalid_params("model admission refused: $code") }
+
+priv fn Transport.accepts(t: Transport, input: Tuple) -> bool {
+    input.operation == GENERATE_MODEL && input.profile == PROFILE && input.codec == CODEC && input.envelope_version == ENVELOPE_VERSION
+        && t.ir_versions.contains(input.ir_version)
+}
+
+/// The members of an envelope that a sender can mark as critical.
+priv fn is_registered(path: str) -> bool {
+    match path {
+        "envelopeVersion" | "modelId" | "revision" | "irVersion" | "profile" | "evidence" | "critical" => true,
+        "payload" | "payload.codec" | "payload.layout" | "payload.decodedByteLength" | "payload.sha256" | "payload.content" => true,
+        _ => false,
+    }
+}
+
+/// Evidence is not necessary for this extension, but it must be correct and in the limits.
+priv fn check_evidence(mut size: Size, n: std.json.DocNode, limits: Limits) fails { Failure } {
+    for name in ["guarantee", "modelId", "modelRevision", "scope", "producer"] {
+        if is_blank(text_part(n, name)?) { fail refused("invalid_evidence") }
+    }
+    if !is_digest(text_part(n, "contextDigest")?) { fail refused("invalid_evidence") }
+    let bytes = size.open(part(n, "evidence")?, limits)?
+    let _ = morphir_ir.codec.open(bytes, limits.depth) catch { _ => { fail refused("invalid_json") } }
+}
+
+/// The totals of the payloads in one request.
+@derive(Copy)
+priv struct Size {
+    encoded: u64
+    decoded: u64
+    nodes: u64
+}
+
+/// Adds the sizes that a payload declares.
+priv fn Size.add(mut s: Size, payload: std.json.DocNode, limits: Limits) fails { Failure } {
+    let content = part(payload, "content")?
+    if !content.is_str() { fail refused("invalid_params") }
+    s.encoded += content.len()
+    if s.encoded > limits.encoded { fail refused("encoded_limit") }
+    let length = number_of(payload, "decodedByteLength") ?? fail refused("invalid_params")
+    if length > MAX_LIMIT { fail refused("invalid_params") }
+    s.decoded += length
+    if s.decoded > limits.decoded { fail refused("decoded_limit") }
+}
+
+/// The bytes of a payload that agrees with its length and its digest, and is in the limits.
+priv fn Size.open(mut s: Size, payload: std.json.DocNode, limits: Limits) -> Vec<u8> fails { Failure } {
+    if text_part(payload, "layout")? != "single-document" { fail refused("invalid_params") }
+    let codec = text_part(payload, "codec")?
+    if codec == "ion-binary" { fail refused("unsupported_codec") }
+    if codec != CODEC { fail refused("invalid_params") }
+    let digest = text_part(payload, "sha256")?
+    if !is_digest(digest) { fail refused("invalid_digest") }
+    let text = part(payload, "content")?
+    let content = std.bytes.of_str(text.as_str() ?? fail refused("invalid_params"))
+    let length = number_of(payload, "decodedByteLength") ?? fail refused("invalid_params")
+    if content.len() != (length + 2) / 3 * 4 { fail refused("length_mismatch") }
+    let bytes = std.enc.base64_decode_vec(content, .Standard) catch { _ => { fail refused("invalid_base64") } }
+    if bytes.len() != length { fail refused("length_mismatch") }
+    if std.enc.hex_32(std.crypto.sha256(bytes)) != digest { fail refused("digest_mismatch") }
+    s.count(bytes, limits)?
+    bytes
+}
+
+/// Counts the values of a JSON text and their depth, before the reader makes a tree. The reader finds
+/// the errors in the text.
+priv fn Size.count(mut s: Size, text: [u8], limits: Limits) fails { Failure } {
+    let depth: u64 = 0
+    let i: u64 = 0
+    while i < text.len {
+        match text[i] {
+            ' ' | '\n' | '\r' | '\t' | ',' | ':' => { i += 1 }
+            ']' | '}' => {
+                if depth > 0 { depth -= 1 }
+                i += 1
+            }
+            '[' | '{' => {
+                s.value(depth + 1, limits)?
+                depth += 1
+                i += 1
+            }
+            '"' => {
+                i = after_text(text, i)
+                while i < text.len && is_space(text[i]) { i += 1 }
+                // The name of a member is not a value.
+                if i >= text.len || text[i] != ':' { s.value(depth + 1, limits)? }
+            }
+            _ => {
+                s.value(depth + 1, limits)?
+                while i < text.len && !is_space(text[i]) && text[i] != ',' && text[i] != ']' && text[i] != '}' { i += 1 }
+            }
+        }
+    }
+}
+
+priv fn Size.value(mut s: Size, depth: u64, limits: Limits) fails { Failure } {
+    if depth > limits.depth { fail refused("depth_limit") }
+    s.nodes += 1
+    if s.nodes > limits.nodes { fail refused("node_limit") }
+}
+
+priv fn is_space(b: u8) -> bool { b == ' ' || b == '\n' || b == '\r' || b == '\t' }
+
+/// The place after the text that starts at `start`.
+priv fn after_text(text: [u8], start: u64) -> u64 {
+    let i = start + 1
+    while i < text.len && text[i] != '"' { i += if text[i] == '\\' { 2 } else { 1 } }
+    i + 1
+}
+
+/// The release text of the format version in a model.
+priv fn version_of(model: [u8], depth: u64) -> Option<str> fails { Failure } {
+    let doc = morphir_ir.codec.open(model, depth) catch { _ => { fail refused("invalid_json") } }
+    let n = doc.root().get("formatVersion") ?? return .None
+    let version = morphir_ir.read_format_version(morphir_ir.codec.Reader.new(), n) catch { morphir_ir.Refusal { .. } => { return .None } }
+    .Some(version.text())
+}
+
+priv fn is_digest(text: str) -> bool {
+    let bytes = std.bytes.of_str(text)
+    if bytes.len() != 64 { return false }
+    for b in bytes { if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')) { return false } }
+    true
+}
+
+priv fn is_blank(text: str) -> bool { text.trim().is_empty() }
+
+priv fn part(n: std.json.DocNode, name: str) -> std.json.DocNode from { n } fails { Failure } {
+    n.get(name) ?? fail refused("invalid_params")
+}
+
+priv fn text_part(n: std.json.DocNode, name: str) -> str fails { Failure } { text_of(n, name) ?? fail refused("invalid_params") }
+
+priv fn number_of(n: std.json.DocNode, name: str) -> Option<u64> { n.get(name)?.as_u64() }
+
+/// An optional list.
+priv fn list_part(n: std.json.DocNode, name: str) -> Option<std.json.DocNode> from { n } fails { Failure } {
+    let list = n.get(name) ?? return .None
+    if !list.is_array() { fail refused("invalid_params") }
+    .Some(list)
+}

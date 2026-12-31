@@ -1,18 +1,19 @@
 #!/usr/bin/env bun
-//MISE description="Qualify a release bundle on the MoonBit worker host (native and Node CLI): --bundle <dir> --native <morphir.exe> --node <morphir.js> --cli-commit <sha> [--out <record.json>] [--describe-only]"
+//MISE description="Qualify a release bundle on the MoonBit worker host (native and Node CLI): --bundle <dir> --native <morphir.exe> --node <morphir.js> --cli-commit <sha> [--model <ir.json>]... [--out <record.json>] [--describe-only]"
 
 // OpenSpec change move-avro-and-openapi-extensions, design.html QUA-1. Runs
 // `morphir extension describe` and `morphir extension generate` (plain IR JSON,
 // MEP 0.1) for every claimed target and each IR fixture in `models`, with a contract 0.2.0
-// pin that names the module and its release.json. When the claims hold the JSON
-// model tuple, it also runs generate with a model envelope of each IR v4 fixture
+// pin that names the module and its release.json. Each --model replaces the
+// fixtures, for a backend that refuses one of them. When the claims hold the JSON
+// model tuple of a model, it also runs generate with an envelope of that model
 // (MEP 0.2.0-draft.1, change add-mep-model-generation, QUA-2): the run must
 // negotiate that line and tuple and write the same files as the plain-IR run.
 // Writes a JSON record and exits non-zero when any command fails.
 
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 const root = resolve(import.meta.dir, "../../../..");
 const fixtures = join(root, "rust/crates/extension-guest-check/fixtures");
@@ -69,11 +70,18 @@ if (native) hosts.push({ kind: "native", command: [resolve(native)], path: resol
 if (node) hosts.push({ kind: "node", command: ["node", resolve(node)], path: resolve(node) });
 if (hosts.length === 0) throw new Error("give --native, --node or both");
 
-const models = [
+const given = process.argv.flatMap((arg, at) => (process.argv[at - 1] === "--model" ? [resolve(arg)] : []));
+const fixtureModels = [
   { name: "canonical-customer-v4", path: join(fixtures, "canonical-customer-v4.json") },
   { name: "classic-schema-library-v3", path: join(fixtures, "classic-schema-library-v3.json") },
   { name: "typed-pricing-v4", path: join(fixtures, "typed-pricing-v4.json") },
 ];
+
+/** A file `model.json` has the name of its folder. */
+function modelName(path: string): string {
+  return basename(path) === "model.json" ? basename(dirname(path)) : basename(path, ".json");
+}
+const models = given.length > 0 ? given.map((path) => ({ name: modelName(path), path })) : fixtureModels;
 
 interface OutputFile {
   path: string;
@@ -144,33 +152,46 @@ function run(host: (typeof hosts)[number], args: string[], extra: Partial<Run>):
   };
 }
 
-// The model line: the JSON tuple that the extensions of this repository claim
+// The model line: the JSON tuples that the extensions of this repository claim
 // for morphir.backend.generateModel.
 const MODEL_PROTOCOL = "0.2.0-draft.1";
-const JSON_TUPLE = {
-  operation: "morphir.backend.generateModel",
-  profile: "morphir-ir",
-  codec: "morphir-json",
-  envelopeVersion: "0.1.0-draft.1",
-  irVersion: "4.0.0",
-};
+interface Tuple {
+  operation: string;
+  profile: string;
+  codec: string;
+  envelopeVersion: string;
+  irVersion: string;
+}
+function jsonTuple(irVersion: string): Tuple {
+  return {
+    operation: "morphir.backend.generateModel",
+    profile: "morphir-ir",
+    codec: "morphir-json",
+    envelopeVersion: "0.1.0-draft.1",
+    irVersion,
+  };
+}
 const claimedTuples: Record<string, unknown>[] = claims.capabilities.modelTransport?.tuples ?? [];
-const modelLine =
-  (claims.protocolVersions ?? []).includes(MODEL_PROTOCOL) &&
-  claimedTuples.some((t) => Object.entries(JSON_TUPLE).every(([k, v]) => t[k] === v));
+function claimsTuple(tuple: Tuple): boolean {
+  return (
+    (claims.protocolVersions ?? []).includes(MODEL_PROTOCOL) &&
+    claimedTuples.some((t) => Object.entries(tuple).every(([k, v]) => t[k] === v))
+  );
+}
+const modelLine = claimsTuple(jsonTuple("4.0.0"));
 
-/** Write a JSON model envelope of an IR v4 file, as an IR v4 frontend returns it. */
-function writeEnvelope(model: { name: string; path: string }): string {
+/** Write a JSON model envelope of an IR file, as a frontend returns it. */
+function writeEnvelope(model: { name: string; path: string }, tuple: Tuple): string {
   const bytes = readFileSync(model.path);
   const digest = createHash("sha256").update(bytes).digest("hex");
   const envelope = {
-    envelopeVersion: JSON_TUPLE.envelopeVersion,
+    envelopeVersion: tuple.envelopeVersion,
     modelId: model.name,
     revision: `sha256:${digest}`,
-    irVersion: JSON_TUPLE.irVersion,
-    profile: JSON_TUPLE.profile,
+    irVersion: tuple.irVersion,
+    profile: tuple.profile,
     payload: {
-      codec: JSON_TUPLE.codec,
+      codec: tuple.codec,
       layout: "single-document",
       decodedByteLength: bytes.length,
       sha256: digest,
@@ -195,12 +216,11 @@ function sameFiles(a: OutputFile[] | undefined, b: OutputFile[] | undefined): bo
 // bundle whose backend need not accept these fixtures.
 const describeOnly = process.argv.includes("--describe-only");
 const runs: Run[] = [];
-const envelopes = new Map<string, string>();
-if (modelLine && !describeOnly) {
+const envelopes = new Map<string, { path: string; tuple: Tuple }>();
+if (!describeOnly) {
   for (const model of models) {
-    if (JSON.parse(readFileSync(model.path, "utf8")).formatVersion === 4) {
-      envelopes.set(model.name, writeEnvelope(model));
-    }
+    const tuple = jsonTuple(`${JSON.parse(readFileSync(model.path, "utf8")).formatVersion}.0.0`);
+    if (claimsTuple(tuple)) envelopes.set(model.name, { path: writeEnvelope(model, tuple), tuple });
   }
 }
 for (const host of hosts) {
@@ -218,7 +238,7 @@ for (const host of hosts) {
       if (envelope) {
         const modelRun = run(
           host,
-          ["extension", "generate", envelope, "--output", `${output}-envelope`, "--target", target],
+          ["extension", "generate", envelope.path, "--output", `${output}-envelope`, "--target", target],
           { input: "envelope", target, model: model.name },
         );
         modelRun.sameAsIr = sameFiles(modelRun.outputs, plain.outputs);
@@ -235,7 +255,7 @@ const passed = runs.every(
     (r.command !== "extension generate" || (r.files ?? 0) > 0) &&
     (r.input !== "envelope" ||
       (r.protocolVersion === MODEL_PROTOCOL &&
-        JSON.stringify(r.tuple) === JSON.stringify(JSON_TUPLE) &&
+        JSON.stringify(r.tuple) === JSON.stringify(envelopes.get(r.model ?? "")?.tuple) &&
         r.sameAsIr === true)),
 );
 const record = {

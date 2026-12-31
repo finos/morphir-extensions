@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Generate Blood code from the Liquidity Coverage Ratio example of finos/morphir, and check it"
 # This task needs the network, and it is not a part of the pull request checks. Run it by hand after
-# a change of the generator and before a release.
+# a change of the generator. The release workflow runs it on the module of the release.
 . "$(dirname "$0")/_env.sh"
 . "$(dirname "$0")/_wasm.sh"
 . "$(dirname "$0")/_extension.sh"

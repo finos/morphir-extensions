@@ -56,7 +56,7 @@ jobs:
         run: |
           set -euo pipefail
           mise run rust:wasm
-          shorts=$(bun .github/scripts/extension-bundle/cli.ts list)
+          shorts=$(bun .github/scripts/extension-bundle/cli.ts list rust)
           for short in $shorts; do
             mise run rust:bundle "$short" --out "$RUNNER_TEMP/bundles/$short"
           done

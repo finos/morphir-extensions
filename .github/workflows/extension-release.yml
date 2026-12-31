@@ -2,7 +2,8 @@ name: Extension release
 
 # Releases one extension of this repository as an attested bundle (OpenSpec spec
 # extension-bundle-release). A tag extension/<short-id>/v<version> selects the
-# extension from rust/extensions.toml. The module is built once; the same bytes
+# extension from rust/extensions.toml or bindings/blood/extensions.toml, and the
+# build and the test use the tools of its language. The module is built once; the same bytes
 # are tested, bundled, attested and attached to the GitHub release.
 #
 # A manual run with publish: false is a dry run. It needs no tag: when the tag
@@ -50,6 +51,7 @@ jobs:
       publish: ${{ steps.release.outputs.publish }}
       short-id: ${{ steps.select.outputs.short-id }}
       version: ${{ steps.select.outputs.version }}
+      language: ${{ steps.select.outputs.language }}
       crate: ${{ steps.select.outputs.crate }}
       extension-id: ${{ steps.select.outputs.extension-id }}
       module: ${{ steps.select.outputs.module }}
@@ -110,6 +112,8 @@ jobs:
     needs: check
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      MISE_ENV: ${{ needs.check.outputs.language }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
@@ -119,10 +123,11 @@ jobs:
       - name: Install mise
         uses: jdx/mise-action@v5
         with:
-          install_args: rust wasm-tools
+          install_args: ${{ needs.check.outputs.language == 'blood' && 'github:anomalyco/blood' || 'rust wasm-tools' }}
           cache: true
 
       - name: Cache Rust dependencies
+        if: ${{ needs.check.outputs.language == 'rust' }}
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
@@ -130,13 +135,25 @@ jobs:
           save-if: false
 
       - name: Build, validate and check the imports of the guests
+        if: ${{ needs.check.outputs.language == 'rust' }}
         run: mise run rust:wasm
+
+      # Uses the clang and wasm-ld of the runner image. The test job checks the imports.
+      - name: Build the Blood module
+        if: ${{ needs.check.outputs.language == 'blood' }}
+        env:
+          MODULE: ${{ needs.check.outputs.module }}
+        run: |
+          set -euo pipefail
+          mise run blood:module
+          mkdir blood-module
+          cp ".morphir/out/blood/$MODULE" blood-module/
 
       - name: Upload the module
         uses: actions/upload-artifact@v6
         with:
           name: module
-          path: rust/target/wasm32-unknown-unknown/release/${{ needs.check.outputs.module }}
+          path: ${{ needs.check.outputs.language == 'blood' && 'blood-module' || 'rust/target/wasm32-unknown-unknown/release' }}/${{ needs.check.outputs.module }}
           if-no-files-found: error
           retention-days: 7
 
@@ -145,6 +162,8 @@ jobs:
     needs: [check, build]
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      MISE_ENV: ${{ needs.check.outputs.language }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
@@ -154,10 +173,11 @@ jobs:
       - name: Install mise
         uses: jdx/mise-action@v5
         with:
-          install_args: rust wasm-tools java bun
+          install_args: ${{ needs.check.outputs.language == 'blood' && 'node github:anomalyco/blood' || 'rust wasm-tools java bun' }}
           cache: true
 
       - name: Cache Rust dependencies
+        if: ${{ needs.check.outputs.language == 'rust' }}
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
@@ -171,18 +191,32 @@ jobs:
           path: guest
 
       - name: Crate tests
+        if: ${{ needs.check.outputs.language == 'rust' }}
         env:
           CRATE: ${{ needs.check.outputs.crate }}
         run: cd rust && cargo test --locked -p "$CRATE"
 
       - name: Guest check of the built module (parity and claims)
+        if: ${{ needs.check.outputs.language == 'rust' }}
         env:
           EXTENSION_GUEST_DIR: ${{ github.workspace }}/guest
           SHORT_ID: ${{ needs.check.outputs.short-id }}
         run: mise run rust:guest-check "$SHORT_ID"
 
+      - name: Blood package tests
+        if: ${{ needs.check.outputs.language == 'blood' }}
+        run: mise run blood:test
+
+      # The stage job compares the claims of the module with the committed claims.
+      - name: Check of the built Blood module (imports, sessions and output)
+        if: ${{ needs.check.outputs.language == 'blood' }}
+        env:
+          EXTENSION_GUEST_DIR: ${{ github.workspace }}/guest
+        run: mise run blood:extension
+
       - name: Extension checks
         env:
+          EXTENSION_GUEST_DIR: ${{ github.workspace }}/guest
           CHECKS: ${{ needs.check.outputs.checks }}
         run: |
           set -euo pipefail

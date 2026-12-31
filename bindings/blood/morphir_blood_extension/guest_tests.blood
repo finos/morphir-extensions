@@ -3,11 +3,24 @@ namespace morphir_blood_extension
 test "the guest keeps the session state between calls" {
     let shutdown: str = r#"{"jsonrpc":"2.0","id":1,"method":"morphir.shutdown"}"#
     provide { extism_pdk.Host.Capture(shutdown), extism_pdk.Vars.Memory } {
-        store(.Ready)
+        store(.Ready { model: .None })
         assert run() == 0
         assert extism_pdk.Captured.output_text()? == r#"{"jsonrpc":"2.0","id":1,"result":{}}"#
         assert load() == Session.Ended
         assert run() == 0
         assert extism_pdk.Captured.output_text()?.contains("-32014")
+    }
+}
+
+test "the guest keeps the agreement on model envelopes" {
+    provide { extism_pdk.Vars.Memory } {
+        assert load() == Session.New
+        let models: Vec<Option<Transport>> = [.None, .Some(own_transport()), .Some(Transport { ir_versions: ["4.0.0"], limits: Limits { encoded: 4, decoded: 3, depth: 2, nodes: 1 } })]
+        for model in models {
+            store(.Ready { model: model.clone() })
+            assert load() == Session.Ready { model: model.clone() }
+        }
+        store(.New)
+        assert load() == Session.New
     }
 }

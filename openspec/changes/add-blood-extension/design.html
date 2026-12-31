@@ -474,6 +474,32 @@ protocol for version 3 files. Files of version 1 and 2 are not claimed. A user c
 first.</p>
 <p>The module uses a WebAssembly stack of 8 MiB, as the library needs at its limit of 1,000
 levels.</p>
+<p>Task group 7 added these rules. They were decided by agents, pending Damian review:</p>
+<ul>
+<li>A problem with the envelope is a request error with the code of the Morphir extension SDK, for
+example <code>digest_mismatch</code>. The format version in the model must be the IR version of the
+envelope. Each other problem in the model is a diagnostic with its location, as for plain IR.</li>
+<li>An unknown target or option is a diagnostic on both protocol versions. The Rust extensions give a
+request error for an unknown target in <code>generateModel</code>.</li>
+<li>The extension claims the same limits as the Rust extensions: 48 MiB, 1,024 levels and 16,777,216
+values. A model of 41 MiB with 80,000 types took 2.7 seconds in Wasmtime.</li>
+<li>It claims no guarantees, so it refuses a request that requires one. It checks optional evidence, and
+does not use it.</li>
+</ul>
+<table>
+<caption>Time and WebAssembly instructions in Wasmtime (Extism 1.41.0, Apple silicon), for a model in an
+envelope</caption>
+<thead><tr><th>Model</th><th>Size</th><th>Time</th><th>Instructions</th></tr></thead>
+<tbody>
+<tr><td>customer</td><td>1 KiB</td><td>less than 1 ms</td><td>3 million</td></tr>
+<tr><td>schema</td><td>26 KiB</td><td>less than 1 ms</td><td>8 million</td></tr>
+<tr><td>types</td><td>50 KiB</td><td>1 ms</td><td>24 million</td></tr>
+<tr><td>pricing</td><td>49 KiB</td><td>3 ms</td><td>67 million</td></tr>
+<tr><td>functions</td><td>37 KiB</td><td>6 ms</td><td>107 million</td></tr>
+<tr><td>values</td><td>45 KiB</td><td>6 ms</td><td>113 million</td></tr>
+<tr><td>Liquidity Coverage Ratio</td><td>3.4 MiB</td><td>147 ms</td><td>3,210 million</td></tr>
+</tbody>
+</table>
 
 <h3 id="pkg-1">PKG-1. Packages and dependencies</h3>
 <pre><code>bindings/blood/
@@ -541,6 +567,20 @@ build job selects the Rust or the Blood tools. The bundle, attestation and publi
 they are, and so do the checks for the Rust extensions.</p>
 <p>This change proves the path with a dry run (<code>publish: false</code>). It creates no
 tag.</p>
+<p>Task group 7 added these rules. They were decided by agents, pending Damian review:</p>
+<ul>
+<li>The scripts also refuse an extension id that is in both lists, because the names of the release files
+use it.</li>
+<li>The script prints <code>language</code>, <code>rust</code> or <code>blood</code>. It is also the name
+of the mise environment, and the build and test jobs select their steps with it. There is no new job.</li>
+<li>The build job builds the Blood module one time. The test job runs the package tests, the Node test and
+<code>blood:lcr</code> on that file. The stage job reads its claims in Wasmtime and compares them with
+<code>claims/expected.json</code>.</li>
+<li>Pull request runs build bundles only for the Rust extensions, as before. For Blood, the script tests
+and the Node test check the list, the version and the claims.</li>
+<li><code>qualify:moonbit</code> gets <code>--model</code>, because the generator refuses one of its
+fixtures. It also sends an envelope for each IR version that the module claims.</li>
+</ul>
 
 <h2 id="risks">Risks and trade-offs</h2>
 <table>

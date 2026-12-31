@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description="Build the module of the Blood extension"
+. "$(dirname "$0")/_env.sh"
+. "$(dirname "$0")/_wasm.sh"
+. "$(dirname "$0")/_extension.sh"
+build_extension
