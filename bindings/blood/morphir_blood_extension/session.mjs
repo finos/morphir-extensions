@@ -121,7 +121,7 @@ for (const levels of [1001, 9000]) {
 const tooDeep = JSON.parse(plugin.send(nested(20000)));
 assert.equal(tooDeep.error.code, -32700);
 
-for (const sample of ["customer", "types"]) {
+for (const sample of ["customer", "types", "values"]) {
   const ir = JSON.parse(readFileSync(new URL(`../samples/${sample}/model.json`, import.meta.url), "utf8"));
   const first = plugin.request(5, "morphir.backend.generate", { ir, target, options }).result;
   assert.equal(first.success, true, JSON.stringify(first.diagnostics));

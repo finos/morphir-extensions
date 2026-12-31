@@ -1,7 +1,7 @@
 /// Blood types for Morphir types.
 namespace morphir_blood_gen
 
-priv const SDK: str = "morphir/SDK"
+const SDK: str = "morphir/SDK"
 priv const MAX_NESTING: u64 = 32
 
 /// A custom type of the Library.
@@ -18,8 +18,8 @@ struct Scope {
     hidden: Vec<str>
 }
 
-/// A type definition. `pub` or `priv` comes between the two texts, when all uses are known.
-struct TypeCode {
+/// A type or a function. `pub` or `priv` comes between the two texts, when all uses are known.
+struct ItemCode {
     path: str
     is_private: bool
     before: str
@@ -100,7 +100,7 @@ priv fn Generator.add_record(mut g: Generator, params: Vec<morphir_ir.Name>, fie
 }
 
 /// Records a problem in one part of a definition.
-priv fn Generator.unsupported(mut g: Generator, definition: str, part: str, why: Unsupported) {
+fn Generator.unsupported(mut g: Generator, definition: str, part: str, why: Unsupported) {
     g.problem(why.code, definition, "has a problem in $part: ${why.reason}")
 }
 
@@ -113,7 +113,7 @@ fn Generator.type_text(mut g: Generator, tpe: morphir_ir.v4.Type, scope: Scope) 
 }
 
 /// Refuses a type with more levels than Blood 0.0.27 accepts.
-priv fn check_nesting(text: str) fails { Unsupported } {
+fn check_nesting(text: str) fails { Unsupported } {
     let level: u64 = 0
     for i in 0..text.len() {
         let b = text.byte(i)
@@ -124,7 +124,7 @@ priv fn check_nesting(text: str) fails { Unsupported } {
 }
 
 /// The Blood type for a type without aliases.
-priv fn Generator.full_type_text(mut g: Generator, tpe: morphir_ir.v4.Type, scope: Scope) -> str fails { Unsupported } {
+fn Generator.full_type_text(mut g: Generator, tpe: morphir_ir.v4.Type, scope: Scope) -> str fails { Unsupported } {
     match tpe.node {
         .Variable { name } => type_name(name),
         .Unit => "()",
@@ -155,7 +155,7 @@ priv fn Generator.applied(mut g: Generator, path: str, args: Vec<morphir_ir.v4.T
 }
 
 /// A private type that another namespace uses cannot be `priv` in Blood.
-priv fn Generator.use_type(mut g: Generator, path: str, home: str, scope: Scope) {
+fn Generator.use_type(mut g: Generator, path: str, home: str, scope: Scope) {
     if home != scope.namespace_name { let _ = g.used_outside.insert(path.clone()) }
 }
 
@@ -204,13 +204,13 @@ priv fn check_arguments(key: str, found: u64, needed: u64) fails { Unsupported }
 }
 
 /// The name of a Blood type at this place. A type of the model can have the same name.
-priv fn Scope.blood_type(s: Scope, name: str) -> str {
+fn Scope.blood_type(s: Scope, name: str) -> str {
     for other in s.hidden { if other == name { return "std.$name" } }
     name.clone()
 }
 
 /// The code of one type definition, or `None` when it needs none or has a problem.
-fn Generator.type_definition(mut g: Generator, entry: morphir_ir.v4.DefinitionEntry<morphir_ir.v4.TypeDefinition>, origin: Origin) -> Option<TypeCode> {
+fn Generator.type_definition(mut g: Generator, entry: morphir_ir.v4.DefinitionEntry<morphir_ir.v4.TypeDefinition>, origin: Origin) -> Option<ItemCode> {
     match entry.value {
         .Alias { params, tpe } => match tpe.node {
             .Record { fields } => g.record_code(entry.doc, params, fields, origin),
@@ -248,7 +248,7 @@ priv fn Generator.check_signature(mut g: Generator, tpe: morphir_ir.v4.Type, sco
 }
 
 /// The scope of a definition with type parameters.
-priv fn Generator.with_params(mut g: Generator, params: Vec<morphir_ir.Name>, origin: Origin) -> Scope {
+fn Generator.with_params(mut g: Generator, params: Vec<morphir_ir.Name>, origin: Origin) -> Scope {
     let names: Vec<(str, str)> = []
     let scope = Scope { namespace_name: origin.scope.namespace_name.clone(), hidden: origin.scope.hidden.clone() }
     for param in params {
@@ -268,21 +268,21 @@ priv fn params_text(params: Vec<morphir_ir.Name>) -> str {
 
 priv fn derive_text(scope: Scope) -> str { "@derive(${scope.blood_type("Eq")}, ${scope.blood_type("Show")})\n" }
 
-priv fn doc_text(doc: Option<str>) -> str {
+fn doc_text(doc: Option<str>) -> str {
     let out: str = ""
     if doc is .Some(text) { push_doc(mut out, text, "") }
     out
 }
 
 @inline(never)
-priv fn Generator.record_code(mut g: Generator, doc: Option<str>, params: Vec<morphir_ir.Name>, fields: Vec<morphir_ir.v4.NamedType>, origin: Origin) -> Option<TypeCode> {
+priv fn Generator.record_code(mut g: Generator, doc: Option<str>, params: Vec<morphir_ir.Name>, fields: Vec<morphir_ir.v4.NamedType>, origin: Origin) -> Option<ItemCode> {
     let index = g.records.index_of(origin.definition) ?? return .None
     if g.records.find(g.records.all[index].fields) is .Some(found) && found.index != index {
         let other = g.records.all[found.index].path.clone()
         if !origin.is_private { let _ = g.used_outside.insert(other.clone()) }
         g.use_type(other, g.records.all[found.index].namespace_name.clone(), origin.scope)
         let name = last_part(origin.path)
-        return .Some(TypeCode { path: "", is_private: false, before: "// `$name` has the same fields as `$other` and uses that struct.\n", derive: "", after: "" })
+        return .Some(ItemCode { path: "", is_private: false, before: "// `$name` has the same fields as `$other` and uses that struct.\n", derive: "", after: "" })
     }
     let scope = g.with_params(params, origin)
     let names: Vec<(str, str)> = []
@@ -298,11 +298,11 @@ priv fn Generator.record_code(mut g: Generator, doc: Option<str>, params: Vec<mo
     }
     out.push("}\n")
     g.check_names(origin.definition, "fields", names)
-    .Some(TypeCode { path: origin.path.clone(), is_private: origin.is_private, before: doc_text(doc), derive: derive_text(scope), after: out })
+    .Some(ItemCode { path: origin.path.clone(), is_private: origin.is_private, before: doc_text(doc), derive: derive_text(scope), after: out })
 }
 
 @inline(never)
-priv fn Generator.enum_code(mut g: Generator, doc: Option<str>, params: Vec<morphir_ir.Name>, access: morphir_ir.Access, constructors: Vec<morphir_ir.v4.Constructor>, origin: Origin) -> Option<TypeCode> {
+priv fn Generator.enum_code(mut g: Generator, doc: Option<str>, params: Vec<morphir_ir.Name>, access: morphir_ir.Access, constructors: Vec<morphir_ir.v4.Constructor>, origin: Origin) -> Option<ItemCode> {
     if constructors.is_empty() {
         g.problem("unsupported_type", origin.definition, "has no constructors")
         return .None
@@ -327,7 +327,7 @@ priv fn Generator.enum_code(mut g: Generator, doc: Option<str>, params: Vec<morp
     g.check_names(origin.definition, "constructors", names)
     let before = doc_text(doc)
     if access == .Private { before.push("// The constructors are private in Morphir.\n") }
-    .Some(TypeCode { path: origin.path.clone(), is_private: origin.is_private, before, derive: derive_text(scope), after: out })
+    .Some(ItemCode { path: origin.path.clone(), is_private: origin.is_private, before, derive: derive_text(scope), after: out })
 }
 
 /// The Blood type for an argument of a constructor.
@@ -339,7 +339,7 @@ priv fn Generator.argument_text(mut g: Generator, tpe: morphir_ir.v4.Type, defin
     text
 }
 
-priv fn last_part(path: str) -> str {
+fn last_part(path: str) -> str {
     let out: str = ""
     for part in path.split(".") { out = part.clone() }
     out

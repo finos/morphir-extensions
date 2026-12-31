@@ -1,7 +1,7 @@
 namespace morphir_blood_gen
 
 /// The output for a package `acme/orders` with the modules in `modules`, a part of the JSON.
-priv fn generate_modules(modules: str) -> Outcome {
+fn generate_modules(modules: str) -> Outcome {
     from_json("{\"formatVersion\":4,\"distribution\":{\"Library\":{\"packageName\":\"acme/orders\",\"dependencies\":{},\"def\":{\"modules\":{$modules}}}}}")
 }
 
@@ -10,22 +10,22 @@ priv fn module_json(name: str, types: str) -> str { "\"$name\":{\"Public\":{\"ty
 /// The output for one module `m` with the types in `types`.
 priv fn generate_types(types: str) -> Outcome { generate_modules(module_json("m", types)) }
 
-priv fn alias_json(name: str, params: str, target: str) -> str {
+fn alias_json(name: str, params: str, target: str) -> str {
     "\"$name\":{\"Public\":{\"TypeAliasDefinition\":{\"typeParams\":[$params],\"typeExp\":$target}}}"
 }
 
-priv fn custom_json(name: str, params: str, constructors: str) -> str {
+fn custom_json(name: str, params: str, constructors: str) -> str {
     "\"$name\":{\"Public\":{\"CustomTypeDefinition\":{\"typeParams\":[$params],\"access\":\"Public\",\"constructors\":{$constructors}}}}"
 }
 
-priv fn record_json(fields: str) -> str { "{\"Record\":{\"fields\":{$fields}}}" }
+fn record_json(fields: str) -> str { "{\"Record\":{\"fields\":{$fields}}}" }
 
 const INT: str = "\"morphir/SDK:basics#int\""
 const INT_LIST: str = "{\"Reference\":{\"fqname\":\"morphir/SDK:list#list\",\"args\":[\"morphir/SDK:basics#int\"]}}"
 const FUNCTION: str = "{\"Function\":{\"parameterType\":\"morphir/SDK:basics#int\",\"returnType\":\"morphir/SDK:basics#int\"}}"
 
 /// The code and the message of each diagnostic, without the name of the package.
-priv fn problems(outcome: Outcome) -> str {
+fn problems(outcome: Outcome) -> str {
     let lines: Vec<str> = []
     for d in outcome.diagnostics { lines.push("${d.code}: ${d.message.replace("acme/orders:", "")}") }
     std.text.join(lines, "\n")

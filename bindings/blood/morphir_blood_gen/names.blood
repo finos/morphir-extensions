@@ -51,18 +51,22 @@ fn type_name(name: morphir_ir.Name) -> str {
 /// The name of the package: `acme/due-date` gives `acme_due_date`.
 fn package_name(package: morphir_ir.Path) -> str {
     let text = snake(package.text())
-    if is_device(text) { "${text}_" } else { text }
+    if is_device(text) || text == "tests" { "${text}_" } else { text }
 }
+
+/// The first segment of each namespace of the package.
+fn root_name(package: morphir_ir.Path) -> str { raw(package_name(package)) }
 
 /// The namespace of a module: `rules/due-date` in the package `acme` gives `acme.rules.due_date`.
 fn namespace_name(package: morphir_ir.Path, module: morphir_ir.Path) -> str {
-    let out = raw(package_name(package))
+    let out = root_name(package)
     for name in module.names() { out.push(".${value_name(name)}") }
     out
 }
 
 /// The file of a module. The namespace is in the file, so the name of the file can be different: a
-/// module `package` must not replace `package.blood`, and Blood treats `*_tests.blood` as tests.
+/// module `package` must not replace `package.blood`, and Blood does not give a file of tests to
+/// another package.
 /// No other module can give a name with `_` at the end.
 fn file_path(package: morphir_ir.Path, module: morphir_ir.Path) -> str {
     let out = package_name(package)
@@ -71,13 +75,23 @@ fn file_path(package: morphir_ir.Path, module: morphir_ir.Path) -> str {
         let part = snake(names[i].text())
         let last = i + 1 == names.len()
         out.push("/$part")
-        if is_device(part) || (last && (part == "package" || part == "tests" || part.ends_with("_tests"))) { out.push("_") }
+        if is_device(part) || part == "tests" || (last && (part == "package" || is_test_file(part))) { out.push("_") }
     }
     out.push(".blood")
     out
 }
 
+/// True when Blood reads `<part>.blood` as a file of tests.
+priv fn is_test_file(part: str) -> bool { part.ends_with("_tests") || part.ends_with("_test") || part.ends_with("_spec") }
+
 priv fn is_device(part: str) -> bool {
     if one_of(DEVICES, part) { return true }
     part.len() == 4 && (part.starts_with("com") || part.starts_with("lpt")) && std.text.is_ascii_digit(part.byte(3))
+}
+
+/// A name for a local that cannot have its usual name. It ends with `_`, and no Morphir name gives
+/// such a name.
+fn extra_name(base: str, count: u64) -> str {
+    let text = snake(base)
+    if count == 1 { "${text}_" } else { "${text}_${count}_" }
 }

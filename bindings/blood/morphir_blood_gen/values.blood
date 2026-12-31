@@ -1,0 +1,531 @@
+/// The second step for a value: Blood code for the tree of `lower.blood`.
+///
+/// `is_known` says that Blood knows the exact type at a place, for example from a declared type.
+/// Without it a number, an empty list and `None` must have their type in the code.
+namespace morphir_blood_gen
+
+/// Blood 0.0.27 refuses an expression with more than 128 levels. It also refuses 512 steps, where a
+/// level has up to 5 steps, and a `let`, an `else if` or an operand of `&&` has one.
+priv const MAX_DEPTH: u64 = 90
+priv const MAX_STEPS_IN_DEPTH: u64 = 480
+
+/// Statements and a result, or only a result.
+struct Lines {
+    text: str
+    is_single: bool
+}
+
+/// The code of a function or a value, or `None` when it has a problem.
+fn Generator.value_definition(mut g: Generator, entry: morphir_ir.v4.DefinitionEntry<morphir_ir.v4.ValueDefinition>, origin: Origin) -> Option<ItemCode> {
+    let value = match entry.value.body {
+        .Expression { body, .. } => body
+        .Native { .. } => return g.refuse_value(origin.definition, "is a native function, which has no Morphir expression")
+        .External { .. } => return g.refuse_value(origin.definition, "is an external function, which has no Morphir expression")
+        .Incomplete { .. } => return g.refuse_value(origin.definition, "is not complete")
+    }
+    let callee = g.callees.functions.get_cloned(origin.definition) ?? return .None
+    let scope = g.with_params(callee.type_params, origin)
+    let b = Body.new(root_name(g.package), callee.type_params)
+    for i in 0..callee.inputs.len() {
+        let name = entry.value.inputs[i].name.clone()
+        for other in 0..i {
+            if entry.value.inputs[other].name == name { b.problem("name_collision", "has two parameters with the name `${name.text()}`") }
+        }
+        let tpe = b.terms.add_type(callee.inputs[i], Map.new())
+        let _ = b.bind(name, tpe)
+    }
+    let result = g.lower(mut b, value)
+    let output = b.terms.add_type(callee.output, Map.new())
+    b.expect(b.expressions[result].tpe, output, "its result")
+    b.finish()
+    b.check_numbers()
+    for problem in b.problems { g.problem(problem.code, origin.definition, problem.message) }
+    if !b.problems.is_empty() { return .None }
+    let after = g.function_text(mut b, callee, result, origin, scope) catch { e => {
+        g.unsupported(origin.definition, "its code", e)
+        return .None
+    } }
+    .Some(ItemCode { path: origin.path.clone(), is_private: origin.is_private, before: doc_text(entry.doc), derive: "", after })
+}
+
+priv fn Generator.refuse_value(mut g: Generator, definition: str, message: str) -> Option<ItemCode> {
+    g.problem("unsupported_value", definition, message)
+    .None
+}
+
+/// Reports the number literals that their Blood type cannot have.
+priv fn Body.check_numbers(mut b: Body) {
+    let found: Vec<(u64, morphir_ir.Integer)> = []
+    for e in b.expressions { if e.node is .Literal { literal } && literal is .Integer { value } { found.push((e.tpe, value.clone())) } }
+    for p in b.patterns { if p.node is .Literal { literal } && literal is .Integer { value } { found.push((p.tpe, value.clone())) } }
+    for item in found {
+        let digits = item.1.text()
+        if b.terms.is_named(item.0, "morphir/SDK:basics#float") {
+            let number: Option<f64> = try std.num.parse_f64(digits)
+            if number is .Some(n) && n.is_finite() { continue }
+            b.problem("number_out_of_range", "has the number $digits, which is too large for `f64`")
+        } else if item.1.to_i64() is .None {
+            b.problem("number_out_of_range", "has the number $digits, which is outside the range of `i64`")
+        }
+    }
+}
+
+priv fn Generator.function_text(mut g: Generator, mut b: Body, callee: Callee, result: u64, origin: Origin, scope: Scope) -> str fails { Unsupported } {
+    let params: Vec<str> = []
+    for i in 0..callee.inputs.len() {
+        let tpe = g.full_type_text(callee.inputs[i], scope) catch { e => {
+            fail Unsupported { code: e.code.clone(), reason: "the parameter `${b.locals[i].name.text()}`: ${e.reason}" }
+        } }
+        check_nesting(tpe)?
+        params.push("${b.locals[i].text}: $tpe")
+    }
+    let output = g.full_type_text(callee.output, scope) catch { e => fail Unsupported { code: e.code.clone(), reason: "its result: ${e.reason}" } }
+    check_nesting(output)?
+    let lines = g.lines(mut b, result, true, scope)?
+    let name = "${last_part(origin.path)}${bounds_text(callee.type_params)}"
+    "fn ${bracketed("$name(", params, ") -> $output {")}\n    ${indented(lines.text)}\n}\n"
+}
+
+/// The type parameters of a function with the traits that generated code can need.
+priv fn bounds_text(params: Vec<morphir_ir.Name>) -> str {
+    if params.is_empty() { return "" }
+    let out: Vec<str> = []
+    for param in params {
+        let class = class_of(param)
+        let text = "${type_name(param)}: std.Eq + std.Clone + std.Storable"
+        if class.is_number { text.push(" + morphir_sdk.basics.Number") }
+        if class.is_number || class.is_comparable { text.push(" + std.Ord") }
+        if class.is_appendable { text.push(" + morphir_sdk.basics.Appendable") }
+        out.push(text)
+    }
+    "<${std.text.join(out, ", ")}>"
+}
+
+/// The Blood type of a term.
+priv fn Generator.term_text(mut g: Generator, mut b: Body, term: u64, scope: Scope) -> str fails { Unsupported } {
+    let tpe = b.terms.type_of(term)
+    if b.terms.is_too_large() { fail unsupported("the types of its values have too many parts") }
+    let text = g.full_type_text(tpe, scope)?
+    check_nesting(text)?
+    text
+}
+
+/// A `let` for a local, without the end of the line.
+fn Generator.let_text(mut g: Generator, mut b: Body, local: u64, value: str, scope: Scope) -> str fails { Unsupported } {
+    "let ${b.locals[local].text}: ${g.term_text(mut b, b.locals[local].tpe, scope)?} = $value"
+}
+
+// Statements ----------------------------------------------------------------------------------
+
+/// The code for a new value, with a statement for each `let` at its start.
+priv fn Generator.lines(mut g: Generator, mut b: Body, expression: u64, is_known: bool, scope: Scope) -> Lines fails { Unsupported } {
+    let out: str = ""
+    let at = expression
+    let chain = b.chain
+    while true {
+        let next = b.expressions[at].node.clone()
+        if next is .Let { local, value, body } {
+            let code = g.owned(mut b, value, true, scope)?
+            out.push(g.let_text(mut b, local, code.text, scope)?)
+            at = body
+        } else if next is .Match { value, cases } && cases.len() == 1 && b.is_plain(cases[0].pattern) {
+            let code = g.owned(mut b, value, true, scope)?
+            let later: Vec<Later> = []
+            let pattern = g.pattern_code(mut b, cases[0].pattern, mut later)
+            out.push("let ${pattern.text}: ${g.term_text(mut b, b.expressions[value].tpe, scope)?} = ${code.text}")
+            at = cases[0].body
+        } else {
+            break
+        }
+        out.push("\n")
+        b.follow()?
+    }
+    let code = g.owned(mut b, at, is_known, scope)?
+    let is_single = b.chain == chain
+    b.chain = chain
+    out.push(code.text)
+    Lines { text: out, is_single }
+}
+
+/// True for a name or a tuple of names, which can be on the left side of a Blood `let`.
+priv fn Body.is_plain(b: Body, pattern: u64) -> bool {
+    match b.patterns[pattern].node {
+        .Any => true
+        .Name { pattern: inner, .. } => b.is_idle(inner)
+        .Tuple { elements } => {
+            for element in elements { if !b.is_plain(element) { return false } }
+            true
+        }
+        .Constructor { .. } | .EmptyList | .HeadTail { .. } | .Literal { .. } | .Unit => false
+    }
+}
+
+priv fn Body.enter(mut b: Body) fails { Unsupported } {
+    b.depth += 1
+    b.check_size()?
+}
+
+/// Counts a step after another one.
+priv fn Body.follow(mut b: Body) fails { Unsupported } {
+    b.chain += 1
+    b.check_size()?
+}
+
+priv fn Body.check_size(b: Body) fails { Unsupported } {
+    if b.depth > MAX_DEPTH || b.depth * 5 + b.chain > MAX_STEPS_IN_DEPTH {
+        fail Unsupported { code: "unsupported_value", reason: "the expression has too many levels for Blood $TOOLCHAIN; divide the definition" }
+    }
+}
+
+/// The lines between two braces.
+priv fn Lines.block(l: Lines) -> str { "{\n    ${indented(l.text)}\n}" }
+
+/// The lines as the result of a case.
+priv fn Lines.arm(l: Lines) -> str { if l.is_single { l.text.clone() } else { l.block() } }
+
+// Expressions ---------------------------------------------------------------------------------
+
+/// The code for a value that gets a new owner: a copy when the value exists already.
+priv fn Generator.owned(mut g: Generator, mut b: Body, expression: u64, is_known: bool, scope: Scope) -> Code fails { Unsupported } {
+    let code = g.code(mut b, expression, is_known, scope)?
+    if !code.is_place { return code }
+    if code.is_boxed { return atom("${code.text}.get()") }
+    if b.terms.copies_itself(b.expressions[expression].tpe) { return code }
+    atom("${code.text}.clone()")
+}
+
+/// The code for a value that is only read.
+priv fn Generator.borrowed(mut g: Generator, mut b: Body, expression: u64, is_known: bool, scope: Scope) -> Code fails { Unsupported } {
+    let code = g.code(mut b, expression, is_known, scope)?
+    if code.is_boxed { atom(code.read()) } else { code }
+}
+
+priv fn Generator.code(mut g: Generator, mut b: Body, expression: u64, is_known: bool, scope: Scope) -> Code fails { Unsupported } {
+    b.enter()?
+    let tpe = b.expressions[expression].tpe
+    let out = match b.expressions[expression].node.clone() {
+        .Literal { literal } => g.literal_code(mut b, literal, tpe, is_known, scope)?
+        .Local { local } => Code { text: b.locals[local].text.clone(), level: ATOM, is_place: true, is_boxed: b.locals[local].is_boxed }
+        .Call { key, types, args } => g.call_code(mut b, CallParts { key, types, args, tpe }, is_known, scope)?
+        .Construct { key, args } => g.construct_code(mut b, key, args, tpe, is_known, scope)?
+        .Tuple { elements } => {
+            let items: Vec<str> = []
+            for element in elements { items.push(g.owned(mut b, element, is_known, scope)?.item()) }
+            atom(bracketed("(", items, ")"))
+        }
+        .List { items: values } => g.list_code(mut b, values, tpe, is_known, scope)?
+        .Record { fields } => atom(bracketed("${g.term_text(mut b, tpe, scope)?} { ", g.field_texts(mut b, fields, scope)?, " }"))
+        .Update { target, fields } => {
+            let items = g.field_texts(mut b, fields, scope)?
+            items.push("..${g.owned(mut b, target, false, scope)?.at_least(ATOM)}")
+            atom(bracketed("${g.term_text(mut b, tpe, scope)?} { ", items, " }"))
+        }
+        .Field { target, name } => {
+            let record = g.borrowed(mut b, target, false, scope)?
+            Code { text: "${record.at_least(ATOM)}.${value_name(name)}", level: ATOM, is_place: true }
+        }
+        .Let { .. } => Code { text: g.lines(mut b, expression, is_known, scope)?.block(), level: BLOCK }
+        .If { .. } => g.if_code(mut b, expression, is_known, scope)?
+        .Match { value, cases } => {
+            if cases.len() == 1 && b.is_plain(cases[0].pattern) {
+                Code { text: g.lines(mut b, expression, is_known, scope)?.block(), level: BLOCK }
+            } else {
+                g.match_code(mut b, value, cases, tpe, is_known, scope)?
+            }
+        }
+        .Unit => atom("()")
+        // The generator does not write a definition with a problem.
+        .Missing => atom("()")
+    }
+    b.depth -= 1
+    out
+}
+
+priv fn Generator.field_texts(mut g: Generator, mut b: Body, fields: Vec<FieldValue>, scope: Scope) -> Vec<str> fails { Unsupported } {
+    let out: Vec<str> = []
+    for field in fields { out.push("${value_name(field.name)}: ${g.owned(mut b, field.value, true, scope)?.item()}") }
+    out
+}
+
+/// The code for a literal. Without a known type a number has its type as a suffix.
+fn Generator.literal_code(mut g: Generator, mut b: Body, literal: morphir_ir.v4.Literal, tpe: u64, is_known: bool, scope: Scope) -> Code fails { Unsupported } {
+    match literal {
+        .Bool { value } => atom("$value")
+        .Text { value } => atom(quoted(value))
+        .Char { value } => atom("morphir_sdk.char.Char.Scalar(std.text.Char(${quoted_char(value)}))")
+        .Float { value } => number_code("$value", "f64", is_known)
+        .Integer { value } => {
+            if b.terms.is_named(tpe, "morphir/SDK:basics#float") { return number_code("${value.text()}.0", "f64", is_known) }
+            if b.terms.is_named(tpe, "morphir/SDK:basics#int") || b.terms.get(tpe) is .Open { .. } { return number_code(value.text(), "i64", is_known) }
+            atom("morphir_sdk.basics.Number.of_int<${g.term_text(mut b, tpe, scope)?}>(${value.text()})")
+        }
+        // The first step refuses them.
+        .Decimal { .. } | .Document { .. } => atom("()")
+    }
+}
+
+priv fn number_code(digits: str, suffix: str, is_known: bool) -> Code {
+    Code { text: if is_known { digits.clone() } else { "$digits$suffix" }, level: if digits.starts_with("-") { UNARY } else { ATOM } }
+}
+
+priv fn Generator.list_code(mut g: Generator, mut b: Body, values: Vec<u64>, tpe: u64, is_known: bool, scope: Scope) -> Code fails { Unsupported } {
+    if values.is_empty() { return atom(if is_known { "[]" } else { "${g.term_text(mut b, tpe, scope)?}.new()" }) }
+    let items: Vec<str> = []
+    for value in values {
+        // The first number shows the type of the others.
+        let is_next_number = !items.is_empty() && b.is_number(value)
+        items.push(g.owned(mut b, value, is_known || is_next_number, scope)?.item())
+    }
+    let text = bracketed("[", items, "]")
+    atom(if is_known { text } else { "$text.to_vec()" })
+}
+
+@inline(never)
+priv fn Generator.construct_code(mut g: Generator, mut b: Body, key: str, args: Vec<u64>, tpe: u64, is_known: bool, scope: Scope) -> Code fails { Unsupported } {
+    let constructor = g.callees.constructors.get_cloned(key) ?? return atom("()")
+    let .Variant { name, boxed, .. } = constructor.form else { return atom("()") }
+    let owner: str = if is_known && !constructor.params.is_empty() { "" } else { g.term_text(mut b, tpe, scope)? }
+    if args.is_empty() { return atom("$owner.$name") }
+    let items: Vec<str> = []
+    for i in 0..args.len() {
+        let code = g.owned(mut b, args[i], !boxed[i], scope)?
+        items.push(if boxed[i] { "${scope.blood_type("Box")}.new(${code.item()})" } else { code.item() })
+    }
+    atom(bracketed("$owner.$name(", items, ")"))
+}
+
+/// An `if` with each `else if` after it.
+@inline(never)
+priv fn Generator.if_code(mut g: Generator, mut b: Body, expression: u64, is_known: bool, scope: Scope) -> Code fails { Unsupported } {
+    let out: str = ""
+    let at = expression
+    let chain = b.chain
+    while true {
+        let .If { condition, then_branch, else_branch } = b.expressions[at].node.clone() else { break }
+        let head = g.code(mut b, condition, true, scope)?.header()
+        let first = g.lines(mut b, then_branch, is_known, scope)?
+        at = else_branch
+        if out.is_empty() && !(b.expressions[at].node is .If { .. }) {
+            let second = g.lines(mut b, at, is_known, scope)?
+            let line = "if $head { ${first.text} } else { ${second.text} }"
+            if first.is_single && second.is_single && fits(line) { return Code { text: line, level: BLOCK } }
+            return Code { text: "if $head ${first.block()} else ${second.block()}", level: BLOCK }
+        }
+        out.push("if $head ${first.block()} else ")
+        b.follow()?
+    }
+    out.push(g.lines(mut b, at, is_known, scope)?.block())
+    b.chain = chain
+    Code { text: out, level: BLOCK }
+}
+
+/// The code for the value of a match. A match only reads its value, so a tuple needs no copies.
+priv fn Generator.source_code(mut g: Generator, mut b: Body, value: u64, scope: Scope) -> Code fails { Unsupported } {
+    if b.expressions[value].node.clone() is .Tuple { elements } {
+        let items: Vec<str> = []
+        for element in elements {
+            let code = g.source_code(mut b, element, scope)?
+            items.push(if code.is_boxed { "${code.text}.get()" } else { code.item() })
+        }
+        return atom(bracketed("(", items, ")"))
+    }
+    g.code(mut b, value, false, scope)?
+}
+
+@inline(never)
+priv fn Generator.match_code(mut g: Generator, mut b: Body, value: u64, cases: Vec<MatchCase>, tpe: u64, is_known: bool, scope: Scope) -> Code fails { Unsupported } {
+    let source = g.source_code(mut b, value, scope)?
+    if source.is_boxed {
+        // Blood has no tuple pattern for the view of a tuple.
+        let is_tuple = b.terms.get(b.expressions[value].tpe) is .Tuple { .. }
+        source = atom(if is_tuple { "${source.text}.get()" } else { source.read() })
+    }
+    let out: str = "match ${source.header()} {"
+    let stop: str = if is_known { "morphir_sdk.basics.stop(\"no case fits\")" } else { "morphir_sdk.basics.stop<${g.term_text(mut b, tpe, scope)?}>(\"no case fits\")" }
+    let coverage = Coverage.new()
+    for case in cases {
+        let later: Vec<Later> = []
+        let parts = b.parts
+        let pattern = g.pattern_code(mut b, case.pattern, mut later)
+        // Blood refuses a case that no value can reach.
+        if !coverage.lacks(pattern.form)? { continue }
+        let conditions: Vec<str> = []
+        let steps: Vec<Step> = []
+        for part in later {
+            g.conditions(mut b, part.place, part.pattern, scope, mut conditions)?
+            g.steps(mut b, part.place, part.pattern, scope, mut steps)?
+        }
+        let lines = with_steps(steps, g.lines(mut b, case.body, is_known, scope)?, stop)
+        b.parts = parts
+        if conditions.is_empty() { coverage.rows.push([pattern.form.clone()]) }
+        let guard: str = if conditions.is_empty() { "" } else { " if ${indented(chained(links_with(conditions, "&&")))}" }
+        out.push("\n    ${pattern.text}$guard => ${indented(lines.arm())}")
+    }
+    if coverage.lacks(.Any)? { out.push("\n    _ => $stop") }
+    out.push("\n}")
+    Code { text: out, level: BLOCK }
+}
+
+/// Puts the steps before the result of a case.
+priv fn with_steps(steps: Vec<Step>, lines: Lines, stop: str) -> Lines {
+    let out = Lines { text: lines.text.clone(), is_single: lines.is_single }
+    for i in 0..steps.len() {
+        match steps[steps.len() - 1 - i] {
+            .Let { text } => { out = Lines { text: "$text\n${out.text}", is_single: false } }
+            .Match { place, pattern, is_complete } => {
+                let rest: str = if is_complete { "" } else { "\n    _ => $stop" }
+                out = Lines { text: "match $place {\n    $pattern => ${indented(out.arm())}$rest\n}", is_single: true }
+            }
+        }
+    }
+    out
+}
+
+// Calls ---------------------------------------------------------------------------------------
+
+struct CallParts {
+    key: str
+    types: Vec<u64>
+    args: Vec<u64>
+    tpe: u64
+}
+
+struct Operator {
+    symbol: str
+    level: u64
+}
+
+/// The Blood operator for an SDK function.
+priv fn operator(key: str) -> Option<Operator> {
+    if !key.starts_with("morphir/SDK:basics#") { return .None }
+    let found: (str, u64) = match key[19..] {
+        "or" => ("||", OR)
+        "and" => ("&&", AND)
+        "equal" => ("==", COMPARE)
+        "not-equal" | "xor" => ("!=", COMPARE)
+        "less-than" => ("<", COMPARE)
+        "less-than-or-equal" => ("<=", COMPARE)
+        "greater-than" => (">", COMPARE)
+        "greater-than-or-equal" => (">=", COMPARE)
+        "add" => ("+", SUM)
+        "subtract" => ("-", SUM)
+        "multiply" => ("*", PRODUCT)
+        "divide" => ("/", PRODUCT)
+        _ => return .None
+    }
+    .Some(Operator { symbol: found.0.clone(), level: found.1 })
+}
+
+@inline(never)
+priv fn Generator.call_code(mut g: Generator, mut b: Body, call: CallParts, is_known: bool, scope: Scope) -> Code fails { Unsupported } {
+    // The trait `Number` of `morphir_sdk` has functions in place of operators.
+    let is_generic = b.terms.get(call.tpe) is .Parameter { .. }
+    if operator(call.key) is .Some(found) && !is_generic { return g.operator_code(mut b, call, found, is_known, scope)? }
+    if call.key == "morphir/SDK:basics#not" {
+        return Code { text: "!${g.code(mut b, call.args[0], true, scope)?.at_least(ATOM)}", level: UNARY }
+    }
+    if call.key == "morphir/SDK:basics#negate" && !is_generic {
+        return Code { text: "-${g.code(mut b, call.args[0], is_known, scope)?.at_least(ATOM)}", level: UNARY }
+    }
+    if call.key == "morphir/SDK:basics#to-float" {
+        return atom("${g.code(mut b, call.args[0], false, scope)?.at_least(ATOM)}.to_f64()")
+    }
+    let callee = g.callees.functions.get_cloned(call.key) ?? return atom("()")
+    if callee.home != "" { g.use_type(callee.path, callee.home, scope) }
+    let items: Vec<str> = []
+    let named: Vec<morphir_ir.Name> = []
+    for i in 0..call.args.len() {
+        let before = named.len()
+        add_variables(callee.inputs[i], mut named)
+        let has_variables = !is_closed_type(callee.inputs[i])
+        items.push(g.borrowed(mut b, call.args[i], !has_variables && named.len() == before, scope)?.item())
+    }
+    let types: Vec<str> = []
+    // Blood cannot find a type that only the result has.
+    if !is_known && named.len() < callee.type_params.len() { for term in call.types { types.push(g.term_text(mut b, term, scope)?) } }
+    let path = if types.is_empty() { callee.path.clone() } else { "${callee.path}<${std.text.join(types, ", ")}>" }
+    atom(bracketed("$path(", items, ")"))
+}
+
+/// True for a type without variables.
+priv fn is_closed_type(tpe: morphir_ir.v4.Type) -> bool {
+    let names: Vec<morphir_ir.Name> = []
+    add_variables(tpe, mut names)
+    names.is_empty()
+}
+
+@inline(never)
+priv fn Generator.operator_code(mut g: Generator, mut b: Body, call: CallParts, found: Operator, is_known: bool, scope: Scope) -> Code fails { Unsupported } {
+    if found.level == AND || found.level == OR {
+        // The order of the brackets does not change the result.
+        let parts: Vec<u64> = []
+        for arg in call.args { b.add_operands(arg, call.key, mut parts) }
+        let items: Vec<str> = []
+        for part in parts {
+            items.push(g.code(mut b, part, true, scope)?.at_least(found.level + 1))
+            b.follow()?
+        }
+        b.chain -= parts.len()
+        return Code { text: chained(links_with(items, found.symbol)), level: found.level }
+    }
+    if found.level == COMPARE {
+        // Comparisons have no order: `a == b == c` needs brackets.
+        let left = g.borrowed(mut b, call.args[0], b.is_left_known(call, false), scope)?
+        let right = g.borrowed(mut b, call.args[1], true, scope)?
+        let links: Vec<Link> = [Link { operator: "", text: left.at_least(SUM) }, Link { operator: found.symbol.clone(), text: right.at_least(SUM) }]
+        return Code { text: chained(links), level: COMPARE }
+    }
+    let links: Vec<Link> = []
+    let chain = b.chain
+    g.add_links(mut b, call, found, is_known, scope, mut links)?
+    b.chain = chain
+    Code { text: chained(links), level: found.level }
+}
+
+/// Blood reads types from left to right, but a number before an operator gets the type of the right
+/// side.
+priv fn Body.is_left_known(b: Body, call: CallParts, is_known: bool) -> bool {
+    is_known || (b.is_number(call.args[0]) && b.shows_type(call.args[1]))
+}
+
+priv fn Body.is_number(b: Body, expression: u64) -> bool {
+    b.expressions[expression].node is .Literal { literal } && (literal is .Integer { .. } || literal is .Float { .. })
+}
+
+/// Adds the parts of a sum or a product. `a - b + c` is `(a - b) + c`, so only the left side can be a
+/// part of the same chain.
+priv fn Generator.add_links(mut g: Generator, mut b: Body, call: CallParts, found: Operator, is_known: bool, scope: Scope, mut out: Vec<Link>) fails { Unsupported } {
+    let is_left_known = b.is_left_known(call, is_known)
+    let is_chain = false
+    if b.expressions[call.args[0]].node.clone() is .Call { key, types, args } && operator(key) is .Some(left) && left.level == found.level {
+        b.follow()?
+        g.add_links(mut b, CallParts { key, types, args, tpe: call.tpe }, left, is_left_known, scope, mut out)?
+        is_chain = true
+    }
+    if !is_chain { out.push(Link { operator: "", text: g.code(mut b, call.args[0], is_left_known, scope)?.at_least(found.level) }) }
+    out.push(Link { operator: found.symbol.clone(), text: g.code(mut b, call.args[1], true, scope)?.at_least(found.level + 1) })
+}
+
+priv fn links_with(items: Vec<str>, symbol: str) -> Vec<Link> {
+    let out: Vec<Link> = []
+    for item in items { out.push(Link { operator: if out.is_empty() { "" } else { symbol.clone() }, text: item.clone() }) }
+    out
+}
+
+/// Adds the operands of a chain of the same operator.
+priv fn Body.add_operands(b: Body, expression: u64, key: str, mut out: Vec<u64>) {
+    if b.expressions[expression].node is .Call { key: other, args, .. } && other == key {
+        for arg in args { b.add_operands(arg, key, mut out) }
+        return
+    }
+    out.push(expression)
+}
+
+/// True when Blood knows the type of the code without its place.
+priv fn Body.shows_type(b: Body, expression: u64) -> bool {
+    match b.expressions[expression].node {
+        .Local { .. } | .Field { .. } | .Update { .. } => true
+        .Call { key, args, .. } => operator(key) is .None && key != "morphir/SDK:basics#negate" || b.shows_type(args[0])
+        _ => false
+    }
+}

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Build the Blood extension, check its imports, run it in Node and check its output"
+#MISE description="Build the Blood extension, check its imports, run it in Node, and check and test its output"
 . "$(dirname "$0")/_env.sh"
 . "$(dirname "$0")/_wasm.sh"
 blood build morphir_blood_extension --target wasm32-unknown-unknown --emit cdylib \
@@ -12,4 +12,10 @@ for workspace in "$out"/generated/*; do
     cp -R "$workspace" "$workspace.before"
     (cd "$workspace" && blood pkg lock && blood check)
     diff -r -x package.lock -x .blood "$workspace.before" "$workspace"
+done
+# The tests of a sample call the generated functions. The folder has the name of the package.
+for tests in samples/*/tests; do
+    workspace="$out/generated/$(basename "$(dirname "$tests")")"
+    cp -R "$tests"/. "$workspace"
+    (cd "$workspace" && blood test)
 done

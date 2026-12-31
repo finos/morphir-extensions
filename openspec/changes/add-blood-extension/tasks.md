@@ -44,16 +44,16 @@ Bead `morphir-k4gf` (label `repo:morphir-extensions`).
 
 ## 4. Values
 
-- [ ] 4.1 Find the type of each value from attributes and declared types (TYP-2); verify with
+- [x] 4.1 Find the type of each value from declared types and attributes (TYP-2); verify with
   a version 4 model without type attributes, and the code `type_unknown`.
-- [ ] 4.2 Generate literals, operators, calls, records, fields, tuples, lists, `let`, `if` and
+- [x] 4.2 Generate literals, operators, calls, records, fields, tuples, lists, `let`, `if` and
   constructors, with the copies that ownership needs (OWN-1); verify with a sample whose
   functions the tests call, also the function of the `Point` and `Position` scenario and the
   constructors with a `Box`. A literal list or number as an argument of a generic function needs
   its type in Blood (`0i64`, or a `let` with a type).
-- [ ] 4.3 Generate matches without list patterns, then list patterns as guards (PAT-1); verify
+- [x] 4.3 Generate matches without list patterns, then list patterns as guards (PAT-1); verify
   with tests for each pattern kind, nested patterns and an empty list.
-- [ ] 4.4 Refuse native and external bodies, holes, integer literals out of range and content
+- [x] 4.4 Refuse native and external bodies, holes, integer literals out of range and content
   of other packages; verify with one small model for each code.
 
 ## 5. Functions as arguments

@@ -1,0 +1,81 @@
+/// Finds which cases of a match are necessary. Blood refuses a match that has a case without a use,
+/// and a match that does not have a case for each value.
+namespace morphir_blood_gen
+
+/// The largest number of steps for one match.
+priv const MAX_STEPS: u64 = 100000
+
+/// A pattern without its names.
+enum Form {
+    Any
+    /// `count` is the number of different tags of the type, or 0 when there is no limit.
+    Tag { name: str, count: u64, parts: Vec<Form> }
+}
+
+/// The rows of a match: one row for each case, and one column for each part of the value.
+struct Coverage {
+    rows: Vec<Vec<Form>>
+    priv steps: u64
+}
+
+fn Coverage.new() -> Coverage { Coverage { rows: [], steps: 0 } }
+
+/// True when a value fits `form` and fits no row.
+fn Coverage.lacks(mut c: Coverage, form: Form) -> bool fails { Unsupported } {
+    c.steps = 0
+    c.is_open(c.rows.clone(), [form.clone()])?
+}
+
+priv fn Coverage.is_open(mut c: Coverage, rows: Vec<Vec<Form>>, columns: Vec<Form>) -> bool fails { Unsupported } {
+    c.steps += rows.len() + 1
+    if c.steps > MAX_STEPS { fail Unsupported { code: "unsupported_value", reason: "a `case` has too many patterns" } }
+    if columns.is_empty() { return rows.is_empty() }
+    let rest = columns.slice(1, columns.len())
+    match columns[0] {
+        .Tag { name, parts, .. } => {
+            let next = parts.clone()
+            next.append_cloned(rest)
+            c.is_open(rows_with(rows, name, parts.len()), next)?
+        }
+        .Any => {
+            let tags: Map<str, u64> = Map.new()
+            let count: u64 = 0
+            for row in rows {
+                if row[0] is .Tag { name, count: all, parts } {
+                    tags.insert(name.clone(), parts.len())
+                    count = all
+                }
+            }
+            if count == 0 || tags.len() < count {
+                let others: Vec<Vec<Form>> = []
+                for row in rows { if row[0] is .Any { others.push(row.slice(1, row.len())) } }
+                return c.is_open(others, rest)?
+            }
+            for (name, size) in tags.entries() {
+                let next: Vec<Form> = []
+                for _ in 0..size { next.push(.Any) }
+                next.append_cloned(rest)
+                if c.is_open(rows_with(rows, name, size), next)? { return true }
+            }
+            false
+        }
+    }
+}
+
+/// The rows that a value with the tag `name` can fit, with the parts of the tag as columns.
+priv fn rows_with(rows: Vec<Vec<Form>>, name: str, count: u64) -> Vec<Vec<Form>> {
+    let out: Vec<Vec<Form>> = []
+    for row in rows {
+        let next: Vec<Form> = []
+        match row[0] {
+            .Any => { for _ in 0..count { next.push(.Any) } }
+            .Tag { name: other, parts, .. } => {
+                if other != name { continue }
+                next.append_cloned(parts)
+            }
+        }
+        next.append_cloned(row.slice(1, row.len()))
+        out.push(next)
+    }
+    out
+}

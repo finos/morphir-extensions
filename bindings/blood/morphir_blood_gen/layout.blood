@@ -1,0 +1,131 @@
+/// The layout of expressions. A text can have more than one line; its first line has no indentation.
+namespace morphir_blood_gen
+
+priv const MAX_WIDTH: u64 = 100
+
+/// How strong the outer operator of an expression holds its parts, from weak to strong.
+const BLOCK: u64 = 0
+const OR: u64 = 1
+const AND: u64 = 2
+const COMPARE: u64 = 3
+const SUM: u64 = 4
+const PRODUCT: u64 = 5
+const UNARY: u64 = 6
+const ATOM: u64 = 7
+
+/// The Blood code of an expression.
+struct Code {
+    text: str
+    level: u64
+    /// The code names a value that exists already, so another owner needs a copy.
+    is_place: bool = false
+    /// The place is a `Box`.
+    is_boxed: bool = false
+}
+
+fn atom(text: str) -> Code { Code { text: text.clone(), level: ATOM } }
+
+/// The code as a part of an operator or before a `.`.
+fn Code.at_least(c: Code, level: u64) -> str { if c.level < level { "(${c.text})" } else { c.text.clone() } }
+
+fn indented(text: str) -> str { text.replace("\n", "\n    ") }
+
+fn fits(text: str) -> bool { text.len() <= MAX_WIDTH && !text.contains("\n") }
+
+/// Items between two brackets: on one line, or each one on its own line.
+fn bracketed(open: str, items: Vec<str>, close: str) -> str {
+    let line = "$open${std.text.join(items, ", ")}$close"
+    if items.is_empty() || fits(line) { return line }
+    let out: str = open.trim_end()
+    for item in items { out.push("\n    ${indented(item)},") }
+    out.push("\n${close.trim_start()}")
+    out
+}
+
+/// An item between commas. Blood reads `a < b, c > (d)` as type arguments of `a`.
+fn Code.item(c: Code) -> str {
+    if c.level > BLOCK && c.level <= COMPARE && c.text.contains(" < ") { "(${c.text})" } else { c.text.clone() }
+}
+
+/// The code before a `{`, which cannot have a struct or a block at its end.
+fn Code.header(c: Code) -> str { if c.text.contains("{") { "(${c.text})" } else { c.text.clone() } }
+
+/// A part of a chain of operators. The first part has no operator.
+struct Link {
+    operator: str
+    text: str
+}
+
+/// The parts of a chain, on one line or each one on its own line.
+fn chained(links: Vec<Link>) -> str {
+    let line: str = ""
+    let lines: str = ""
+    for link in links {
+        if link.operator.is_empty() {
+            line.push(link.text)
+            lines.push(indented(link.text))
+        } else {
+            line.push(" ${link.operator} ${link.text}")
+            lines.push("\n    ${link.operator} ${indented(link.text)}")
+        }
+    }
+    if fits(line) { line } else { lines }
+}
+
+/// A text in quotes. Blood reads `$` in a text as the start of a name.
+fn quoted(text: str) -> str {
+    let out: str = "\""
+    for c in text.chars() {
+        let code = c.to_i64()
+        if c == '"' {
+            out.push("\\\"")
+        } else if c == '\\' {
+            out.push("\\\\")
+        } else if c == '$' {
+            out.push("$$$$")
+        } else if c == '\n' {
+            out.push("\\n")
+        } else if c == '\t' {
+            out.push("\\t")
+        } else if is_invisible(code) {
+            out.push("\\u{${hex(code)}}")
+        } else {
+            out.push_char(c)
+        }
+    }
+    out.push("\"")
+    out
+}
+
+/// A character in quotes.
+fn quoted_char(c: std.text.Char) -> str {
+    let code = c.to_i64()
+    if c == '\'' { return "'\\''" }
+    if c == '\\' { return "'\\\\'" }
+    if c == '\n' { return "'\\n'" }
+    if c == '\t' { return "'\\t'" }
+    if is_invisible(code) { return "'\\u{${hex(code)}}'" }
+    let out: str = "'"
+    out.push_char(c)
+    out.push("'")
+    out
+}
+
+/// True for the characters that change or hide the text around them: controls, separators of lines,
+/// marks for the direction of a text, and spaces without a width.
+priv fn is_invisible(code: i64) -> bool {
+    code < 0x20 || (code >= 0x7f && code <= 0xa0) || code == 0xad || code == 0x61c || (code >= 0x200b && code <= 0x200f)
+        || (code >= 0x2028 && code <= 0x202e) || (code >= 0x2060 && code <= 0x206f) || code == 0xfeff
+}
+
+priv fn hex(code: i64) -> str {
+    let digits: str = "0123456789abcdef"
+    let out: str = ""
+    let rest = code.to_u64()
+    while rest > 0 || out.is_empty() {
+        let digit = rest % 16
+        out = "${digits[digit..digit + 1]}$out"
+        rest = rest / 16
+    }
+    out
+}

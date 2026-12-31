@@ -120,7 +120,7 @@ MISE_ENV=blood mise run blood:sdk-spec      # after a change of the morphir-elm 
   import.
 - `morphir_blood_gen/sdk_sources.blood` holds a copy of the `morphir_sdk` sources.
   `blood:sdk-sources` writes it, and a test fails when it is old.
-- `morphir_blood_gen/sdk_spec.blood` holds the SDK functions of morphir-elm at one commit.
+- `morphir_blood_gen/sdk_functions.blood` holds the SDK functions of morphir-elm at one commit.
   A test compares their names and types with `morphir_sdk`. List each function that
   `morphir_sdk` does not have in its README.
 - `morphir_mck_adapter/allowed-failing.json` stays empty. Fix the library instead.

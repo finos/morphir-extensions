@@ -19,6 +19,8 @@ pub enum Never { JustOneMore(Box<morphir_sdk.basics.Never>) }
 pub trait Number {
     fn zero() -> Self from {};
     fn one() -> Self from {};
+    /// The number for an integer literal.
+    fn of_int(n: i64) -> Self from {};
     fn add(a: Self, b: Self) -> Self;
     fn subtract(a: Self, b: Self) -> Self;
     fn multiply(a: Self, b: Self) -> Self;
@@ -29,6 +31,7 @@ pub trait Number {
 impl Number for i64 {
     fn zero() -> i64 { 0 }
     fn one() -> i64 { 1 }
+    fn of_int(n: i64) -> i64 { n }
     fn add(a: i64, b: i64) -> i64 { a + b }
     fn subtract(a: i64, b: i64) -> i64 { a - b }
     fn multiply(a: i64, b: i64) -> i64 { a * b }
@@ -39,6 +42,7 @@ impl Number for i64 {
 impl Number for f64 {
     fn zero() -> f64 { 0.0 }
     fn one() -> f64 { 1.0 }
+    fn of_int(n: i64) -> f64 { n.to_f64() }
     fn add(a: f64, b: f64) -> f64 { a + b }
     fn subtract(a: f64, b: f64) -> f64 { a - b }
     fn multiply(a: f64, b: f64) -> f64 { a * b }

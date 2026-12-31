@@ -33,5 +33,9 @@ test "a module file does not replace another file of the output" {
     assert file_path(package, path("package")?) == "acme/package_.blood"
     assert file_path(package, path("a/package")?) == "acme/a/package_.blood"
     assert file_path(package, path("loan-tests")?) == "acme/loan_tests_.blood"
+    assert file_path(package, path("loan-test")?) == "acme/loan_test_.blood"
+    assert file_path(package, path("loan-spec")?) == "acme/loan_spec_.blood"
+    assert file_path(package, path("tests/loan")?) == "acme/tests_/loan.blood"
+    assert file_path(path("tests")?, path("spec")?) == "tests_/spec.blood"
     assert file_path(package, path("aux/com1")?) == "acme/aux_/com1_.blood"
 }

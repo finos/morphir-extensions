@@ -1,0 +1,361 @@
+/// The types of the values in one definition. A type that is not known yet is an open term, and
+/// `unify` closes it when two types must be equal.
+namespace morphir_blood_gen
+
+/// What Elm permits for a type variable whose name starts with `number`, `comparable`,
+/// `appendable` or `compappend`.
+@derive(Copy, Eq, Show)
+struct Class {
+    is_number: bool = false
+    is_comparable: bool = false
+    is_appendable: bool = false
+}
+
+fn class_of(name: morphir_ir.Name) -> Class {
+    let text = name.text().lower()
+    Class {
+        is_number: text.starts_with("number")
+        is_comparable: text.starts_with("comparable") || text.starts_with("compappend")
+        is_appendable: text.starts_with("appendable") || text.starts_with("compappend")
+    }
+}
+
+priv fn Class.is_empty(c: Class) -> bool { !c.is_number && !c.is_comparable && !c.is_appendable }
+
+priv fn Class.with(c: Class, other: Class) -> Class {
+    Class {
+        is_number: c.is_number || other.is_number
+        is_comparable: c.is_comparable || other.is_comparable
+        is_appendable: c.is_appendable || other.is_appendable
+    }
+}
+
+enum Term {
+    Open { class: Class }
+    /// The same type as another term.
+    Same { term: u64 }
+    /// A type parameter of the definition.
+    Parameter { name: morphir_ir.Name }
+    Named { name: morphir_ir.FQName, args: Vec<u64> }
+    Tuple { elements: Vec<u64> }
+    /// The fields are sorted by name.
+    Record { fields: Vec<FieldTerm> }
+    Function { parameter: u64, result: u64 }
+    Unit
+}
+
+struct FieldTerm {
+    name: morphir_ir.Name
+    term: u64
+}
+
+/// The largest number of steps through the types of one definition. A short model can have a type with
+/// very many parts, because each part can use another one two times.
+priv const MAX_TYPE_STEPS: u64 = 2000000
+
+struct Terms {
+    priv all: Vec<Term>
+    priv steps: u64
+}
+
+fn Terms.new() -> Terms { Terms { all: [], steps: 0 } }
+
+/// Counts one step. The result is false when there are too many.
+priv fn Terms.step(mut t: Terms) -> bool {
+    t.steps += 1
+    t.steps <= MAX_TYPE_STEPS
+}
+
+/// True when the types have too many parts, so an answer about them can be wrong.
+fn Terms.is_too_large(t: Terms) -> bool { t.steps > MAX_TYPE_STEPS }
+
+fn Terms.add(mut t: Terms, term: Term) -> u64 {
+    t.all.push(term.clone())
+    t.all.len() - 1
+}
+
+fn Terms.open(mut t: Terms) -> u64 { t.add(.Open { class: Class {} }) }
+
+fn Terms.sdk(mut t: Terms, name: morphir_ir.FQName, args: Vec<u64>) -> u64 { t.add(.Named { name: name.clone(), args: args.clone() }) }
+
+/// The term that says what the type is.
+priv fn Terms.root(t: Terms, term: u64) -> u64 {
+    let at = term
+    while t.all[at] is .Same { term: next } { at = next }
+    at
+}
+
+fn Terms.get(t: Terms, term: u64) -> Term { t.all[t.root(term)].clone() }
+
+/// True for the type `name` without arguments.
+fn Terms.is_named(t: Terms, term: u64, name: str) -> bool { t.all[t.root(term)] is .Named { name: found, .. } && found.text() == name }
+
+/// True for a type that Blood copies without `.clone()`.
+fn Terms.copies_itself(t: Terms, term: u64) -> bool {
+    match t.all[t.root(term)] {
+        .Unit => true
+        .Named { name, .. } => match name.text() {
+            "morphir/SDK:basics#int" | "morphir/SDK:basics#float" | "morphir/SDK:basics#bool" | "morphir/SDK:basics#order" => true
+            "morphir/SDK:int#int-8" | "morphir/SDK:int#int-16" | "morphir/SDK:int#int-32" | "morphir/SDK:int#int-64" => true
+            _ => false
+        }
+        _ => false
+    }
+}
+
+/// Adds a type without aliases. A variable that is not in `open` is a type parameter of the
+/// definition.
+fn Terms.add_type(mut t: Terms, tpe: morphir_ir.v4.Type, open: Map<str, u64>) -> u64 {
+    let term: Term = match tpe.node {
+        .Variable { name } => match open.get_cloned(name.text()) {
+            .Some(found) => return found,
+            .None => .Parameter { name: name.clone() },
+        },
+        .Reference { name, args } => .Named { name: name.clone(), args: t.add_types(args, open) },
+        .Tuple { elements } => .Tuple { elements: t.add_types(elements, open) },
+        .Record { fields } => {
+            let out: Vec<FieldTerm> = []
+            for field in fields { out.push(FieldTerm { name: field.name.clone(), term: t.add_type(field.tpe, open) }) }
+            .Record { fields: out }
+        }
+        .Function { parameter, result } => {
+            let left = t.add_type(parameter.view(), open)
+            let right = t.add_type(result.view(), open)
+            .Function { parameter: left, result: right }
+        }
+        // The expander refuses an extensible record.
+        .Unit | .ExtensibleRecord { .. } => .Unit,
+    }
+    t.add(term)
+}
+
+priv fn Terms.add_types(mut t: Terms, types: Vec<morphir_ir.v4.Type>, open: Map<str, u64>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for tpe in types { out.push(t.add_type(tpe, open)) }
+    out
+}
+
+/// Adds an open term for each variable in the types that `open` does not have.
+fn Terms.open_variables(mut t: Terms, tpe: morphir_ir.v4.Type, mut open: Map<str, u64>) {
+    let names: Vec<morphir_ir.Name> = []
+    add_variables(tpe, mut names)
+    for name in names {
+        if open.contains(name.text()) { continue }
+        open.insert(name.text(), t.add(.Open { class: class_of(name) }))
+    }
+}
+
+/// Adds the variables of a type to `out`, each one time, in their order in the type.
+fn add_variables(tpe: morphir_ir.v4.Type, mut out: Vec<morphir_ir.Name>) {
+    match tpe.node {
+        .Variable { name } => { if !out.contains(name) { out.push(name.clone()) } }
+        .Reference { args, .. } => { for arg in args { add_variables(arg, mut out) } }
+        .Tuple { elements } => { for element in elements { add_variables(element, mut out) } }
+        .Record { fields } => { for field in fields { add_variables(field.tpe, mut out) } }
+        .Function { parameter, result } => {
+            add_variables(parameter.view(), mut out)
+            add_variables(result.view(), mut out)
+        }
+        .Unit | .ExtensibleRecord { .. } => (),
+    }
+}
+
+/// True when each part of the type is known.
+fn Terms.is_closed(mut t: Terms, term: u64) -> bool {
+    if !t.step() { return true }
+    match t.get(term) {
+        .Open { .. } => false,
+        .Same { .. } | .Parameter { .. } | .Unit => true,
+        .Named { args, .. } => t.are_closed(args),
+        .Tuple { elements } => t.are_closed(elements),
+        .Record { fields } => {
+            for field in fields { if !t.is_closed(field.term) { return false } }
+            true
+        }
+        .Function { parameter, result } => t.is_closed(parameter) && t.is_closed(result),
+    }
+}
+
+priv fn Terms.are_closed(mut t: Terms, terms: Vec<u64>) -> bool {
+    for term in terms { if !t.is_closed(term) { return false } }
+    true
+}
+
+/// Makes two types equal. The result is false when they are different.
+fn Terms.unify(mut t: Terms, left: u64, right: u64) -> bool {
+    let a = t.root(left)
+    let b = t.root(right)
+    if a == b { return true }
+    if !t.step() { return false }
+    let first = t.all[a].clone()
+    let second = t.all[b].clone()
+    if first is .Open { class } { return t.close(a, class, b) }
+    if second is .Open { class } { return t.close(b, class, a) }
+    match first {
+        .Parameter { name } => match second {
+            .Parameter { name: other } => name == other,
+            _ => false,
+        },
+        .Named { name, args } => match second {
+            .Named { name: other, args: others } => name == other && t.unify_all(args, others),
+            _ => false,
+        },
+        .Tuple { elements } => match second {
+            .Tuple { elements: others } => t.unify_all(elements, others),
+            _ => false,
+        },
+        .Record { fields } => match second {
+            .Record { fields: others } => {
+                if fields.len() != others.len() { return false }
+                for i in 0..fields.len() {
+                    if fields[i].name != others[i].name || !t.unify(fields[i].term, others[i].term) { return false }
+                }
+                true
+            }
+            _ => false,
+        },
+        .Function { parameter, result } => match second {
+            .Function { parameter: other, result: other_result } => t.unify(parameter, other) && t.unify(result, other_result),
+            _ => false,
+        },
+        .Unit => second is .Unit,
+        .Open { .. } | .Same { .. } => false,
+    }
+}
+
+priv fn Terms.unify_all(mut t: Terms, left: Vec<u64>, right: Vec<u64>) -> bool {
+    if left.len() != right.len() { return false }
+    for i in 0..left.len() { if !t.unify(left[i], right[i]) { return false } }
+    true
+}
+
+/// Closes the open term `at` with the type `target`.
+priv fn Terms.close(mut t: Terms, at: u64, class: Class, target: u64) -> bool {
+    if t.holds(target, at) || !t.restrict(target, class) { return false }
+    t.all[at] = .Same { term: target }
+    true
+}
+
+/// True when `term` contains the open term `other`.
+priv fn Terms.holds(mut t: Terms, term: u64, other: u64) -> bool {
+    if !t.step() { return true }
+    let at = t.root(term)
+    if at == other { return true }
+    match t.all[at].clone() {
+        .Named { args, .. } => t.any_holds(args, other),
+        .Tuple { elements } => t.any_holds(elements, other),
+        .Record { fields } => {
+            for field in fields { if t.holds(field.term, other) { return true } }
+            false
+        }
+        .Function { parameter, result } => t.holds(parameter, other) || t.holds(result, other),
+        .Open { .. } | .Same { .. } | .Parameter { .. } | .Unit => false,
+    }
+}
+
+priv fn Terms.any_holds(mut t: Terms, terms: Vec<u64>, other: u64) -> bool {
+    for term in terms { if t.holds(term, other) { return true } }
+    false
+}
+
+/// Gives a type the class of a type variable. The result is false when the type is not in the class.
+fn Terms.restrict(mut t: Terms, term: u64, class: Class) -> bool {
+    if class.is_empty() { return true }
+    if !t.step() { return false }
+    let at = t.root(term)
+    match t.all[at].clone() {
+        .Open { class: other } => {
+            t.all[at] = .Open { class: other.with(class) }
+            true
+        }
+        .Parameter { name } => {
+            let own = class_of(name)
+            (!class.is_number || own.is_number) && (!class.is_comparable || own.is_comparable || own.is_number) && (!class.is_appendable || own.is_appendable)
+        }
+        .Named { name, args } => match name.text() {
+            "morphir/SDK:basics#int" | "morphir/SDK:basics#float" => !class.is_appendable,
+            "morphir/SDK:string#string" => !class.is_number,
+            "morphir/SDK:char#char" => !class.is_number && !class.is_appendable,
+            "morphir/SDK:list#list" => !class.is_number && (!class.is_comparable || t.restrict_all(args)),
+            _ => false,
+        },
+        .Tuple { elements } => !class.is_number && !class.is_appendable && t.restrict_all(elements),
+        .Same { .. } | .Record { .. } | .Function { .. } | .Unit => false,
+    }
+}
+
+priv fn Terms.restrict_all(mut t: Terms, terms: Vec<u64>) -> bool {
+    for term in terms { if !t.restrict(term, Class { is_comparable: true }) { return false } }
+    true
+}
+
+/// The Morphir type. When no part of a definition says what a type is, each type gives the same
+/// result: `Int` for a number, `String` for another class, and `()` for the rest.
+fn Terms.type_of(mut t: Terms, term: u64) -> morphir_ir.v4.Type {
+    if !t.step() { return morphir_ir.v4.Type { node: .Unit } }
+    let node: morphir_ir.v4.TypeNode = match t.get(term) {
+        .Open { class } => {
+            if class.is_number { return sdk_type("morphir/SDK:basics#int") }
+            if !class.is_empty() { return sdk_type("morphir/SDK:string#string") }
+            .Unit
+        }
+        .Parameter { name } => .Variable { name: name.clone() },
+        .Named { name, args } => .Reference { name: name.clone(), args: t.types_of(args) },
+        .Tuple { elements } => .Tuple { elements: t.types_of(elements) },
+        .Record { fields } => {
+            let out: Vec<morphir_ir.v4.NamedType> = []
+            for field in fields { out.push(morphir_ir.v4.NamedType { name: field.name.clone(), tpe: t.type_of(field.term) }) }
+            .Record { fields: out }
+        }
+        .Function { parameter, result } => .Function { parameter: Box.new(t.type_of(parameter)), result: Box.new(t.type_of(result)) },
+        .Same { .. } | .Unit => .Unit,
+    }
+    morphir_ir.v4.Type { node }
+}
+
+priv fn Terms.types_of(mut t: Terms, terms: Vec<u64>) -> Vec<morphir_ir.v4.Type> {
+    let out: Vec<morphir_ir.v4.Type> = []
+    for term in terms { out.push(t.type_of(term)) }
+    out
+}
+
+/// The type `name`, which is a correct name without arguments.
+fn sdk_type(name: str) -> morphir_ir.v4.Type {
+    let node: morphir_ir.v4.TypeNode = .Reference { name: sdk_name(name), args: [] }
+    morphir_ir.v4.Type { node }
+}
+
+fn sdk_name(name: str) -> morphir_ir.FQName {
+    morphir_ir.FQName.parse(name) catch { _ => {
+        assert name == "a correct name"
+        return sdk_name(name)
+    } }
+}
+
+/// The Morphir form of a type, for a message.
+fn Terms.text(mut t: Terms, term: u64) -> str {
+    if !t.step() { return "a type with too many parts" }
+    match t.get(term) {
+        .Open { class } => if class.is_number { "a number" } else { "an unknown type" },
+        .Parameter { name } => name.text(),
+        .Named { name, args } => {
+            let local = "${name.module.text()}#${name.local.text()}"
+            if args.is_empty() { return local }
+            "$local(${t.texts(args)})"
+        }
+        .Tuple { elements } => "(${t.texts(elements)})",
+        .Record { fields } => {
+            let out: Vec<str> = []
+            for field in fields { out.push(field.name.text()) }
+            "a record with the fields ${std.text.join(out, ", ")}"
+        }
+        .Function { .. } => "a function",
+        .Same { .. } | .Unit => "()",
+    }
+}
+
+priv fn Terms.texts(mut t: Terms, terms: Vec<u64>) -> str {
+    let out: Vec<str> = []
+    for term in terms { out.push(t.text(term)) }
+    std.text.join(out, ", ")
+}
