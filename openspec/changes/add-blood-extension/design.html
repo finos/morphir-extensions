@@ -88,8 +88,8 @@ pub struct Line { pub sku: str, pub qty: i64, pub price: f64 }
 
 pub fn total(rate: f64, lines: Vec&lt;acme_orders.pricing.Line&gt;) -&gt; f64 {
     morphir_sdk.list.foldl(
-        morphir_sdk.list.filter(lines, { l =&gt; l.qty &gt; 0 }),
         0.0,
+        morphir_sdk.list.filter(lines, { l =&gt; l.qty &gt; 0 }),
         { l, acc =&gt; acc + l.price * l.qty.to_f64() * rate },
     )
 }</code></pre>
@@ -191,7 +191,7 @@ type <code>Option</code> beside the one of Blood.</li>
 module and private constructors stay visible in Blood, because other modules of the package
 can use them. A comment marks them.</li>
 </ul>
-<p>Task group 2 added these rules. They were decided by agents, pending Damian review:</p>
+<p>Task group 2 added these rules. They were decided by agents and approved by Damian on 2026-12-31:</p>
 <ul>
 <li>A private type is <code>pub</code>, with a comment, when another module of the output needs
 it. This occurs when a public alias in a different module has a private type as a part.</li>
@@ -223,7 +223,7 @@ has the code <code>name_collision</code>.</li>
 always different. The generator therefore writes one struct, for the first alias in module
 order, and uses it for the others. <code>Dict</code> and <code>Set</code> are sorted, as in
 Elm. The <code>Map</code> of Blood keeps the insertion order, so it is not correct here.</p>
-<p>Task group 2 added these rules. They were decided by agents, pending Damian review:</p>
+<p>Task group 2 added these rules. They were decided by agents and approved by Damian on 2026-12-31:</p>
 <ul>
 <li>If one of the equal records is generic, its struct is used, because it also fits the others.
 A type parameter that no field of a record uses is not in the struct.</li>
@@ -290,7 +290,7 @@ them, but the code would be hard to read, and the LCR example does not need it.<
     _ =&gt; …
 }</code></pre>
 <p>Blood cannot see that such a match is complete. If the last case has a list pattern, the
-generator adds a case that stops the program with a message. A complete Morphir
+generator adds a case that stops the program. A complete Morphir
 <code>case</code> never comes there. A recursive function that takes the tail of a list copies
 the list each time; the documentation says so.</p>
 
@@ -313,6 +313,28 @@ LCR and pricing examples and their neighbors. The names and types come from
 <code>morphir_sdk</code>, so a missing function is a documented decision.</p>
 <p>Later: LocalDate, LocalTime, Instant, Regex, Number, UUID, Rule, ResultList and StatefulApp.
 Simple operators do not call the SDK: <code>a + b</code> becomes <code>a + b</code>.</p>
+<p>Task group 3 added these rules. They were decided by agents, pending Damian review:</p>
+<ul>
+<li>The parameters keep the order of Morphir, and the functions come last. So
+<code>List.foldl f z list</code> is <code>morphir_sdk.list.foldl(z, list, f)</code>. The test
+compares names and types, so the generator can use the list for each call.</li>
+<li><code>Char</code> is the type <code>morphir_sdk.char.Char</code>. The character type of Blood has
+no order, and a Morphir <code>Char</code> can be the key of a <code>Dict</code>.</li>
+<li><code>length</code>, <code>left</code>, <code>slice</code> and <code>indexes</code> count UTF-16
+units, as morphir-elm does: an emoji counts as two. When a position cuts an emoji in two halves, a
+half becomes <code>U+FFFD</code>, because a Blood text cannot contain it.</li>
+<li><code>toUpper</code> and <code>toLower</code> change one character to one character, so
+<code>ß</code> stays <code>ß</code>. Elm gives <code>SS</code>.</li>
+<li>A <code>Float</code> that is <code>NaN</code> or too large stops the program in
+<code>round</code>, <code>floor</code>, <code>ceiling</code> and <code>truncate</code>.
+<code>String.toInt</code> gives <code>Nothing</code> for a number outside 64 bits, because the text
+often comes from a user.</li>
+<li>The comparison operators, <code>&amp;&amp;</code>, <code>||</code>, <code>not</code>,
+<code>xor</code>, <code>/</code>, <code>&lt;&lt;</code> and <code>&gt;&gt;</code> have no function in
+the SDK. The generator writes them directly.</li>
+<li>When the program stops, Blood reports the functions and the lines, but no message. The SDK source
+at that line gives the reason.</li>
+</ul>
 
 <h3 id="err-1">ERR-1. All problems, no partial output</h3>
 <p>The generator goes through the full Library and collects the problems. If there is one or

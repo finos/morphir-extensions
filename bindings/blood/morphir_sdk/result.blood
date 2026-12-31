@@ -1,0 +1,84 @@
+/// The Morphir SDK module `Result`. A Morphir `Result x a` is a `Result<A, X>` in Blood.
+namespace morphir_sdk.result
+
+pub fn and_then<A, B, X: std.Clone>(result: Result<A, X>, f: A -> Result<B, X>) -> Result<B, X> {
+    match result {
+        .Ok(a) => f(a)
+        .Err(x) => .Err(x.clone())
+    }
+}
+
+pub fn map<A, B, X: std.Clone>(result: Result<A, X>, f: A -> B) -> Result<B, X> {
+    match result {
+        .Ok(a) => .Ok(f(a))
+        .Err(x) => .Err(x.clone())
+    }
+}
+
+/// The result of `f` when each result is `Ok`, else the first error.
+pub fn map_2<A, B, R, X: std.Clone>(result_1: Result<A, X>, result_2: Result<B, X>, f: (A, B) -> R) -> Result<R, X> {
+    match (result_1, result_2) {
+        (.Ok(a), .Ok(b)) => .Ok(f(a, b))
+        (.Err(x), _) => .Err(x.clone())
+        (.Ok(_), .Err(x)) => .Err(x.clone())
+    }
+}
+
+pub fn map_3<A, B, C, R, X: std.Clone>(result_1: Result<A, X>, result_2: Result<B, X>, result_3: Result<C, X>, f: (A, B, C) -> R) -> Result<R, X> {
+    match (result_1, result_2, result_3) {
+        (.Ok(a), .Ok(b), .Ok(c)) => .Ok(f(a, b, c))
+        (.Err(x), _, _) => .Err(x.clone())
+        (.Ok(_), .Err(x), _) => .Err(x.clone())
+        (.Ok(_), .Ok(_), .Err(x)) => .Err(x.clone())
+    }
+}
+
+pub fn map_4<A, B, C, D, R, X: std.Clone>(result_1: Result<A, X>, result_2: Result<B, X>, result_3: Result<C, X>, result_4: Result<D, X>, f: (A, B, C, D) -> R) -> Result<R, X> {
+    match (result_1, result_2, result_3, result_4) {
+        (.Ok(a), .Ok(b), .Ok(c), .Ok(d)) => .Ok(f(a, b, c, d))
+        (.Err(x), _, _, _) => .Err(x.clone())
+        (.Ok(_), .Err(x), _, _) => .Err(x.clone())
+        (.Ok(_), .Ok(_), .Err(x), _) => .Err(x.clone())
+        (.Ok(_), .Ok(_), .Ok(_), .Err(x)) => .Err(x.clone())
+    }
+}
+
+pub fn map_5<A, B, C, D, E, R, X: std.Clone>(result_1: Result<A, X>, result_2: Result<B, X>, result_3: Result<C, X>, result_4: Result<D, X>, result_5: Result<E, X>, f: (A, B, C, D, E) -> R) -> Result<R, X> {
+    match (result_1, result_2, result_3, result_4, result_5) {
+        (.Ok(a), .Ok(b), .Ok(c), .Ok(d), .Ok(e)) => .Ok(f(a, b, c, d, e))
+        (.Err(x), _, _, _, _) => .Err(x.clone())
+        (.Ok(_), .Err(x), _, _, _) => .Err(x.clone())
+        (.Ok(_), .Ok(_), .Err(x), _, _) => .Err(x.clone())
+        (.Ok(_), .Ok(_), .Ok(_), .Err(x), _) => .Err(x.clone())
+        (.Ok(_), .Ok(_), .Ok(_), .Ok(_), .Err(x)) => .Err(x.clone())
+    }
+}
+
+/// The value, or `default` for an error.
+pub fn with_default<A: std.Clone, X>(r#default: A, result: Result<A, X>) -> A {
+    match result {
+        .Ok(a) => a.clone()
+        .Err(_) => r#default.clone()
+    }
+}
+
+pub fn to_maybe<A: std.Clone, X>(result: Result<A, X>) -> Option<A> {
+    match result {
+        .Ok(a) => .Some(a.clone())
+        .Err(_) => .None
+    }
+}
+
+pub fn from_maybe<A: std.Clone, X: std.Clone>(error: X, maybe: Option<A>) -> Result<A, X> {
+    match maybe {
+        .Some(a) => .Ok(a.clone())
+        .None => .Err(error.clone())
+    }
+}
+
+pub fn map_error<A: std.Clone, X, Y>(result: Result<A, X>, f: X -> Y) -> Result<A, Y> {
+    match result {
+        .Ok(a) => .Ok(a.clone())
+        .Err(x) => .Err(f(x))
+    }
+}

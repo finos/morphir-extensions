@@ -1,0 +1,18 @@
+namespace morphir_sdk.int
+
+test "the limits of each size" {
+    assert morphir_sdk.int.to_int_8(127) == .Some(127) && morphir_sdk.int.to_int_8(128) == .None
+    assert morphir_sdk.int.to_int_8(-128) == .Some(-128) && morphir_sdk.int.to_int_8(-129) == .None
+    assert morphir_sdk.int.to_int_16(32767) == .Some(32767) && morphir_sdk.int.to_int_16(32768) == .None
+    assert morphir_sdk.int.to_int_16(-32768) == .Some(-32768) && morphir_sdk.int.to_int_16(-32769) == .None
+    assert morphir_sdk.int.to_int_32(2147483647) == .Some(2147483647) && morphir_sdk.int.to_int_32(2147483648) == .None
+    assert morphir_sdk.int.to_int_32(-2147483648) == .Some(-2147483648) && morphir_sdk.int.to_int_32(-2147483649) == .None
+    assert morphir_sdk.int.to_int_64(std.i64.MIN) == .Some(std.i64.MIN)
+}
+
+test "each size becomes an Int" {
+    assert morphir_sdk.int.from_int_8(-5) == -5
+    assert morphir_sdk.int.from_int_16(-5) == -5
+    assert morphir_sdk.int.from_int_32(-5) == -5
+    assert morphir_sdk.int.from_int_64(-5) == -5
+}

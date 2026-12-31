@@ -18,6 +18,18 @@ struct Generator {
     used_outside: Set<str>
 }
 
+fn Generator.new(package: morphir_ir.Path) -> Generator {
+    Generator {
+        package: package.clone()
+        diagnostics: []
+        expander: Expander.new()
+        records: Records.new()
+        customs: Map.new()
+        shapes: Shapes.new()
+        used_outside: Set.new()
+    }
+}
+
 /// Generates from the JSON text of a Morphir IR file of version 3 or 4.
 pub fn from_json(text: [u8]) -> Outcome {
     let options = morphir_ir.ReadOptions { supported: morphir_ir.SupportTable.from_version_3() }
@@ -41,15 +53,7 @@ pub fn from_file(file: morphir_ir.File) -> Outcome {
 }
 
 priv fn from_library(package: morphir_ir.Path, modules: Vec<morphir_ir.v4.ModuleDefinition>) -> Outcome {
-    let g = Generator {
-        package: package.clone()
-        diagnostics: []
-        expander: Expander.new()
-        records: Records.new()
-        customs: Map.new()
-        shapes: Shapes.new()
-        used_outside: Set.new()
-    }
+    let g = Generator.new(package)
     let files = g.workspace(modules)
     if !g.diagnostics.is_empty() { files = [] }
     Outcome { files, diagnostics: g.diagnostics.clone() }

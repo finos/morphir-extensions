@@ -1,0 +1,255 @@
+/// The Morphir SDK module `List`. A Morphir `List` is a `Vec` in Blood.
+namespace morphir_sdk.list
+
+pub fn singleton<A: std.Clone>(a: A) -> Vec<A> { [a.clone()] }
+
+/// `n` copies of `a`.
+pub fn repeat<A: std.Clone>(n: i64, a: A) -> Vec<A> {
+    let out: Vec<A> = []
+    for _ in 0..n { out.push(a.clone()) }
+    out
+}
+
+/// The numbers from `low` to `high`, with both.
+pub fn range(low: i64, high: i64) -> Vec<i64> {
+    let out: Vec<i64> = []
+    if low > high { return out }
+    for i in low..high { out.push(i) }
+    out.push(high)
+    out
+}
+
+pub fn cons<A: std.Clone + std.Storable>(head: A, tail: Vec<A>) -> Vec<A> {
+    let out: Vec<A> = [head.clone()]
+    out.append_cloned(tail)
+    out
+}
+
+pub fn map<A, B>(list: Vec<A>, f: A -> B) -> Vec<B> {
+    let out: Vec<B> = []
+    for a in list { out.push(f(a)) }
+    out
+}
+
+/// `map` with the index of each item.
+pub fn indexed_map<A, B>(list: Vec<A>, f: (i64, A) -> B) -> Vec<B> {
+    let out: Vec<B> = []
+    for i in 0..list.len() { out.push(f(i.to_i64(), list[i])) }
+    out
+}
+
+/// Starts with `z` and goes from left to right.
+pub fn foldl<A, B: std.Clone>(z: B, list: Vec<A>, f: (A, B) -> B) -> B {
+    let out = z.clone()
+    for a in list { out = f(a, out) }
+    out
+}
+
+/// Starts with `z` and goes from right to left.
+pub fn foldr<A, B: std.Clone>(z: B, list: Vec<A>, f: (A, B) -> B) -> B {
+    let out = z.clone()
+    let left = list.len()
+    while left > 0 {
+        left -= 1
+        out = f(list[left], out)
+    }
+    out
+}
+
+pub fn filter<A: std.Clone>(list: Vec<A>, f: A -> bool) -> Vec<A> {
+    let out: Vec<A> = []
+    for a in list { if f(a) { out.push(a.clone()) } }
+    out
+}
+
+/// The values of `f` that are there.
+pub fn filter_map<A, B>(list: Vec<A>, f: A -> Option<B>) -> Vec<B> {
+    let out: Vec<B> = []
+    for a in list { if f(a) is .Some(b) { out.push(b) } }
+    out
+}
+
+pub fn length<A>(list: Vec<A>) -> i64 { list.len().to_i64() }
+
+pub fn reverse<A: std.Clone>(list: Vec<A>) -> Vec<A> {
+    let out = list.clone()
+    out.reverse()
+    out
+}
+
+pub fn member<A: std.Eq>(a: A, list: Vec<A>) -> bool { list.contains(a) }
+
+pub fn all<A>(list: Vec<A>, f: A -> bool) -> bool {
+    for a in list { if !f(a) { return false } }
+    true
+}
+
+pub fn any<A>(list: Vec<A>, f: A -> bool) -> bool {
+    for a in list { if f(a) { return true } }
+    false
+}
+
+pub fn maximum<Comparable: std.Ord + std.Clone>(list: Vec<Comparable>) -> Option<Comparable> {
+    if list.is_empty() { return .None }
+    let at: u64 = 0
+    for i in 1..list.len() { if list[i] > list[at] { at = i } }
+    .Some(list[at].clone())
+}
+
+pub fn minimum<Comparable: std.Ord + std.Clone>(list: Vec<Comparable>) -> Option<Comparable> {
+    if list.is_empty() { return .None }
+    let at: u64 = 0
+    for i in 1..list.len() { if list[i] < list[at] { at = i } }
+    .Some(list[at].clone())
+}
+
+pub fn sum<Number: morphir_sdk.basics.Number>(list: Vec<Number>) -> Number {
+    let out: Number = Number.zero()
+    for a in list { out = Number.add(out, a) }
+    out
+}
+
+pub fn product<Number: morphir_sdk.basics.Number>(list: Vec<Number>) -> Number {
+    let out: Number = Number.one()
+    for a in list { out = Number.multiply(out, a) }
+    out
+}
+
+pub fn append<A: std.Clone + std.Storable>(list_1: Vec<A>, list_2: Vec<A>) -> Vec<A> {
+    let out = list_1.clone()
+    out.append_cloned(list_2)
+    out
+}
+
+pub fn concat<A: std.Clone + std.Storable>(lists: Vec<Vec<A>>) -> Vec<A> {
+    let out: Vec<A> = []
+    for list in lists { out.append_cloned(list) }
+    out
+}
+
+pub fn concat_map<A, B>(list: Vec<A>, f: A -> Vec<B>) -> Vec<B> {
+    let out: Vec<B> = []
+    for a in list { out.append_move(f(a)) }
+    out
+}
+
+/// Puts `a` between the items.
+pub fn intersperse<A: std.Clone>(a: A, list: Vec<A>) -> Vec<A> {
+    let out: Vec<A> = []
+    for i in 0..list.len() {
+        if i > 0 { out.push(a.clone()) }
+        out.push(list[i].clone())
+    }
+    out
+}
+
+/// The result of `f` for the items at the same index, up to the end of the shortest list.
+pub fn map_2<A, B, R>(list_1: Vec<A>, list_2: Vec<B>, f: (A, B) -> R) -> Vec<R> {
+    let out: Vec<R> = []
+    let length = std.num.min(list_1.len(), list_2.len())
+    for i in 0..length { out.push(f(list_1[i], list_2[i])) }
+    out
+}
+
+pub fn map_3<A, B, C, R>(list_1: Vec<A>, list_2: Vec<B>, list_3: Vec<C>, f: (A, B, C) -> R) -> Vec<R> {
+    let out: Vec<R> = []
+    let length = std.num.min(std.num.min(list_1.len(), list_2.len()), list_3.len())
+    for i in 0..length { out.push(f(list_1[i], list_2[i], list_3[i])) }
+    out
+}
+
+pub fn map_4<A, B, C, D, R>(list_1: Vec<A>, list_2: Vec<B>, list_3: Vec<C>, list_4: Vec<D>, f: (A, B, C, D) -> R) -> Vec<R> {
+    let out: Vec<R> = []
+    let length = std.num.min(std.num.min(std.num.min(list_1.len(), list_2.len()), list_3.len()), list_4.len())
+    for i in 0..length { out.push(f(list_1[i], list_2[i], list_3[i], list_4[i])) }
+    out
+}
+
+pub fn map_5<A, B, C, D, E, R>(list_1: Vec<A>, list_2: Vec<B>, list_3: Vec<C>, list_4: Vec<D>, list_5: Vec<E>, f: (A, B, C, D, E) -> R) -> Vec<R> {
+    let out: Vec<R> = []
+    let length = std.num.min(std.num.min(std.num.min(std.num.min(list_1.len(), list_2.len()), list_3.len()), list_4.len()), list_5.len())
+    for i in 0..length { out.push(f(list_1[i], list_2[i], list_3[i], list_4[i], list_5[i])) }
+    out
+}
+
+/// Equal items keep their order, also in the other sort functions.
+pub fn sort<Comparable: std.Ord + std.Clone>(list: Vec<Comparable>) -> Vec<Comparable> {
+    let out = list.clone()
+    out.sort()
+    out
+}
+
+pub fn sort_by<A: std.Clone, Comparable: std.Ord>(list: Vec<A>, f: A -> Comparable) -> Vec<A> {
+    let out = list.clone()
+    out.sort_by_key(f)
+    out
+}
+
+pub fn sort_with<A: std.Clone>(list: Vec<A>, f: (A, A) -> morphir_sdk.basics.Order) -> Vec<A> {
+    let out = list.clone()
+    out.sort_by { a, b =>
+        match f(a, b) {
+            .LT => std.Ordering.Less
+            .EQ => std.Ordering.Equal
+            .GT => std.Ordering.Greater
+        }
+    }
+    out
+}
+
+pub fn is_empty<A>(list: Vec<A>) -> bool { list.is_empty() }
+
+pub fn head<A: std.Clone>(list: Vec<A>) -> Option<A> { list.get_cloned(0) }
+
+pub fn tail<A: std.Clone>(list: Vec<A>) -> Option<Vec<A>> {
+    if list.is_empty() { .None } else { .Some(list.slice(1, list.len())) }
+}
+
+/// The first `n` items.
+pub fn take<A: std.Clone>(n: i64, list: Vec<A>) -> Vec<A> { list.slice(0, count(n, list.len())) }
+
+/// The list without its first `n` items.
+pub fn drop<A: std.Clone>(n: i64, list: Vec<A>) -> Vec<A> { list.slice(count(n, list.len()), list.len()) }
+
+/// `n` as a number of items from 0 to `length`.
+priv fn count(n: i64, length: u64) -> u64 {
+    if n <= 0 { 0 } else { std.num.min(n.to_u64(), length) }
+}
+
+/// The items for which `f` is true, and the others.
+pub fn partition<A: std.Clone>(list: Vec<A>, f: A -> bool) -> (Vec<A>, Vec<A>) {
+    let yes: Vec<A> = []
+    let no: Vec<A> = []
+    for a in list { if f(a) { yes.push(a.clone()) } else { no.push(a.clone()) } }
+    (yes, no)
+}
+
+pub fn unzip<A: std.Clone, B: std.Clone>(list: Vec<(A, B)>) -> (Vec<A>, Vec<B>) {
+    let first: Vec<A> = []
+    let second: Vec<B> = []
+    for pair in list {
+        first.push(pair.0.clone())
+        second.push(pair.1.clone())
+    }
+    (first, second)
+}
+
+/// The pairs for which `f` is true, in the order of `list_a`.
+pub fn inner_join<A: std.Clone, B: std.Clone>(list_b: Vec<B>, list_a: Vec<A>, f: (A, B) -> bool) -> Vec<(A, B)> {
+    let out: Vec<(A, B)> = []
+    for a in list_a {
+        for b in list_b { if f(a, b) { out.push((a.clone(), b.clone())) } }
+    }
+    out
+}
+
+/// `inner_join`, and also each item of `list_a` that has no pair.
+pub fn left_join<A: std.Clone, B: std.Clone>(list_b: Vec<B>, list_a: Vec<A>, f: (A, B) -> bool) -> Vec<(A, Option<B>)> {
+    let out: Vec<(A, Option<B>)> = []
+    for a in list_a {
+        let before = out.len()
+        for b in list_b { if f(a, b) { out.push((a.clone(), .Some(b.clone()))) } }
+        if out.len() == before { out.push((a.clone(), .None)) }
+    }
+    out
+}

@@ -1,0 +1,13 @@
+namespace morphir_sdk.tuple
+
+test "make and read a tuple" {
+    assert morphir_sdk.tuple.pair(3i64, 4i64) == (3, 4)
+    assert morphir_sdk.tuple.first(("john", "doe")) == "john"
+    assert morphir_sdk.tuple.second(("john", "doe")) == "doe"
+}
+
+test "change a tuple" {
+    assert morphir_sdk.tuple.map_first(("stressed", 16i64), { s => s.len() }) == (8, 16)
+    assert morphir_sdk.tuple.map_second(("stressed", 16i64), { n => n + 1 }) == ("stressed", 17)
+    assert morphir_sdk.tuple.map_both(("stressed", 16i64), { s => s.len() }, { n => "$n" }) == (8, "16")
+}

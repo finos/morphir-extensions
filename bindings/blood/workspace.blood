@@ -4,6 +4,7 @@ Workspace {
         "morphir_mck_adapter"
         "morphir_wasm_check"
         "morphir_sdk"
+        "morphir_sdk_check"
         "morphir_blood_gen"
         "morphir_blood_extension"
     ]

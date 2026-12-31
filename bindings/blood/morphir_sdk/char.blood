@@ -1,0 +1,70 @@
+/// The Morphir SDK module `Char`.
+namespace morphir_sdk.char
+
+/// One Unicode character. The character type of Blood has no order, but a Morphir `Char` can be the
+/// key of a `Dict`.
+@derive(Copy)
+pub enum Char { Scalar(std.text.Char) }
+
+impl std.Eq for Char {
+    fn eq(a: Self, b: Self) -> bool { a.scalar() == b.scalar() }
+}
+
+impl std.Ord for Char {
+    fn cmp(a: Self, b: Self) -> std.Ordering {
+        let x = a.scalar()
+        let y = b.scalar()
+        if x < y { .Less } else if x > y { .Greater } else { .Equal }
+    }
+    fn unordered(_a: Self) -> bool { false }
+}
+
+impl std.Show for Char {
+    fn show(a: Self, mut s: str) {
+        s.push("'")
+        s.push_char(a.scalar())
+        s.push("'")
+    }
+}
+
+/// The character as Blood has it.
+pub fn Char.scalar(c: Char) -> std.text.Char { match c { .Scalar(scalar) => scalar } }
+
+/// The functions that test a character know only ASCII, as in Morphir.
+pub fn is_upper(c: morphir_sdk.char.Char) -> bool { between(c, 'A', 'Z') }
+
+pub fn is_lower(c: morphir_sdk.char.Char) -> bool { between(c, 'a', 'z') }
+
+pub fn is_alpha(c: morphir_sdk.char.Char) -> bool { morphir_sdk.char.is_upper(c) || morphir_sdk.char.is_lower(c) }
+
+pub fn is_alpha_num(c: morphir_sdk.char.Char) -> bool { morphir_sdk.char.is_alpha(c) || morphir_sdk.char.is_digit(c) }
+
+pub fn is_digit(c: morphir_sdk.char.Char) -> bool { between(c, '0', '9') }
+
+pub fn is_oct_digit(c: morphir_sdk.char.Char) -> bool { between(c, '0', '7') }
+
+pub fn is_hex_digit(c: morphir_sdk.char.Char) -> bool {
+    morphir_sdk.char.is_digit(c) || between(c, 'a', 'f') || between(c, 'A', 'F')
+}
+
+priv fn between(c: Char, first: u32, last: u32) -> bool { c.scalar() >= first && c.scalar() <= last }
+
+/// A character without an upper-case form of one character, such as `ß`, does not change.
+pub fn to_upper(c: morphir_sdk.char.Char) -> morphir_sdk.char.Char { .Scalar(std.text.upper_char(c.scalar())) }
+
+/// A character without a lower-case form of one character does not change.
+pub fn to_lower(c: morphir_sdk.char.Char) -> morphir_sdk.char.Char { .Scalar(std.text.lower_char(c.scalar())) }
+
+/// Blood has no locale, so this is `to_upper`.
+pub fn to_locale_upper(c: morphir_sdk.char.Char) -> morphir_sdk.char.Char { morphir_sdk.char.to_upper(c) }
+
+/// Blood has no locale, so this is `to_lower`.
+pub fn to_locale_lower(c: morphir_sdk.char.Char) -> morphir_sdk.char.Char { morphir_sdk.char.to_lower(c) }
+
+pub fn to_code(c: morphir_sdk.char.Char) -> i64 { c.scalar().to_i64() }
+
+/// The character with the code `c`, or `U+FFFD` when `c` is not the code of a character.
+pub fn from_code(c: i64) -> morphir_sdk.char.Char {
+    let is_character = c >= 0 && c <= 0x10ffff && !(c >= 0xd800 && c <= 0xdfff)
+    .Scalar(std.text.Char(if is_character { c.to_u32() } else { 0xfffd }))
+}

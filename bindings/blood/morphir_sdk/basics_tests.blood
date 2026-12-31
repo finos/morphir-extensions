@@ -1,5 +1,7 @@
 namespace morphir_sdk.basics
 
+priv fn near(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.000000001 }
+
 test "integer division drops the fraction" {
     assert morphir_sdk.basics.integer_divide(7, 2) == 3
     assert morphir_sdk.basics.integer_divide(-7, 2) == -3
@@ -7,4 +9,103 @@ test "integer division drops the fraction" {
 
 test "integer division by zero gives zero" {
     assert morphir_sdk.basics.integer_divide(7, 0) == 0
+}
+
+test "arithmetic for a type variable number" {
+    assert morphir_sdk.basics.add(2i64, 3) == 5
+    assert morphir_sdk.basics.add(2.5f64, 3.0) == 5.5
+    assert morphir_sdk.basics.subtract(2i64, 3) == -1
+    assert morphir_sdk.basics.subtract(2.5f64, 3.0) == -0.5
+    assert morphir_sdk.basics.multiply(2i64, 3) == 6
+    assert morphir_sdk.basics.multiply(2.5f64, 3.0) == 7.5
+    assert morphir_sdk.basics.negate(42i64) == -42
+    assert morphir_sdk.basics.negate(-4.5f64) == 4.5
+    assert morphir_sdk.basics.abs(-16i64) == 16
+    assert morphir_sdk.basics.abs(3.14f64) == 3.14
+    assert morphir_sdk.basics.abs(-3.14f64) == 3.14
+}
+
+test "powers" {
+    assert morphir_sdk.basics.power(3i64, 2) == 9
+    assert morphir_sdk.basics.power(-2i64, 63) == std.i64.MIN
+    assert morphir_sdk.basics.power(3i64, 39) == 4052555153018976267
+    assert morphir_sdk.basics.power(0i64, 0) == 1
+    assert morphir_sdk.basics.power(1i64, -5) == 1
+    assert morphir_sdk.basics.power(-1i64, -5) == -1
+    assert morphir_sdk.basics.power(2.0f64, -1.0) == 0.5
+}
+
+test "a Float becomes an Int" {
+    assert [morphir_sdk.basics.round(1.0), morphir_sdk.basics.round(1.2), morphir_sdk.basics.round(1.5), morphir_sdk.basics.round(1.8)] == [1, 1, 2, 2]
+    assert [morphir_sdk.basics.round(-1.2), morphir_sdk.basics.round(-1.5), morphir_sdk.basics.round(-1.8), morphir_sdk.basics.round(-2.5)] == [-1, -1, -2, -2]
+    assert morphir_sdk.basics.round(0.49999999999999994) == 0
+    assert [morphir_sdk.basics.floor(1.8), morphir_sdk.basics.floor(-1.2)] == [1, -2]
+    assert [morphir_sdk.basics.ceiling(1.2), morphir_sdk.basics.ceiling(-1.8)] == [2, -1]
+    assert [morphir_sdk.basics.truncate(1.8), morphir_sdk.basics.truncate(-1.8)] == [1, -1]
+    assert morphir_sdk.basics.truncate(-9223372036854775808.0) == std.i64.MIN
+    assert morphir_sdk.basics.to_float(3) == 3.0
+}
+
+test "modulo has the sign of the divisor and the remainder that of the number" {
+    let modulo: Vec<i64> = []
+    let rest: Vec<i64> = []
+    for n in [-5i64, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5] {
+        modulo.push(morphir_sdk.basics.mod_by(4, n))
+        rest.push(morphir_sdk.basics.remainder_by(4, n))
+    }
+    assert modulo == [3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1]
+    assert rest == [-1, 0, -3, -2, -1, 0, 1, 2, 3, 0, 1]
+    assert morphir_sdk.basics.mod_by(-4, 5) == -3
+    assert morphir_sdk.basics.mod_by(-1, std.i64.MIN) == 0
+}
+
+test "a number becomes one in a range" {
+    assert morphir_sdk.basics.clamp(100i64, 200, 50) == 100
+    assert morphir_sdk.basics.clamp(100i64, 200, 150) == 150
+    assert morphir_sdk.basics.clamp(100i64, 200, 250) == 200
+}
+
+test "floating-point functions" {
+    let zero: f64 = 0.0
+    assert morphir_sdk.basics.is_na_n(zero / zero) && !morphir_sdk.basics.is_na_n(1.0 / zero)
+    assert morphir_sdk.basics.is_infinite(-1.0 / zero) && !morphir_sdk.basics.is_infinite(zero / zero)
+    assert morphir_sdk.basics.sqrt(9.0) == 3.0
+    assert near(morphir_sdk.basics.log_base(10.0, 100.0), 2.0) && near(morphir_sdk.basics.log_base(2.0, 256.0), 8.0)
+    assert near(morphir_sdk.basics.log_base(morphir_sdk.basics.e(), 1.0), 0.0)
+}
+
+test "angles" {
+    let pi = morphir_sdk.basics.pi()
+    assert near(morphir_sdk.basics.cos(morphir_sdk.basics.degrees(60.0)), 0.5)
+    assert near(morphir_sdk.basics.sin(morphir_sdk.basics.turns(1.0 / 12.0)), 0.5)
+    assert near(morphir_sdk.basics.tan(morphir_sdk.basics.radians(pi / 4.0)), 1.0)
+    assert near(morphir_sdk.basics.acos(0.5), pi / 3.0) && near(morphir_sdk.basics.asin(0.5), pi / 6.0)
+    assert near(morphir_sdk.basics.atan(1.0), pi / 4.0) && near(morphir_sdk.basics.atan_2(-1.0, -1.0), -3.0 * pi / 4.0)
+    let polar = morphir_sdk.basics.to_polar((3.0, 4.0))
+    assert near(polar.0, 5.0) && near(polar.1, 0.9272952180016122)
+    let point = morphir_sdk.basics.from_polar(polar)
+    assert near(point.0, 3.0) && near(point.1, 4.0)
+}
+
+test "comparable values" {
+    assert morphir_sdk.basics.max(42i64, 12345678) == 12345678
+    assert morphir_sdk.basics.max("abc", "xyz") == "xyz"
+    assert morphir_sdk.basics.min((1i64, "b"), (1i64, "a")) == (1, "a")
+    assert morphir_sdk.basics.compare(3i64, 4) == .LT
+    assert morphir_sdk.basics.compare("a", "a") == .EQ
+    let long: Vec<i64> = [1, 2]
+    let short: Vec<i64> = [1]
+    assert morphir_sdk.basics.compare(long, short) == .GT
+}
+
+test "append texts and lists" {
+    assert morphir_sdk.basics.append("hello", "world") == "helloworld"
+    let a: Vec<i64> = [1, 1, 2]
+    let b: Vec<i64> = [3, 5, 8]
+    assert morphir_sdk.basics.append(a, b) == [1, 1, 2, 3, 5, 8]
+}
+
+test "identity and always" {
+    assert morphir_sdk.basics.identity("a") == "a"
+    assert morphir_sdk.basics.always("a", 1i64) == "a"
 }

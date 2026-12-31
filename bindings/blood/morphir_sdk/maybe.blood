@@ -1,0 +1,55 @@
+/// The Morphir SDK module `Maybe`. A Morphir `Maybe` is an `Option` in Blood.
+namespace morphir_sdk.maybe
+
+pub fn and_then<A, B>(maybe: Option<A>, f: A -> Option<B>) -> Option<B> {
+    match maybe {
+        .Some(a) => f(a)
+        .None => .None
+    }
+}
+
+pub fn map<A, B>(maybe: Option<A>, f: A -> B) -> Option<B> {
+    match maybe {
+        .Some(a) => .Some(f(a))
+        .None => .None
+    }
+}
+
+/// The result of `f` when each value is there.
+pub fn map_2<A, B, R>(maybe_1: Option<A>, maybe_2: Option<B>, f: (A, B) -> R) -> Option<R> {
+    match (maybe_1, maybe_2) {
+        (.Some(a), .Some(b)) => .Some(f(a, b))
+        _ => .None
+    }
+}
+
+pub fn map_3<A, B, C, R>(maybe_1: Option<A>, maybe_2: Option<B>, maybe_3: Option<C>, f: (A, B, C) -> R) -> Option<R> {
+    match (maybe_1, maybe_2, maybe_3) {
+        (.Some(a), .Some(b), .Some(c)) => .Some(f(a, b, c))
+        _ => .None
+    }
+}
+
+pub fn map_4<A, B, C, D, R>(maybe_1: Option<A>, maybe_2: Option<B>, maybe_3: Option<C>, maybe_4: Option<D>, f: (A, B, C, D) -> R) -> Option<R> {
+    match (maybe_1, maybe_2, maybe_3, maybe_4) {
+        (.Some(a), .Some(b), .Some(c), .Some(d)) => .Some(f(a, b, c, d))
+        _ => .None
+    }
+}
+
+pub fn map_5<A, B, C, D, E, R>(maybe_1: Option<A>, maybe_2: Option<B>, maybe_3: Option<C>, maybe_4: Option<D>, maybe_5: Option<E>, f: (A, B, C, D, E) -> R) -> Option<R> {
+    match (maybe_1, maybe_2, maybe_3, maybe_4, maybe_5) {
+        (.Some(a), .Some(b), .Some(c), .Some(d), .Some(e)) => .Some(f(a, b, c, d, e))
+        _ => .None
+    }
+}
+
+/// The value, or `default` when there is none.
+pub fn with_default<A: std.Clone>(r#default: A, maybe: Option<A>) -> A {
+    match maybe {
+        .Some(a) => a.clone()
+        .None => r#default.clone()
+    }
+}
+
+pub fn has_value<A>(maybe: Option<A>) -> bool { maybe is .Some(_) }

@@ -1,0 +1,34 @@
+namespace morphir_sdk.maybe
+
+priv const NONE: Option<i64> = .None
+
+priv fn half(n: i64) -> Option<i64> { if n % 2 == 0 { .Some(n / 2) } else { .None } }
+
+test "a value that is there" {
+    let four: Option<i64> = .Some(4)
+    assert morphir_sdk.maybe.and_then(four, half) == .Some(2)
+    assert morphir_sdk.maybe.and_then(.Some(3i64), half) == .None
+    assert morphir_sdk.maybe.map(four, { n => "$n" }) == .Some("4")
+    assert morphir_sdk.maybe.with_default(100, four) == 4
+    assert morphir_sdk.maybe.has_value(four)
+}
+
+test "no value" {
+    assert morphir_sdk.maybe.and_then(NONE, half) == .None
+    assert morphir_sdk.maybe.map(NONE, { n => n + 1 }) == .None
+    assert morphir_sdk.maybe.with_default(100, NONE) == 100
+    assert !morphir_sdk.maybe.has_value(NONE)
+}
+
+test "more than one value" {
+    let one: Option<i64> = .Some(1)
+    let b: Option<str> = .Some("b")
+    assert morphir_sdk.maybe.map_2(one, b, { x, y => "$x$y" }) == .Some("1b")
+    assert morphir_sdk.maybe.map_2(NONE, b, { x, y => "$x$y" }) == .None
+    assert morphir_sdk.maybe.map_3(one, b, one, { x, y, z => "$x$y$z" }) == .Some("1b1")
+    assert morphir_sdk.maybe.map_3(one, b, NONE, { x, y, z => "$x$y$z" }) == .None
+    assert morphir_sdk.maybe.map_4(one, b, one, b, { x, y, z, v => "$x$y$z$v" }) == .Some("1b1b")
+    assert morphir_sdk.maybe.map_4(one, b, NONE, b, { x, y, z, v => "$x$y$z$v" }) == .None
+    assert morphir_sdk.maybe.map_5(one, b, one, b, one, { x, y, z, v, w => "$x$y$z$v$w" }) == .Some("1b1b1")
+    assert morphir_sdk.maybe.map_5(one, b, one, b, NONE, { x, y, z, v, w => "$x$y$z$v$w" }) == .None
+}

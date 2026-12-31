@@ -1,0 +1,21 @@
+/// The Morphir SDK module `Int`: integers with a fixed size.
+namespace morphir_sdk.int
+
+pub fn from_int_8(n: i8) -> i64 { n.to_i64() }
+
+pub fn to_int_8(n: i64) -> Option<i8> { if n >= -128 && n <= 127 { .Some(n.to_i8()) } else { .None } }
+
+pub fn from_int_16(n: i16) -> i64 { n.to_i64() }
+
+pub fn to_int_16(n: i64) -> Option<i16> { if n >= -32768 && n <= 32767 { .Some(n.to_i16()) } else { .None } }
+
+pub fn from_int_32(n: i32) -> i64 { n.to_i64() }
+
+pub fn to_int_32(n: i64) -> Option<i32> {
+    if n >= -2147483648 && n <= 2147483647 { .Some(n.to_i32()) } else { .None }
+}
+
+pub fn from_int_64(n: i64) -> i64 { n }
+
+/// `Int` has 64 bits in Blood, so there is always a result.
+pub fn to_int_64(n: i64) -> Option<i64> { .Some(n) }

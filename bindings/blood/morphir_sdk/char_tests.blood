@@ -1,0 +1,33 @@
+namespace morphir_sdk.char
+
+priv fn char(c: str) -> morphir_sdk.char.Char { morphir_sdk.string.to_list(c)[0] }
+
+priv fn all_of(s: str, f: morphir_sdk.char.Char -> bool) -> bool { morphir_sdk.string.all(s, f) }
+
+test "the kinds of a character are ASCII kinds" {
+    assert all_of("ABZ", morphir_sdk.char.is_upper) && !morphir_sdk.string.any("a0-Σ", morphir_sdk.char.is_upper)
+    assert all_of("abz", morphir_sdk.char.is_lower) && !morphir_sdk.string.any("A0-π", morphir_sdk.char.is_lower)
+    assert all_of("aZ", morphir_sdk.char.is_alpha) && !morphir_sdk.string.any("0π", morphir_sdk.char.is_alpha)
+    assert all_of("aZ09", morphir_sdk.char.is_alpha_num) && !morphir_sdk.string.any("-π", morphir_sdk.char.is_alpha_num)
+    assert all_of("0189", morphir_sdk.char.is_digit) && !morphir_sdk.string.any("a٣", morphir_sdk.char.is_digit)
+    assert all_of("017", morphir_sdk.char.is_oct_digit) && !morphir_sdk.string.any("89a", morphir_sdk.char.is_oct_digit)
+    assert all_of("09afAF", morphir_sdk.char.is_hex_digit) && !morphir_sdk.string.any("gG-", morphir_sdk.char.is_hex_digit)
+}
+
+test "upper and lower case" {
+    assert morphir_sdk.char.to_upper(char("é")) == char("É") && morphir_sdk.char.to_lower(char("Σ")) == char("σ")
+    assert morphir_sdk.char.to_locale_upper(char("z")) == char("Z") && morphir_sdk.char.to_locale_lower(char("Z")) == char("z")
+    assert morphir_sdk.char.to_upper(char("ß")) == char("ß") && morphir_sdk.char.to_upper(char("7")) == char("7")
+}
+
+test "codes" {
+    assert morphir_sdk.char.to_code(char("A")) == 65 && morphir_sdk.char.to_code(char("木")) == 0x6728
+    assert morphir_sdk.char.to_code(char("𝌆")) == 0x1d306
+    assert morphir_sdk.char.from_code(0x1d306) == char("𝌆") && morphir_sdk.char.from_code(0) == char("\0")
+    for code in [-1i64, 0xd800, 0xdfff, 0x110000] { assert morphir_sdk.char.from_code(code) == char("\u{fffd}") }
+}
+
+test "characters have an order and a text" {
+    assert morphir_sdk.list.sort(morphir_sdk.string.to_list("zé😀a")) == morphir_sdk.string.to_list("azé😀")
+    assert "${char("é")}" == "'é'"
+}

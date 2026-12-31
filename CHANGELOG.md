@@ -17,7 +17,8 @@ Each extension has its own version and release tag `extension/<short-id>/v<versi
   `add-blood-ir-binding`).
 - `bindings/blood/morphir_blood_extension`, the start of an extension `morphir-blood` that
   generates Blood code from a Morphir Library of IR version 3 or 4. It speaks MEP `0.1` and
-  generates records, custom types and aliases; values and most SDK types give a diagnostic.
+  generates records, custom types and aliases; values give a diagnostic. Its package
+  `morphir_sdk` has the SDK modules Basics, Char, String, List, Maybe, Result, Tuple and Int.
   There is no release (OpenSpec change `add-blood-extension`).
 
 ### Changed

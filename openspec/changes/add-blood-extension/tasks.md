@@ -35,12 +35,12 @@ Bead `morphir-k4gf` (label `repo:morphir-extensions`).
 
 ## 3. SDK for simple rules
 
-- [ ] 3.1 Add the list of SDK names and types from morphir-elm at a fixed commit, with a
+- [x] 3.1 Add the list of SDK names and types from morphir-elm at a fixed commit, with a
   coverage test and a documented list of exceptions (SDK-1); verify that the test fails
   for a missing function.
-- [ ] 3.2 Add Basics, Int, Maybe, Result, Tuple and List with the closure as the last
+- [x] 3.2 Add Basics, Int, Maybe, Result, Tuple and List with the closure as the last
   argument; verify with unit tests, including division by zero and overflow (NUM-1).
-- [ ] 3.3 Add Char and String; verify with unit tests that include text that is not ASCII.
+- [x] 3.3 Add Char and String; verify with unit tests that include text that is not ASCII.
 
 ## 4. Values
 
@@ -49,7 +49,8 @@ Bead `morphir-k4gf` (label `repo:morphir-extensions`).
 - [ ] 4.2 Generate literals, operators, calls, records, fields, tuples, lists, `let`, `if` and
   constructors, with the copies that ownership needs (OWN-1); verify with a sample whose
   functions the tests call, also the function of the `Point` and `Position` scenario and the
-  constructors with a `Box`.
+  constructors with a `Box`. A literal list or number as an argument of a generic function needs
+  its type in Blood (`0i64`, or a `let` with a type).
 - [ ] 4.3 Generate matches without list patterns, then list patterns as guards (PAT-1); verify
   with tests for each pattern kind, nested patterns and an empty list.
 - [ ] 4.4 Refuse native and external bodies, holes, integer literals out of range and content

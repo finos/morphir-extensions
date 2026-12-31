@@ -1,0 +1,14 @@
+/// The Morphir SDK module `Tuple`.
+namespace morphir_sdk.tuple
+
+pub fn pair<A: std.Clone, B: std.Clone>(a: A, b: B) -> (A, B) { (a.clone(), b.clone()) }
+
+pub fn first<A: std.Clone, B>(tuple: (A, B)) -> A { tuple.0.clone() }
+
+pub fn second<A, B: std.Clone>(tuple: (A, B)) -> B { tuple.1.clone() }
+
+pub fn map_first<A, B: std.Clone, X>(tuple: (A, B), f: A -> X) -> (X, B) { (f(tuple.0), tuple.1.clone()) }
+
+pub fn map_second<A: std.Clone, B, Y>(tuple: (A, B), f: B -> Y) -> (A, Y) { (tuple.0.clone(), f(tuple.1)) }
+
+pub fn map_both<A, B, X, Y>(tuple: (A, B), f: A -> X, g: B -> Y) -> (X, Y) { (f(tuple.0), g(tuple.1)) }

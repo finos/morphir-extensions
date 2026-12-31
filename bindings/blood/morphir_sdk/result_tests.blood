@@ -1,0 +1,39 @@
+namespace morphir_sdk.result
+
+priv fn ok(n: i64) -> Result<i64, str> { .Ok(n) }
+
+priv fn err(text: str) -> Result<i64, str> { .Err(text.clone()) }
+
+priv fn half(n: i64) -> Result<i64, str> { if n % 2 == 0 { .Ok(n / 2) } else { .Err("odd") } }
+
+test "one result" {
+    assert morphir_sdk.result.and_then(ok(4), half) == ok(2)
+    assert morphir_sdk.result.and_then(ok(3), half) == err("odd")
+    assert morphir_sdk.result.and_then(err("x"), half) == err("x")
+    assert morphir_sdk.result.map(ok(4), { n => n + 1 }) == ok(5)
+    assert morphir_sdk.result.map(err("x"), { n => n + 1 }) == err("x")
+    assert morphir_sdk.result.map_error(err("x"), { x => x.len() }) == .Err(1)
+    assert morphir_sdk.result.map_error(ok(4), { x => x.len() }) == .Ok(4)
+    assert morphir_sdk.result.with_default(0, ok(4)) == 4
+    assert morphir_sdk.result.with_default(0, err("x")) == 0
+}
+
+test "a result and a maybe" {
+    assert morphir_sdk.result.to_maybe(ok(4)) == .Some(4)
+    assert morphir_sdk.result.to_maybe(err("x")) == .None
+    assert morphir_sdk.result.from_maybe("x", .Some(4i64)) == ok(4)
+    let none: Option<i64> = .None
+    assert morphir_sdk.result.from_maybe("x", none) == err("x")
+}
+
+test "more than one result gives the first error" {
+    assert morphir_sdk.result.map_2(ok(1), ok(2), { a, b => a + b }) == ok(3)
+    assert morphir_sdk.result.map_2(err("x"), err("y"), { a, b => a + b }) == err("x")
+    assert morphir_sdk.result.map_2(ok(1), err("y"), { a, b => a + b }) == err("y")
+    assert morphir_sdk.result.map_3(ok(1), ok(2), ok(3), { a, b, c => a + b + c }) == ok(6)
+    assert morphir_sdk.result.map_3(ok(1), err("y"), err("z"), { a, b, c => a + b + c }) == err("y")
+    assert morphir_sdk.result.map_4(ok(1), ok(2), ok(3), ok(4), { a, b, c, d => a + b + c + d }) == ok(10)
+    assert morphir_sdk.result.map_4(ok(1), ok(2), ok(3), err("z"), { a, b, c, d => a + b + c + d }) == err("z")
+    assert morphir_sdk.result.map_5(ok(1), ok(2), ok(3), ok(4), ok(5), { a, b, c, d, e => a + b + c + d + e }) == ok(15)
+    assert morphir_sdk.result.map_5(ok(1), ok(2), err("x"), ok(4), err("z"), { a, b, c, d, e => a + b + c + d + e }) == err("x")
+}
