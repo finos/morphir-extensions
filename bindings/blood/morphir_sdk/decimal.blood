@@ -1,0 +1,146 @@
+/// The Morphir SDK module `Decimal`, on the official Blood package `decimal`. A number has 96 bits,
+/// thus 28 digits, and at most 28 of them after the point. When a result needs more digits after the
+/// point, it is the nearest number, and the one with an even last digit when two are equally near. A
+/// result that is too large stops the program.
+namespace morphir_sdk.decimal
+
+/// A decimal number. `1.2` and `1.20` are equal.
+@derive(Copy, Eq, Ord)
+pub struct Decimal { pub value: decimal.Decimal }
+
+impl std.Show for Decimal {
+    fn show(d: Self, mut s: str) { s.push(morphir_sdk.decimal.to_string(d)) }
+}
+
+/// Stops the program when a result is too large.
+priv fn checked(result: Result<decimal.Decimal, std.Overflow>) -> morphir_sdk.decimal.Decimal {
+    match result {
+        .Ok(value) => Decimal { value }
+        .Err(_) => morphir_sdk.basics.stop("the number is too large for a Decimal")
+    }
+}
+
+/// The number in `text`, multiplied by `10^exponent`.
+priv fn scaled(text: str, exponent: i64) -> morphir_sdk.decimal.Decimal {
+    checked(try { decimal.Decimal.parse("${text}e$exponent") catch { _ => fail std.Overflow {} } })
+}
+
+/// The number of a literal in generated code. It is not a function of Morphir. The generator refuses
+/// a literal that is not exact here.
+pub fn literal(text: str) -> morphir_sdk.decimal.Decimal {
+    checked(try { decimal.Decimal.parse(text) catch { _ => fail std.Overflow {} } })
+}
+
+pub fn from_int(n: i64) -> morphir_sdk.decimal.Decimal { Decimal { value: decimal.Decimal.from_i64(n) } }
+
+/// The number that `String.fromFloat` writes. `NaN`, an infinite number and a number that is too
+/// large stop the program.
+pub fn from_float(f: f64) -> morphir_sdk.decimal.Decimal {
+    checked(try { decimal.Decimal.parse(morphir_sdk.string.from_float(f)) catch { _ => fail std.Overflow {} } })
+}
+
+pub fn hundred(n: i64) -> morphir_sdk.decimal.Decimal { scaled("$n", 2) }
+
+pub fn thousand(n: i64) -> morphir_sdk.decimal.Decimal { scaled("$n", 3) }
+
+pub fn million(n: i64) -> morphir_sdk.decimal.Decimal { scaled("$n", 6) }
+
+pub fn tenth(n: i64) -> morphir_sdk.decimal.Decimal { scaled("$n", -1) }
+
+pub fn hundredth(n: i64) -> morphir_sdk.decimal.Decimal { scaled("$n", -2) }
+
+pub fn thousandth(n: i64) -> morphir_sdk.decimal.Decimal { scaled("$n", -3) }
+
+/// Basis points: `bps 25` is `0.0025`.
+pub fn bps(n: i64) -> morphir_sdk.decimal.Decimal { scaled("$n", -4) }
+
+pub fn millionth(n: i64) -> morphir_sdk.decimal.Decimal { scaled("$n", -6) }
+
+/// The number for a text such as `-12.50` or `1.5e-3`. There is none when the number is too large.
+pub fn from_string(text: str) -> Option<morphir_sdk.decimal.Decimal> {
+    if !is_number(text) { return .None }
+    let value = decimal.Decimal.parse(text) catch { std.Malformed { .. } | std.Overflow {} => return .None }
+    .Some(Decimal { value })
+}
+
+/// `-`, digits, a point with digits, and `e` with an exponent. Only the first digits are necessary.
+priv fn is_number(text: str) -> bool {
+    let at = digits_end(text, sign_end(text, 0)) ?? return false
+    if at < text.len() && text.byte(at) == '.' { at = digits_end(text, at + 1) ?? return false }
+    if at < text.len() && text.byte(at) == 'e' { at = digits_end(text, sign_end(text, at + 1)) ?? return false }
+    at == text.len()
+}
+
+priv fn sign_end(text: str, start: u64) -> u64 { if start < text.len() && text.byte(start) == '-' { start + 1 } else { start } }
+
+/// The end of the digits at `start`, or `None` when there is no digit.
+priv fn digits_end(text: str, start: u64) -> Option<u64> {
+    let at = start
+    while at < text.len() && std.text.is_ascii_digit(text.byte(at)) { at += 1 }
+    if at == start { .None } else { .Some(at) }
+}
+
+/// The digits without an exponent and without zeros at the end: `1500`, `-0.25`.
+pub fn to_string(decimal_value: morphir_sdk.decimal.Decimal) -> str { decimal_value.value.normalize().to_str() }
+
+/// The nearest `Float`.
+pub fn to_float(d: morphir_sdk.decimal.Decimal) -> f64 { d.value.to_f64() }
+
+pub fn add(a: morphir_sdk.decimal.Decimal, b: morphir_sdk.decimal.Decimal) -> morphir_sdk.decimal.Decimal {
+    checked(try a.value.checked_add(b.value))
+}
+
+pub fn sub(a: morphir_sdk.decimal.Decimal, b: morphir_sdk.decimal.Decimal) -> morphir_sdk.decimal.Decimal {
+    checked(try a.value.checked_sub(b.value))
+}
+
+pub fn negate(value: morphir_sdk.decimal.Decimal) -> morphir_sdk.decimal.Decimal { Decimal { value: value.value.neg() } }
+
+pub fn mul(a: morphir_sdk.decimal.Decimal, b: morphir_sdk.decimal.Decimal) -> morphir_sdk.decimal.Decimal {
+    checked(try a.value.checked_mul(b.value))
+}
+
+/// There is no result when `b` is 0.
+pub fn div(a: morphir_sdk.decimal.Decimal, b: morphir_sdk.decimal.Decimal) -> Option<morphir_sdk.decimal.Decimal> {
+    if b.value.is_zero() { return .None }
+    .Some(checked(try { a.value.checked_div(b.value) catch { _ => fail std.Overflow {} } }))
+}
+
+/// `a / b`, or `default` when `b` is 0.
+pub fn div_with_default(r#default: morphir_sdk.decimal.Decimal, a: morphir_sdk.decimal.Decimal, b: morphir_sdk.decimal.Decimal) -> morphir_sdk.decimal.Decimal {
+    morphir_sdk.decimal.div(a, b) ?? r#default
+}
+
+/// The number without the digits after the point.
+pub fn truncate(d: morphir_sdk.decimal.Decimal) -> morphir_sdk.decimal.Decimal { Decimal { value: d.value.trunc() } }
+
+/// The nearest integer, and the even one when two are equally near: `2.5` gives `2`.
+pub fn round(d: morphir_sdk.decimal.Decimal) -> morphir_sdk.decimal.Decimal { checked(try d.value.round()) }
+
+pub fn gt(a: morphir_sdk.decimal.Decimal, b: morphir_sdk.decimal.Decimal) -> bool { a > b }
+
+pub fn gte(a: morphir_sdk.decimal.Decimal, b: morphir_sdk.decimal.Decimal) -> bool { a >= b }
+
+pub fn eq(a: morphir_sdk.decimal.Decimal, b: morphir_sdk.decimal.Decimal) -> bool { a == b }
+
+pub fn neq(a: morphir_sdk.decimal.Decimal, b: morphir_sdk.decimal.Decimal) -> bool { a != b }
+
+pub fn lt(a: morphir_sdk.decimal.Decimal, b: morphir_sdk.decimal.Decimal) -> bool { a < b }
+
+pub fn lte(a: morphir_sdk.decimal.Decimal, b: morphir_sdk.decimal.Decimal) -> bool { a <= b }
+
+pub fn compare(a: morphir_sdk.decimal.Decimal, b: morphir_sdk.decimal.Decimal) -> morphir_sdk.basics.Order { morphir_sdk.basics.compare(a, b) }
+
+pub fn abs(value: morphir_sdk.decimal.Decimal) -> morphir_sdk.decimal.Decimal { Decimal { value: value.value.abs() } }
+
+/// `value / 10^n`.
+pub fn shift_decimal_left(n: i64, value: morphir_sdk.decimal.Decimal) -> morphir_sdk.decimal.Decimal { scaled(value.value.to_str(), -n) }
+
+/// `value * 10^n`.
+pub fn shift_decimal_right(n: i64, value: morphir_sdk.decimal.Decimal) -> morphir_sdk.decimal.Decimal { scaled(value.value.to_str(), n) }
+
+pub fn zero() -> morphir_sdk.decimal.Decimal { morphir_sdk.decimal.from_int(0) }
+
+pub fn one() -> morphir_sdk.decimal.Decimal { morphir_sdk.decimal.from_int(1) }
+
+pub fn minus_one() -> morphir_sdk.decimal.Decimal { morphir_sdk.decimal.from_int(-1) }

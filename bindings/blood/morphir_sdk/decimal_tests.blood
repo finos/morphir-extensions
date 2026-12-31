@@ -1,0 +1,109 @@
+/// The expected texts come from the same calls in Elm, except where the README of `morphir_sdk` lists
+/// a difference.
+namespace morphir_sdk.decimal
+
+/// A function takes the literals of a test as they are in the test.
+priv fn d(text: str) -> morphir_sdk.decimal.Decimal { morphir_sdk.decimal.literal(text) }
+
+priv fn read(text: str) -> str {
+    match morphir_sdk.decimal.from_string(text) {
+        .Some(number) => "$number"
+        .None => "Nothing"
+    }
+}
+
+test "numbers from an Int" {
+    assert "${morphir_sdk.decimal.from_int(-120)}" == "-120" && "${morphir_sdk.decimal.from_int(std.i64.MIN)}" == "-9223372036854775808"
+    assert "${morphir_sdk.decimal.hundred(3)}" == "300" && "${morphir_sdk.decimal.thousand(-29)}" == "-29000"
+    assert "${morphir_sdk.decimal.million(1234567)}" == "1234567000000" && "${morphir_sdk.decimal.million(std.i64.MAX)}" == "9223372036854775807000000"
+    assert "${morphir_sdk.decimal.tenth(3)}" == "0.3" && "${morphir_sdk.decimal.hundredth(1234567)}" == "12345.67"
+    assert "${morphir_sdk.decimal.thousandth(-29)}" == "-0.029" && "${morphir_sdk.decimal.bps(25)}" == "0.0025"
+    assert "${morphir_sdk.decimal.millionth(10)}" == "0.00001"
+    assert "${morphir_sdk.decimal.zero()},${morphir_sdk.decimal.one()},${morphir_sdk.decimal.minus_one()}" == "0,1,-1"
+}
+
+test "numbers from and to a Float" {
+    let texts: Vec<str> = []
+    for f in [0.1f64, -1.5, 123456789.125, 1e-7, 0.30000000000000004, -0.0, 1e21, 1e-40] { texts.push("${morphir_sdk.decimal.from_float(f)}") }
+    assert std.text.join(texts, ",") == "0.1,-1.5,123456789.125,0.0000001,0.30000000000000004,0,1000000000000000000000,0"
+    assert morphir_sdk.decimal.to_float(d("1.10")) == 1.1 && morphir_sdk.decimal.to_float(d("-0.000000000000000001")) == -1e-18
+    assert morphir_sdk.decimal.to_float(d("12345678901234567890123456789")) == 1.2345678901234568e28
+}
+
+test "numbers from and to a text" {
+    let texts: Vec<str> = []
+    for text in ["1.50", "-1.50", "007", "000.50", "-0.0", "0", "1e5", "1.5e-3", "0e5"] { texts.push(read(text)) }
+    assert std.text.join(texts, ",") == "1.5,-1.5,7,0.5,0,0,100000,0.0015,0"
+    for text in ["", "-", "+5", "5.", ".5", "-.5", "1.2.3", "1e", "1e+5", "1E5", "1_0", " 1", "1 ", "abc", "NaN"] { assert read(text) == "Nothing" }
+    // Elm gives `Nothing` for these.
+    let more: Vec<str> = []
+    for text in ["-0", "00", "12e3", "1.50e3", "-1e2"] { more.push(read(text)) }
+    assert std.text.join(more, ",") == "0,0,12000,1500,-100"
+}
+
+test "28 digits" {
+    assert read("0.1234567890123456789012345678") == "0.1234567890123456789012345678"
+    assert read("1234567890123.123456789012345") == "1234567890123.123456789012345"
+    assert read("79228162514264337593543950335") == "79228162514264337593543950335" && read("79228162514264337593543950336") == "Nothing"
+    assert read("1e28") == "10000000000000000000000000000" && read("1e29") == "Nothing" && read("1e99999999999999999999") == "Nothing"
+    // The nearest number, and the even one in the middle.
+    assert read("0.12345678901234567890123456785") == "0.1234567890123456789012345678" && read("0.12345678901234567890123456775") == "0.1234567890123456789012345678"
+    assert read("1e-28") == "0.0000000000000000000000000001" && read("1e-29") == "0" && read("1e-99999999999999999999") == "0"
+    assert "${morphir_sdk.decimal.add(d("9999999999999999999999999999"), d("0.4"))}" == "9999999999999999999999999999"
+    assert "${morphir_sdk.decimal.mul(d("0.0000000000000000001"), d("0.0000000000000000001"))}" == "0"
+}
+
+test "arithmetic" {
+    assert "${morphir_sdk.decimal.add(d("0.1"), d("0.2"))}" == "0.3" && "${morphir_sdk.decimal.add(d("1.50"), d("-1.5"))}" == "0"
+    assert "${morphir_sdk.decimal.sub(d("1"), d("0.0000000000000000000000000001"))}" == "0.9999999999999999999999999999"
+    assert "${morphir_sdk.decimal.mul(d("1.5"), d("-2"))}" == "-3" && "${morphir_sdk.decimal.mul(d("19.99"), d("3.500"))}" == "69.965"
+    assert "${morphir_sdk.decimal.negate(d("1.50"))}" == "-1.5" && "${morphir_sdk.decimal.negate(d("0"))}" == "0" && "${morphir_sdk.decimal.abs(d("-1.50"))}" == "1.5"
+}
+
+test "division" {
+    let texts: Vec<str> = []
+    for pair in [("10", "4"), ("100", "-8"), ("1.5", "0.5"), ("0", "5"), ("1", "3"), ("-2", "3"), ("100", "0.07")] {
+        texts.push("${morphir_sdk.decimal.div(d(pair.0), d(pair.1)) ?? d("7777")}")
+    }
+    assert std.text.join(texts, ",") == "2.5,-12.5,3,0,0.3333333333333333333333333333,-0.6666666666666666666666666667,1428.5714285714285714285714286"
+    assert morphir_sdk.decimal.div(d("1"), d("0.00")) is .None && morphir_sdk.decimal.div(d("0"), d("0")) is .None
+    assert "${morphir_sdk.decimal.div_with_default(d("7"), d("1"), d("0"))},${morphir_sdk.decimal.div_with_default(d("7"), d("1"), d("8"))}" == "7,0.125"
+}
+
+test "rounding to an integer" {
+    let rounded: Vec<str> = []
+    let cut: Vec<str> = []
+    for text in ["0.5", "1.5", "2.5", "-0.5", "-1.5", "-2.5", "2.4", "-2.6", "0.500000001", "120", "99.5"] {
+        rounded.push("${morphir_sdk.decimal.round(d(text))}")
+        cut.push("${morphir_sdk.decimal.truncate(d(text))}")
+    }
+    assert std.text.join(rounded, ",") == "0,2,2,0,-2,-2,2,-3,1,120,100"
+    assert std.text.join(cut, ",") == "0,1,2,0,-1,-2,2,-2,0,120,99"
+}
+
+test "moving the point" {
+    let left: Vec<str> = []
+    let right: Vec<str> = []
+    for n in [0i64, 2, 5, -2, 27, 30] { left.push("${morphir_sdk.decimal.shift_decimal_left(n, d("123.45"))}") }
+    for n in [0i64, 1, 2, 5, 12, -2] { right.push("${morphir_sdk.decimal.shift_decimal_right(n, d("123.45"))}") }
+    assert std.text.join(left, ",") == "123.45,1.2345,0.0012345,12345,0.0000000000000000000000001234,0.0000000000000000000000000001"
+    assert std.text.join(right, ",") == "123.45,1234.5,12345,12345000,123450000000000,1.2345"
+}
+
+test "rounding to cents" {
+    let texts: Vec<str> = []
+    for text in ["33.333333333333333333333333333", "19.985", "19.995", "-0.125", "100", "1234567890123456789012345.675"] {
+        let cents = morphir_sdk.decimal.shift_decimal_left(2, morphir_sdk.decimal.round(morphir_sdk.decimal.shift_decimal_right(2, d(text))))
+        texts.push("$cents ${cents.value}")
+    }
+    assert std.text.join(texts, ",") == "33.33 33.33,19.98 19.98,20 20.00,-0.12 -0.12,100 100.00,1234567890123456789012345.68 1234567890123456789012345.68"
+}
+
+test "comparisons use the value and not the digits" {
+    let (small, large, same) = (d("1.2"), d("1.21"), d("1.200"))
+    assert morphir_sdk.decimal.eq(small, same) && small == same && !morphir_sdk.decimal.neq(small, same) && morphir_sdk.decimal.neq(small, large)
+    assert morphir_sdk.decimal.lt(small, large) && !morphir_sdk.decimal.lt(small, same) && morphir_sdk.decimal.lte(small, same) && !morphir_sdk.decimal.lte(large, small)
+    assert morphir_sdk.decimal.gt(large, small) && !morphir_sdk.decimal.gt(small, same) && morphir_sdk.decimal.gte(small, same) && !morphir_sdk.decimal.gte(small, large)
+    assert morphir_sdk.decimal.compare(small, large) is .LT && morphir_sdk.decimal.compare(small, same) is .EQ && morphir_sdk.decimal.compare(d("1"), d("-1")) is .GT
+    assert "$same" == "1.2"
+}

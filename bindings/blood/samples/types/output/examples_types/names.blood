@@ -1,0 +1,44 @@
+// Generated from the Morphir module `examples/types:names`. Do not edit.
+namespace examples_types.names
+
+/// Has the name of a Blood type.
+@derive(std.Eq, Ord, Show)
+pub enum Option {
+    None
+    Some(std.Option<i64>)
+}
+
+@derive(std.Eq, Ord, Show)
+pub struct Vec {
+    pub items: std.Vec<str>
+    pub result: std.Result<i64, str>
+}
+
+@derive(std.Eq, Ord, Show)
+pub enum Result<Option> {
+    Ok(Option, std.Option<Option>)
+    Err
+}
+
+@derive(std.Eq, Ord, Show)
+pub enum Eq {
+    Show
+    Eq
+}
+
+@derive(std.Eq, Ord, Show)
+pub enum Self_ {
+    Self_
+    r#String
+    _1st
+}
+
+@derive(std.Eq, Ord, Show)
+pub struct r#String {
+    pub r#type: str
+    pub r#match: i64
+    pub r#self: bool
+    pub _1st: i64
+    pub value_in_usd: f64
+    pub std: str
+}

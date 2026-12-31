@@ -1,0 +1,9 @@
+// Generated from the Morphir module `examples/types:package`. Do not edit.
+namespace examples_types.package
+
+@derive(Eq, Ord, Show)
+pub struct Holder {
+    pub secrets: Vec<examples_types.rules.due_date.Secret>
+    pub path: Vec<examples_types.geometry.Point>
+    pub local: (i64, i64)
+}

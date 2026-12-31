@@ -1,0 +1,53 @@
+// Generated from the Morphir module `pricing:scalars`. Do not edit.
+/// Main scalars
+namespace pricing.scalars
+
+/// Scalar fixture
+pub fn huge() -> i64 {
+    9223372036854775807
+}
+
+/// Scalar fixture
+pub fn rate() -> morphir_sdk.decimal.Decimal {
+    morphir_sdk.decimal.literal("+12.3400E-2")
+}
+
+/// Scalar fixture
+pub fn negative_zero() -> f64 {
+    -0.0
+}
+
+/// Scalar fixture
+pub fn tiny() -> f64 {
+    5e-324
+}
+
+/// Scalar fixture
+pub fn enabled() -> bool {
+    true
+}
+
+/// Scalar fixture
+pub fn label() -> str {
+    "λ😀\n\"\\$$(forbidden)"
+}
+
+/// Scalar fixture
+pub fn letter() -> morphir_sdk.char.Char {
+    morphir_sdk.char.Char.Scalar(std.text.Char('😀'))
+}
+
+/// Scalar fixture
+pub fn nothing() -> () {
+    ()
+}
+
+/// Scalar fixture
+priv fn hidden() -> bool {
+    false
+}
+
+/// Scalar fixture
+pub fn sdk() -> bool {
+    false
+}

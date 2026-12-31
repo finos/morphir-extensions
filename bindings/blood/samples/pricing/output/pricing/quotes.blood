@@ -1,0 +1,47 @@
+// Generated from the Morphir module `pricing:quotes`. Do not edit.
+namespace pricing.quotes
+
+@derive(Eq, Ord, Show)
+pub struct Quote {
+    pub price: morphir_sdk.decimal.Decimal
+    pub quantity: i64
+}
+
+@derive(Eq, Ord, Show)
+pub enum Status {
+    Approved(morphir_sdk.decimal.Decimal)
+    Rejected
+}
+
+pub fn total(r#quote: pricing.quotes.Quote) -> morphir_sdk.decimal.Decimal {
+    morphir_sdk.decimal.mul(r#quote.price, morphir_sdk.decimal.from_int(r#quote.quantity))
+}
+
+/// Scalar fixture
+pub fn sample() -> pricing.quotes.Quote {
+    pricing.quotes.Quote { quantity: 3, price: morphir_sdk.decimal.literal("12.50") }
+}
+
+pub fn reprice(r#quote: pricing.quotes.Quote, price: morphir_sdk.decimal.Decimal) -> pricing.quotes.Quote {
+    pricing.quotes.Quote { price: price.clone(), ..r#quote.clone() }
+}
+
+pub fn difference(first: i64, second: i64) -> i64 {
+    first - second
+}
+
+pub fn captured(offset: i64, amount: i64) -> i64 {
+    offset + amount
+}
+
+/// Scalar fixture
+pub fn approved() -> pricing.quotes.Status {
+    pricing.quotes.Status.Approved(morphir_sdk.decimal.literal("37.50"))
+}
+
+pub fn status_amount(status: pricing.quotes.Status) -> morphir_sdk.decimal.Decimal {
+    match status {
+        .Approved(amount) => amount.clone()
+        .Rejected => morphir_sdk.decimal.literal("0")
+    }
+}

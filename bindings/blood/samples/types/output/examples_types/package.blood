@@ -1,0 +1,7 @@
+/// Generated from the Morphir package `examples/types`. Do not edit.
+Package {
+    name: "examples_types"
+    src: "."
+    caps: []
+    deps: [Dep { name: "morphir_sdk" }]
+}

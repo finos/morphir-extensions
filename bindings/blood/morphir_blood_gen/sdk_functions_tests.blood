@@ -127,8 +127,8 @@ priv fn differences(files: Vec<SourceFile>, exceptions: Vec<str>) -> Vec<str> fa
             if !available.contains(needed) { out.push("$key needs $needed") }
         }
         for text in available {
-            // Two functions are not in Morphir.
-            let is_extra = text == "stop(str) -> A" || text.starts_with("group_values(")
+            // Three functions are not in Morphir.
+            let is_extra = text == "stop(str) -> A" || text == "literal(str) -> Decimal" || text.starts_with("group_values(")
             if !known.contains(text) && !is_extra { out.push("$name has $text, which is not in the list") }
         }
     }

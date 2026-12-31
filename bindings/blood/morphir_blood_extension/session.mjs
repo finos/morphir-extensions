@@ -85,8 +85,16 @@ class Plugin {
     return this.#output.toString("utf8");
   }
 
-  request(id, method, params = {}) {
-    const answer = JSON.parse(this.send(JSON.stringify({ jsonrpc: "2.0", id, method, params })));
+  request(id, method, params = {}) { return this.#answer(id, JSON.stringify({ jsonrpc: "2.0", id, method, params })); }
+
+  /** Sends the text of a model as it is: JavaScript would change its large numbers. */
+  generate(id, ir) {
+    const answer = this.#answer(id, `{"jsonrpc":"2.0","id":${id},"method":"morphir.backend.generate","params":{"ir":${ir},"target":"${target}","options":{}}}`);
+    return answer.result;
+  }
+
+  #answer(id, text) {
+    const answer = JSON.parse(this.send(text));
     assert.equal(answer.jsonrpc, "2.0");
     assert.equal(answer.id, id);
     return answer;
@@ -124,18 +132,18 @@ const tooDeep = JSON.parse(plugin.send(nested(20000)));
 assert.equal(tooDeep.error.code, -32700);
 
 if (models.length === 0) {
-  for (const sample of ["customer", "types", "values", "functions"]) {
+  for (const sample of ["customer", "schema", "pricing", "types", "values", "functions"]) {
     models.push(fileURLToPath(new URL(`../samples/${sample}/model.json`, import.meta.url)));
   }
 }
 for (const model of models) {
   // A sample has the name of its folder.
   const name = basename(model) === "model.json" ? basename(dirname(model)) : basename(model, ".json");
-  const ir = JSON.parse(readFileSync(model, "utf8"));
-  const first = plugin.request(5, "morphir.backend.generate", { ir, target, options }).result;
+  const ir = readFileSync(model, "utf8");
+  const first = plugin.generate(5, ir);
   assert.equal(first.success, true, JSON.stringify(first.diagnostics));
   assert.deepEqual(first.diagnostics, []);
-  assert.deepEqual(plugin.request(6, "morphir.backend.generate", { ir, target }).result, first, "two runs are equal");
+  assert.deepEqual(plugin.generate(6, ir), first, "two runs are equal");
   for (const { path, content, binary } of first.artifacts) {
     assert.equal(binary, false);
     const file = join(outputFolder, name, path);

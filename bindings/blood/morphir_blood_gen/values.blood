@@ -87,6 +87,13 @@ priv fn Body.check_numbers(mut b: Body) {
             b.problem("number_out_of_range", "has the number $digits, which is outside the range of `i64`")
         }
     }
+    let decimals: Vec<morphir_ir.Decimal> = []
+    for e in b.expressions { if e.node is .Literal { literal } && literal is .Decimal { value } { decimals.push(value.clone()) } }
+    for p in b.patterns { if p.node is .Literal { literal } && literal is .Decimal { value } { decimals.push(value.clone()) } }
+    for value in decimals {
+        let number: Option<decimal.Decimal> = try decimal.Decimal.parse_exact(value.text())
+        if number is .None { b.problem("number_out_of_range", "has the decimal number ${value.text()}, which needs more than 96 bits or more than 28 digits after the point") }
+    }
 }
 
 /// The name for a local function outside its definition.
@@ -328,8 +335,9 @@ fn Generator.literal_code(mut g: Generator, mut b: Body, literal: morphir_ir.v4.
             if b.terms.is_named(tpe, "morphir/SDK:basics#int") || b.terms.get(tpe) is .Open { .. } { return number_code(value.text(), "i64", is_known) }
             atom("morphir_sdk.basics.Number.of_int<${g.term_text(mut b, tpe, scope)?}>(${value.text()})")
         }
-        // The first step refuses them.
-        .Decimal { .. } | .Document { .. } => atom("()")
+        .Decimal { value } => atom("morphir_sdk.decimal.literal(${quoted(value.text())})")
+        // The first step refuses it.
+        .Document { .. } => atom("()")
     }
 }
 

@@ -6,5 +6,8 @@ Package {
     caps: []
     // Only the tests read files: the samples and the sources of `morphir_sdk`.
     test_caps: [.Fs]
-    deps: [ Dep { name: "morphir_ir" } ]
+    deps: [
+        Dep { name: "morphir_ir" }
+        Dep { name: "decimal", source: .Blood }
+    ]
 }

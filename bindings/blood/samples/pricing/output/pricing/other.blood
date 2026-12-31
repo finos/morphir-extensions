@@ -1,0 +1,7 @@
+// Generated from the Morphir module `pricing:other`. Do not edit.
+namespace pricing.other
+
+/// Scalar fixture
+pub fn r#copy() -> i64 {
+    pricing.scalars.huge()
+}

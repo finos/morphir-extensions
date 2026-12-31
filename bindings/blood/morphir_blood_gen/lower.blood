@@ -553,10 +553,7 @@ priv fn Body.literal_type(mut b: Body, literal: morphir_ir.v4.Literal) -> u64 {
         // Morphir writes `0` for an `Int` and for a `Float`.
         .Integer { .. } => b.terms.add(.Open { class: Class { is_number: true } })
         .Float { .. } => b.sdk("morphir/SDK:basics#float")
-        .Decimal { .. } => {
-            b.problem("unsupported_value", "has a decimal literal; `morphir_sdk` does not have decimal numbers yet")
-            b.terms.open()
-        }
+        .Decimal { .. } => b.sdk("morphir/SDK:decimal#decimal")
         .Document { .. } => {
             b.problem("unsupported_value", "has a document literal, which has no Blood type")
             b.terms.open()

@@ -1,0 +1,60 @@
+// Generated from the Morphir module `examples/types:collections`. Do not edit.
+namespace examples_types.collections
+
+@derive(Eq, Ord, Show)
+pub enum Tree<A> {
+    Leaf
+    Node(examples_types.collections.Tree<A>, A, examples_types.collections.Tree<A>)
+}
+
+@derive(Eq, Ord, Show)
+pub enum Rose<A> {
+    Rose(A, Vec<examples_types.collections.Rose<A>>)
+}
+
+@derive(Eq, Ord, Show)
+pub struct Boxed<A> {
+    pub value: A
+}
+
+// `Count` has the same fields as `examples_types.collections.Boxed` and uses that struct.
+
+@derive(Eq, Ord, Show)
+pub struct Marked<A> {
+    pub value: A
+    pub mark: str
+}
+
+@derive(Eq, Ord, Show)
+pub enum Folder {
+    Folder(examples_types.collections.Entry)
+}
+
+@derive(Eq, Ord, Show)
+pub struct Entry {
+    pub name: str
+    pub folders: Vec<examples_types.collections.Folder>
+    pub parent: Option<examples_types.collections.Folder>
+}
+
+@derive(Eq, Ord, Show)
+pub enum Tag<Phantom> {
+    Tag(str)
+}
+
+@derive(Eq, Ord, Show)
+pub struct EachForm {
+    pub yes: bool
+    pub letter: morphir_sdk.char.Char
+    pub nothing: ()
+    pub comparison: morphir_sdk.basics.Order
+    pub impossible: Option<morphir_sdk.basics.Never>
+    pub small: i8
+    pub medium: i16
+    pub large: i32
+    pub full: i64
+    pub triple: (i64, str, Vec<bool>)
+    pub outcome: Result<Option<i64>, str>
+    pub tree: examples_types.collections.Tree<(str, f64)>
+    pub tag: examples_types.collections.Tag<i64>
+}

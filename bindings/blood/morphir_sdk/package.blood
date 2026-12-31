@@ -4,4 +4,5 @@ Package {
     name: "morphir_sdk"
     src: "."
     caps: []
+    deps: [Dep { name: "decimal", source: .Blood }]
 }

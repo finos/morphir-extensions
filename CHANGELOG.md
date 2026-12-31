@@ -20,8 +20,8 @@ Each extension has its own version and release tag `extension/<short-id>/v<versi
   generates records, custom types, aliases and functions with literals, operators, calls,
   records, `let`, `if` and matches. Lambdas, partial applications and local functions work
   as arguments of a call; functions in data give a diagnostic. Its package `morphir_sdk` has
-  the SDK modules Basics, Char, String, List, Maybe, Result, Tuple, Dict, Set, Int, Key and
-  Aggregate. `mise run blood:lcr` generates and checks the full Liquidity Coverage Ratio
+  the SDK modules Basics, Char, String, List, Maybe, Result, Tuple, Dict, Set, Int, Decimal,
+  Key and Aggregate. `bindings/blood/samples` has models with their generated code. `mise run blood:lcr` generates and checks the full Liquidity Coverage Ratio
   example of finos/morphir.
   There is no release (OpenSpec change `add-blood-extension`).
 

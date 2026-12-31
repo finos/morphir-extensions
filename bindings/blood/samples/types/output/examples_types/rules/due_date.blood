@@ -1,0 +1,22 @@
+// Generated from the Morphir module `examples/types:rules/due-date`. Do not edit.
+namespace examples_types.rules.due_date
+
+// `Position` has the same fields as `examples_types.geometry.Point` and uses that struct.
+
+/// Only for this module.
+// Private in Morphir. A different part of the output uses it.
+@derive(Eq, Ord, Show)
+pub struct Secret {
+    pub key: str
+}
+
+@derive(Eq, Ord, Show)
+priv struct Local {
+    pub only_here: i64
+}
+
+// The constructors are private in Morphir.
+@derive(Eq, Ord, Show)
+pub enum Token {
+    Token(str)
+}

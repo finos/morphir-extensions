@@ -1,0 +1,39 @@
+// Generated from the Morphir module `acme/customer:customer`. Do not edit.
+/// Customer domain.
+namespace acme_customer.customer
+
+/// A customer record.
+@derive(Eq, Ord, Show)
+pub struct Customer {
+    pub customer_id: str
+    pub nickname: Option<str>
+    pub status: acme_customer.customer.Status
+}
+
+/// Customer status.
+@derive(Eq, Ord, Show)
+pub enum Status {
+    Inactive
+    Active
+}
+
+/// Every scalar and collection form.
+@derive(Eq, Ord, Show)
+pub struct Metrics {
+    pub active: bool
+    pub count: i64
+    pub extent: (i64, i64)
+    pub grade: morphir_sdk.char.Char
+    pub labels: morphir_sdk.set.Set<str>
+    pub ratio: f64
+    pub scores: morphir_sdk.dict.Dict<str, f64>
+    pub tags: Vec<str>
+    pub nothing: ()
+}
+
+/// A custom type carrying payloads.
+@derive(Eq, Ord, Show)
+pub enum Shape {
+    Circle(f64)
+    RoundedBox(f64, f64)
+}

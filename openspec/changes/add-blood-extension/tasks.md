@@ -73,12 +73,12 @@ Bead `morphir-k4gf` (label `repo:morphir-extensions`).
 
 ## 6. Decimal and samples
 
-- [ ] 6.1 Add Decimal on the official `decimal` package; verify with unit tests for rounding,
+- [x] 6.1 Add Decimal on the official `decimal` package; verify with unit tests for rounding,
   28 digits and overflow, and with the pricing sample.
-- [ ] 6.2 Commit the samples for the customer, schema and pricing files and for the model with
+- [x] 6.2 Commit the samples for the customer, schema and pricing files and for the model with
   each form (TEST-1); verify that a new run gives equal files, that `blood check` accepts
   each sample and that tests call their functions.
-- [ ] 6.3 Write the README for the extension and the SDK: how to use the output, the type table,
+- [x] 6.3 Write the README for the extension and the SDK: how to use the output, the type table,
   the exceptions, the number differences and the stack note; verify that the documented
   commands run.
 
