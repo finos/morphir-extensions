@@ -13,7 +13,7 @@ pub struct Outcome {
 
 /// Why a command failed.
 @derive(Copy, Eq, Show)
-pub enum ErrorCode { Syntax, CannotRead, InvalidModel, CannotWrite }
+pub enum ErrorCode { Syntax, CannotRead, InvalidModel, CannotConvert, CannotWrite }
 
 /// The stable spelling in a JSON result.
 pub fn ErrorCode.text(c: ErrorCode) -> str {
@@ -21,6 +21,7 @@ pub fn ErrorCode.text(c: ErrorCode) -> str {
         .Syntax => "syntax",
         .CannotRead => "cannot_read",
         .InvalidModel => "invalid_model",
+        .CannotConvert => "cannot_convert",
         .CannotWrite => "cannot_write",
     }
 }
@@ -28,7 +29,7 @@ pub fn ErrorCode.text(c: ErrorCode) -> str {
 /// 1 when the model is the problem, 2 when the command could not do its work.
 pub fn ErrorCode.exit_code(c: ErrorCode) -> u8 {
     match c {
-        .InvalidModel => 1,
+        .InvalidModel | .CannotConvert => 1,
         .Syntax | .CannotRead | .CannotWrite => 2,
     }
 }
@@ -60,6 +61,17 @@ pub enum Success {
     Help { text: str }
     Version { text: str }
     Validated { input: str, layout: Layout, version: morphir_ir.FormatVersion, distribution: str }
+    /// A model for the standard output.
+    Model { text: str }
+    Migrated {
+        input: str
+        output: str
+        input_version: morphir_ir.FormatVersion
+        output_version: morphir_ir.FormatVersion
+        input_layout: Layout
+        output_layout: Layout
+        file_count: u64
+    }
 }
 
 @derive(Eq, Show)
@@ -88,6 +100,10 @@ pub fn Report.outcome(r: Report, json: bool) -> Outcome {
         .Done(.Version { text }) => { out.push(closed(text)) }
         .Done(.Validated { input, version, distribution, .. }) => {
             err.push("${printable(input)}: the structure is correct ($distribution, version ${version.text()}). Types and references are not checked.\n")
+        }
+        .Done(.Model { text }) => { out.push(text) }
+        .Done(.Migrated { input, output, input_version, output_version, .. }) => {
+            err.push("Migration complete: ${printable(input)} (${input_version.text()}) to ${printable(output)} (${output_version.text()})\n")
         }
         .Failed { error, message } => {
             // The line of the diagnostic already has the message for the other codes.
@@ -182,6 +198,16 @@ priv fn write_success(mut w: std.json.Writer, success: Success) {
             w.begin_array()
             w.str("structure")
             w.end_array()
+        }
+        .Model { text } => { w.field_str("model", text) }
+        .Migrated { input, output, input_version, output_version, input_layout, output_layout, file_count } => {
+            w.field_str("input", input)
+            w.field_str("output", output)
+            w.field_str("inputVersion", input_version.text())
+            w.field_str("outputVersion", output_version.text())
+            w.field_str("inputLayout", input_layout.text())
+            w.field_str("outputLayout", output_layout.text())
+            w.field_u64("fileCount", file_count)
         }
     }
     w.end_object()

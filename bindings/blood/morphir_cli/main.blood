@@ -6,16 +6,18 @@ const NAME: str = "morphir-blood"
 /// There is no release yet.
 const VERSION: str = "0.1.0-dev"
 
-/// Checks Morphir models: JSON files and JSON document trees.
+/// Checks and migrates Morphir models: JSON files and JSON document trees.
 @derive(cli.Command)
 pub enum Command {
+    @cli.Command(help: "Convert a model to another IR version")
+    Migrate(Migrate)
     @cli.Command(help: "Check the structure of a model. Types and references are not checked")
     Validate(Validate)
 }
 
 /// The program: it gives the commands their access to the disk, and prints what they return.
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    deliver(provide { DiskInput } { run(std.os.args()) })
+    deliver(provide { DiskInput, DiskOutput } { run(std.os.args()) })
 }
 
 /// Prints an outcome and gives the exit code.
@@ -34,9 +36,10 @@ priv fn print(done: Outcome) -> u8 needs { std.sys.Stdio } fails { std.sys.IoErr
 }
 
 /// Does one command line. `args` does not have the name of the program.
-pub fn run(args: Vec<str>) -> Outcome needs { ModelInput } {
+pub fn run(args: Vec<str>) -> Outcome needs { ModelInput, ModelOutput } {
     let command = cli.parse_versioned<Command>(NAME, VERSION, args.clone()) catch { u => { return usage(u, wants_json(args)) } }
     match command {
+        .Migrate(options) => migrate(options),
         .Validate(options) => validate(options),
     }
 }

@@ -12,10 +12,10 @@ priv fn write_tree_with(root: str, type_text: str) needs { std.sys.Fs } fails { 
     std.sys.write_text("$root/pkg/p/m/t.type.json", type_text)?
 }
 
-const TYPE: str = r#"{"formatVersion":4,"name":"t","def":{"Public":{"TypeAliasDefinition":{"typeParams":[],"typeExp":{"Unit":{}}}}}}"#
+const TYPE: str = r#"{"formatVersion":4,"name":"t","def":{"Public":{"doc":"","TypeAliasDefinition":{"typeParams":[],"typeExp":{"Unit":{}}}}}}"#
 
 /// Runs a command line with the files of the caller.
-priv fn on_disk(args: Vec<str>) -> Outcome needs { std.sys.Fs } { provide { DiskInput } { run(args) } }
+priv fn on_disk(args: Vec<str>) -> Outcome needs { std.sys.Fs } { provide { DiskInput, DiskOutput } { run(args) } }
 
 priv fn words(line: str) -> Vec<str> {
     let out: Vec<str> = []
@@ -239,6 +239,7 @@ test "the commands of the README give the text of the README" {
         provide { std.sys.MemFs } {
             std.sys.write_text("morphir-ir.json", model)?
             std.sys.write_text("wrong.json", WRONG)?
+            std.sys.write_text("located.json", v4_library(LOCATED))?
             copy(files, "orders.morphir-dist")?
             let count: u64 = 0
             for part in readme.split("```console\n$ morphir-blood ") {
@@ -250,7 +251,7 @@ test "the commands of the README give the text of the README" {
                 let found = on_disk(words(block[0..end]))
                 std.r#test.assert_eq("README: ${block[0..end]}", "${found.err}${found.out}", "${block[end + 1..block.len()]}")
             }
-            assert count == 5
+            assert count == 7
         }
     }
 }

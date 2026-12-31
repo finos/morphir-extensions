@@ -20,9 +20,9 @@ Each extension has its own version and release tag `extension/<short-id>/v<versi
   `bindings/blood/morphir_ir_fs` reads and writes them in directories (OpenSpec change
   `add-blood-document-trees`).
 - `bindings/blood/morphir_cli`, the Morphir Blood CLI, with the command
-  `morphir-blood validate`. It checks the structure of a JSON file or a JSON document tree
-  and reports the problems as text or, with `--json`, as a `morphir/command-result`. There
-  is no release (OpenSpec change `add-blood-cli`).
+  `morphir-blood`. `validate` checks the structure of a JSON file or a JSON document tree,
+  and `migrate` writes a model as one JSON file of another IR version. With `--json`, the
+  result is a `morphir/command-result`. There is no release (OpenSpec change `add-blood-cli`).
 - The release workflow and `rust:bundle` can also release an extension that is written in
   Blood: `bindings/blood/extensions.toml` declares it. `qualify:moonbit` accepts
   `--model <file>` to replace its fixtures.

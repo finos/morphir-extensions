@@ -1,0 +1,65 @@
+/// JSON text with line breaks.
+namespace morphir_cli
+
+const STEP: u64 = 2
+
+/// Adds line breaks and an indentation of two spaces to JSON text that has no spaces between its
+/// tokens. The tokens do not change.
+///
+/// `std.json.format_pretty` gives the same text, but it refuses a depth of more than 128. The reader of a
+/// model accepts 1000.
+pub fn indented(compact: str) -> str {
+    let bytes: [u8] = compact
+    let out: str = ""
+    out.reserve(bytes.len() * 4)
+    let depth: u64 = 0
+    // The start of the text that is not in `out` yet.
+    let from: u64 = 0
+    let in_text = false
+    let i: u64 = 0
+    while i < bytes.len() {
+        let b = bytes[i]
+        i += 1
+        if in_text {
+            // The byte after `\` never ends the text.
+            if b == '\\' { i += 1 } else if b == '"' { in_text = false }
+            continue
+        }
+        match b {
+            '"' => { in_text = true }
+            '{' | '[' => {
+                // An empty object or array stays on its line.
+                if i < bytes.len() && (bytes[i] == '}' || bytes[i] == ']') { i += 1; continue }
+                depth += 1
+                out.push(compact[from..i])
+                from = i
+                line(mut out, depth)
+            }
+            '}' | ']' => {
+                depth -= 1
+                out.push(compact[from..i - 1])
+                from = i - 1
+                line(mut out, depth)
+            }
+            ',' => {
+                out.push(compact[from..i])
+                from = i
+                line(mut out, depth)
+            }
+            ':' => {
+                out.push(compact[from..i])
+                from = i
+                out.push(" ")
+            }
+            _ => {}
+        }
+    }
+    out.push(compact[from..bytes.len()])
+    out
+}
+
+/// Starts a new line.
+priv fn line(mut out: str, depth: u64) {
+    out.push("\n")
+    for _ in 0..depth * STEP { out.push(" ") }
+}

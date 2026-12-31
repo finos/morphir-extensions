@@ -26,23 +26,29 @@ pub struct LoadError {
 /// Reads models. It has no operation that changes something, so a command that needs only this
 /// service cannot change or delete a file.
 pub service ModelInput {
-    /// Reads a file, or a document tree when `path` is a directory.
-    fn load(path: str) -> Model fails { LoadError };
+    /// Reads a file, or a document tree when `path` is a directory. With `any_name`, a file with the
+    /// extension of another format is read as JSON too.
+    fn load(path: str, any_name: bool) -> Model fails { LoadError };
 }
 
 /// Models on the disk.
 pub layer DiskInput: ModelInput needs { std.sys.Fs } {
-    fn load(path: str) -> Model fails { LoadError } {
+    fn load(path: str, any_name: bool) -> Model fails { LoadError } {
         let stat = std.sys.Fs.stat(path) catch { e => { fail unreadable(path, e.kind.message()) } }
-        if stat.kind == std.sys.FileKind.Dir { load_tree(path)? } else { load_file(path)? }
+        if stat.kind == std.sys.FileKind.Dir { return load_tree(path)? }
+        if !any_name && has_other_format(path) { fail unreadable(path, "this version reads only JSON") }
+        load_file(path)?
     }
 }
 
-priv fn load_file(path: str) -> Model needs { std.sys.Fs } fails { LoadError } {
+/// True for a name that says that the file has a format which this version does not know.
+priv fn has_other_format(path: str) -> bool {
     let name = path.lower()
-    for other in [".yaml", ".yml", ".ion"] {
-        if name.ends_with(other) { fail unreadable(path, "this version reads only JSON") }
-    }
+    for other in [".yaml", ".yml", ".ion"] { if name.ends_with(other) { return true } }
+    false
+}
+
+priv fn load_file(path: str) -> Model needs { std.sys.Fs } fails { LoadError } {
     let bytes = std.sys.Fs.read(path) catch { e => { fail unreadable(path, e.kind.message()) } }
     let result = morphir_ir.read_with(bytes, morphir_ir.ReadOptions {}) catch {
         r => { fail LoadError { error: .InvalidModel, problems: [problem(path, r.path, r)] } }

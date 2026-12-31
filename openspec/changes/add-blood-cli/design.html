@@ -205,13 +205,18 @@ warning[package_version_dropped]: the output does not have the package version 1
 Migration complete: orders.morphir-dist (4.0.0) to orders.json (4.0.0)</code></pre>
 <p>The option names the content, so a script does not drop something new after an update. The guide has <code>--allow-partial</code>, but that option is for incomplete
 nodes and does not say what is lost. The .NET CLI drops the version with a notice.</p>
+<p>One loss has no option: a classic model has the type of a function input two times, and version 4 has one place. When the two types are different, the migration rules of the IR keep the
+declared type, and the program gives a warning for each input. LCR has 20 such inputs.</p>
+<p>Documentation is optional in version 4. A type or value without it gets an empty text in a classic version, without a warning, because no text is lost and the classic reader already reads
+an absent text as an empty one. This replaces the rule of <code>add-blood-ir-binding</code>, which refused such a model with <code>unsupported_documentation_downgrade</code>. The MoonBit and
+Python bindings still refuse it. After a conversion back to version 4, the entry has an empty text and not an absent one.</p>
 <p><code>v3</code> means "a classic version 3", not "exactly 3.0": a model that already has the major version keeps its exact version, and a version 4 Specs distribution becomes
 3.1.0, because 3.0 has no such distribution. Without this rule, the tree of a 3.1 Specs distribution could not become one file.</p>
 
 <h3 id="cli-7">CLI-7. JSON with line breaks is the default</h3>
-<p>The library writes each document on one line. In Git, a change to one type would show the complete file as changed. The formatter is
-<code>std.json.format_pretty_with</code> of the Blood standard library, which works on the text of the values. In a test, a number with 30 digits and <code>1.50</code>
-did not change. Its limit for the output is 64 MiB when the caller gives none, so the program gives a limit that follows from the size of the input.</p>
+<p>The library writes each document on one line. In Git, a change to one type would show the complete file as changed. The program
+adds the line breaks between the tokens, so a number with 30 digits does not change. It gives the same text as <code>std.json.format_pretty</code> of the Blood standard library, and a
+test compares them. The program does not use that function, because it refuses a depth of more than 128, and the reader accepts 1000.</p>
 <p><code>--no-indent</code> gives the short form. The LCR model as version 4 has 12.1 MB with line breaks. The name is not <code>--compact</code>, because in .NET this option
 gives repeated names a short alias.</p>
 <p>Alternative: line breaks only in trees. Then one rule becomes two, and the .NET CLI also writes line breaks in both layouts.</p>
@@ -230,8 +235,9 @@ gives repeated names a short alias.</p>
 </tbody>
 </table>
 <p>A file goes to a temporary file beside the target, and a rename puts it in place. The write functions of the standard library replace a symbolic link with a file, as a test
-showed, so the program checks for a link first. <code>std.sys.Fs.write</code> also gave a new file the mode 0600, which other users cannot read, and
-<code>write_atomic</code> gave 0644; we use the second one.</p>
+showed, so the program checks for a link first. <code>std.sys.Fs.write</code> also gives a new file the mode 0600, which other users cannot read, and
+<code>write_atomic</code> does not keep the mode of the old file. The program thus uses <code>std.sys.AtomicFile</code>: a new file gets the usual mode, and a replaced file keeps its
+mode. The data is on the disk before the rename, because a loss of power must not leave an empty file in the place of the old model.</p>
 <p>For a tree, the Rust CLI replaced any directory. With <code>--output ~/work --output-layout vfs</code> it would remove everything there. With our rule, only files of a JSON
 document tree can be removed: <code>manifest.json</code>, and <code>module.json</code>, <code>*.type.json</code> and <code>*.value.json</code> under <code>pkg/</code>
 and <code>deps/</code>. The cost is that a tree with a <code>README.md</code> beside the model cannot be replaced; the user must move this file first.</p>

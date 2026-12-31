@@ -72,9 +72,18 @@ it SHALL write each document on one line. The form of the text MUST NOT change t
 - **WHEN** a model has an integer literal with 30 digits
 - **THEN** the output has the same 30 digits with and without `--no-indent`
 
+#### Scenario: Deep model
+- **WHEN** a model has the nesting depth that the reader accepts
+- **THEN** the command writes it with line breaks
+
 ### Requirement: Nothing is dropped without a request
 The command `migrate` SHALL refuse a model that the target cannot hold completely, except when the user names the content with
 `--drop`. The values of `--drop` are `source-locations` and `package-version`. A refusal that `--drop` can solve MUST name the option.
+Data that the migration rules of the IR drop, such as the second type of a function input, MUST give a warning with its location.
+
+#### Scenario: Input with two different types
+- **WHEN** a user migrates a version 3 file where the two types of a function input are different
+- **THEN** the output has the declared type, the command gives the warning `input_attributes_dropped` for this input, and the exit code is 0
 
 #### Scenario: Package version
 - **WHEN** a user migrates a tree whose manifest has a `version` to one file
@@ -108,6 +117,10 @@ output path. One file replaces an existing file. A tree goes only to a directory
 #### Scenario: Replace a directory that has other files
 - **WHEN** the output directory has a file that is not a part of a JSON document tree, such as `pkg/acme/README.md`, and the user gives `--replace`
 - **THEN** the command changes nothing, names the file, and gives exit code 2
+
+#### Scenario: Permissions
+- **WHEN** a user replaces a file that only its owner can read
+- **THEN** the new file has the same permissions
 
 #### Scenario: Symbolic link
 - **WHEN** the output path is a symbolic link

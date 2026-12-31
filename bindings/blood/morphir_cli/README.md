@@ -44,6 +44,41 @@ orders.morphir-dist/deps/morphir/_sdk/@/basics/int.type.json: error[missing_memb
 2 problems in 2 files
 ```
 
+## Migrate a model
+
+`migrate` converts a model to another IR version and writes it as one JSON file:
+
+```console
+$ morphir-blood migrate morphir-ir.json --output model.json
+Migration complete: morphir-ir.json (3.0.0) to model.json (4.0.0)
+```
+
+Without `--output`, the model goes to the standard output.
+
+| Option | Meaning |
+| --- | --- |
+| `-o`, `--output <PATH>` | The file to write. An existing file is replaced |
+| `--target-version <VERSION>` | `latest` (the default, version 4), `v4`, `classic` (version 3), `v3`, `v2` or `v1`, or only the number |
+| `--drop <CONTENT>` | Permits the loss of `source-locations` or `package-version`. You can give it two times |
+| `--no-indent` | Writes the model on one line |
+| `--input-format json` | Reads a file with another extension, such as `model.yaml`, as JSON |
+| `--output-format json` | The only format now. Give it, or a name that ends with `.json`: the default can change when the program can write YAML |
+| `--json` | With `--output`, writes the result as JSON. Without `--output`, it changes nothing |
+
+- A model that already has the major version keeps its exact version, for example 3.1.0 with `v3`.
+- If the output version cannot hold the model, the program writes nothing and gives the location in
+  the model. The location starts with `/modules`, because the JSON of each version is different:
+
+```console
+$ morphir-blood migrate located.json --target-version v3 --output model.json
+located.json: error[unsupported_attributes_downgrade] at /modules/m/types/t/tpe: a version 3 model cannot hold a source location; use --drop source-locations to write the model without them
+```
+
+- Documentation is optional. A type or value without it gets an empty text in versions 1 to 3.
+- A classic model has the type of a function input two times. If the two are different, version 4
+  keeps the declared type, and the program gives the warning `input_attributes_dropped`.
+- After an error, the output file has its old content. A symbolic link as output is refused.
+
 ## Exit codes
 
 | Exit code | Meaning |
@@ -52,7 +87,7 @@ orders.morphir-dist/deps/morphir/_sdk/@/basics/int.type.json: error[missing_memb
 | 1 | The model is the problem |
 | 2 | The command line is wrong, or the program cannot read an input or write an output |
 
-The standard output has only data: a JSON result, the help or the version. All other text goes to the
+The standard output has only data: a model, a JSON result, the help or the version. All other text goes to the
 standard error output.
 
 ## JSON results
@@ -69,10 +104,10 @@ The document has the profile `morphir/command-result` of the
 
 | Member | Content |
 | --- | --- |
-| `command` | `validate`, or `morphir-blood` for the help, the version and a wrong command line |
+| `command` | `validate`, `migrate`, or `morphir-blood` for the help, the version and a wrong command line |
 | `state`, `exitCode` | `succeeded` with 0, or `failed` with 1 or 2 |
-| `result` | Only after success. For `validate`: `input`, `layout` (`single-file` or `vfs`), `version`, `distribution` (`Library`, `Specs` or `Application`) and `checks`, which is always `["structure"]` |
-| `error` | Only after a failure: a `message` and a `code`, which is `syntax`, `cannot_read` or `invalid_model` |
+| `result` | Only after success. For `validate`: `input`, `layout` (`single-file` or `vfs`), `version`, `distribution` (`Library`, `Specs` or `Application`) and `checks`, which is always `["structure"]`. For `migrate`: `input`, `output`, `inputVersion`, `outputVersion`, `inputLayout`, `outputLayout` and `fileCount` |
+| `error` | Only after a failure: a `message` and a `code`, which is `syntax`, `cannot_read`, `invalid_model`, `cannot_convert` or `cannot_write` |
 | `diagnostics` | The problems and warnings. Each has `severity`, `code`, `message`, `file` and `path`, and also `line` and `column` when the file is not JSON |
 
 The codes of problems in a model are the codes of [`morphir_ir`](../morphir_ir/README.md).

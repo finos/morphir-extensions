@@ -1,0 +1,160 @@
+/// The command `migrate`.
+namespace morphir_cli
+
+/// The versions that a user can ask for.
+@derive(cli.Value, Copy, Eq, Show)
+pub enum Target {
+    Latest
+    @cli.Value(alias: "4")
+    V4
+    Classic
+    @cli.Value(alias: "3")
+    V3
+    @cli.Value(alias: "2")
+    V2
+    @cli.Value(alias: "1")
+    V1
+}
+
+priv fn Target.major(t: Target) -> u64 {
+    match t { .Latest | .V4 => 4, .Classic | .V3 => 3, .V2 => 2, .V1 => 1 }
+}
+
+/// The formats that this version knows.
+@derive(cli.Value, Copy, Eq, Show)
+pub enum Format { Json }
+
+/// Content that a user can permit to go away.
+@derive(cli.Value, Copy, Eq, Show)
+pub enum Content { SourceLocations, PackageVersion }
+
+/// The options of `migrate`.
+@derive(cli.Command)
+pub struct Migrate {
+    @cli.Command(positional: true, help: "A JSON file, or the directory of a JSON document tree")
+    input: str,
+    @cli.Command(short: "o", value_name: "PATH", help: "The file to write. Without it, the model goes to the standard output")
+    output: Option<str>,
+    @cli.Command(value_name: "VERSION", default: "latest", help: "The IR version of the output. `latest` is v4, `classic` is v3")
+    target_version: Target,
+    @cli.Command(value_name: "FORMAT", help: "The format of the input, for a file with another extension")
+    input_format: Option<Format>,
+    @cli.Command(value_name: "FORMAT", help: "The format of the output")
+    output_format: Option<Format>,
+    @cli.Command(long: "drop", value_name: "CONTENT", help: "Permit the loss of this content. You can give the option more than one time")
+    dropped: Vec<Content>,
+    @cli.Command(help: "Write the model on one line")
+    no_indent: bool,
+    @cli.Command(help: "With --output, write the result as JSON to the standard output")
+    json: bool,
+}
+
+/// A migrated model with its warnings.
+priv struct Migrated {
+    file: morphir_ir.File
+    warnings: Vec<Diagnostic>
+}
+
+/// Converts a model to another version. It writes only after the complete conversion succeeded.
+pub fn migrate(options: Migrate) -> Outcome needs { ModelInput, ModelOutput } {
+    // Without `--output`, the standard output has the model, so there is no place for a JSON result.
+    let json = options.json && options.output is .Some(_)
+    if options.output is .Some(path) && has_other_format(path) {
+        return OutputError { path: "$path", message: "this version writes only JSON; use a name that ends with .json" }.report("migrate").outcome(json)
+    }
+    let model = ModelInput.load(options.input, options.input_format is .Some(_)) catch { e => { return e.report("migrate").outcome(json) } }
+    let done = converted(options, model.file) catch { r => { return refused(options.input, r).outcome(json) } }
+    let text = document(done.file, options.no_indent) catch { r => { return refused(options.input, r).outcome(json) } }
+    let diagnostics = model.warnings.clone()
+    for w in done.warnings { diagnostics.push(w.clone()) }
+    let .Some(output) = options.output else {
+        return Report { command: "migrate", end: .Done(.Model { text }), diagnostics }.outcome(false)
+    }
+    ModelOutput.write_file(output, text) catch { e => { return e.report("migrate").outcome(json) } }
+    Report {
+        command: "migrate"
+        end: .Done(.Migrated {
+            input: options.input.clone()
+            output: "$output"
+            input_version: model.file.version()
+            output_version: done.file.version()
+            input_layout: model.layout
+            output_layout: .SingleFile
+            file_count: 1
+        })
+        diagnostics
+    }.outcome(json)
+}
+
+priv fn refused(input: str, r: morphir_ir.Refusal) -> Report {
+    Report {
+        command: "migrate"
+        end: .Failed { error: .CannotConvert, message: "$input: ${r.message}" }
+        diagnostics: [problem(input, r.path, r)]
+    }
+}
+
+/// The model in the version that the user asks for, as one file can hold it.
+priv fn converted(options: Migrate, file: morphir_ir.File) -> Migrated fails { morphir_ir.Refusal } {
+    let warnings: Vec<Diagnostic> = []
+    let input = without_version(options, file, mut warnings)?
+    let to = goal(input, options.target_version.major())
+    if to == input.version() { return Migrated { file: input, warnings } }
+    let result = morphir_ir.convert_with(input, to, morphir_ir.ConvertOptions { drop_source_locations: options.may_drop(.SourceLocations) }) catch {
+        r => {
+            if drop_helps(options, input, to, r) {
+                fail morphir_ir.Refusal { code: r.code, path: r.path.clone(), message: "a version ${to.major} model cannot hold a source location; use --drop source-locations to write the model without them" }
+            }
+            fail r
+        }
+    }
+    for w in result.warnings { warnings.push(warning(options.input, w.path, w)) }
+    Migrated { file: result.file, warnings }
+}
+
+priv fn Migrate.may_drop(m: Migrate, content: Content) -> bool {
+    for c in m.dropped { if c == content { return true } }
+    false
+}
+
+/// The version of the output. A model that already has the major version keeps its exact version, and
+/// 3.1 is the first classic version that has a Specs distribution.
+priv fn goal(file: morphir_ir.File, major: u64) -> morphir_ir.FormatVersion {
+    if file.version().major == major { return file.version() }
+    morphir_ir.FormatVersion { major, minor: if major == 3 && kind(file) == "Specs" { 1 } else { 0 } }
+}
+
+/// True when the conversion stops only because of a source location.
+priv fn drop_helps(options: Migrate, file: morphir_ir.File, to: morphir_ir.FormatVersion, first: morphir_ir.Refusal) -> bool {
+    if first.code != morphir_ir.Code.UnsupportedAttributesDowngrade || options.may_drop(.SourceLocations) { return false }
+    let second: Option<str> = try {
+        morphir_ir.convert_with(file, to, morphir_ir.ConvertOptions { drop_source_locations: true })?
+        .None
+    } catch { morphir_ir.Refusal { path, .. } => .Some(path) }
+    if second is .Some(path) { path != first.path } else { true }
+}
+
+/// Only a tree has a place for the version of the package. The user must permit its loss.
+priv fn without_version(options: Migrate, file: morphir_ir.File, mut warnings: Vec<Diagnostic>) -> morphir_ir.File fails { morphir_ir.Refusal } {
+    let .V4 { body } = file.distribution() else { return file.clone() }
+    let .Some(version) = body.package_version else { return file.clone() }
+    if !options.may_drop(.PackageVersion) {
+        fail morphir_ir.Refusal {
+            code: .UnsupportedPackageVersion
+            path: ""
+            message: "one file cannot hold the package version $version; use --drop package-version to write the file without it"
+        }
+    }
+    warnings.push(Diagnostic {
+        severity: .Warning, code: morphir_ir.Code.PackageVersionDropped.text(), file: options.input.clone(), path: ""
+        message: "the output does not have the package version $version"
+    })
+    let rest = morphir_ir.v4.Distribution { package: body.package.clone(), contents: body.contents.clone() }
+    morphir_ir.convert_to(morphir_ir.File.v4(rest), file.version())?.file
+}
+
+/// The text of one file, with a line break at its end.
+priv fn document(file: morphir_ir.File, no_indent: bool) -> str fails { morphir_ir.Refusal } {
+    let compact = morphir_ir.write(file)?
+    if no_indent { "$compact\n" } else { "${indented(compact)}\n" }
+}

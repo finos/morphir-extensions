@@ -34,11 +34,13 @@ command line. Tracked by bead `morphir-qlfe` (label `repo:morphir-extensions`).
 
 ### Modified Capabilities
 
+- `blood-ir-conversion`: a version 4 type or value without documentation can go to a classic version. Today it is refused.
 - `blood-ir-binding`: a program can ask to replace a document tree in a directory. Today it can only write a new one.
 
 ## Impact
 
-- New package `bindings/blood/morphir_cli`, and one new function in `bindings/blood/morphir_ir_fs`. `morphir_ir` does not change.
+- New package `bindings/blood/morphir_cli`, and one new function in `bindings/blood/morphir_ir_fs`. In `morphir_ir`,
+  only the rule for missing documentation changes.
 - New task `blood:cli`. It becomes a step of the existing CI job "Blood binding"; there is no new job.
 - No new external dependency. The package `cli` is a part of Blood.
 - Not in this change: `generate`, YAML and Ion, models from the network, `morphir.toml`, a release, and Windows.

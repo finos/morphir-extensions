@@ -1,0 +1,292 @@
+namespace morphir_cli
+
+/// A version 4 Library with one type. `text` is the content of the type.
+priv fn v4_library(text: str) -> str {
+    "{\"formatVersion\":4,\"distribution\":{\"Library\":{\"packageName\":\"p\",\"dependencies\":{},\"def\":{\"modules\":{\"m\":{\"Public\":{\"types\":{\"t\":{\"Public\":{\"doc\":\"\",\"TypeAliasDefinition\":{\"typeParams\":[],\"typeExp\":$text}}}},\"values\":{}}}}}}}}"
+}
+
+const UNIT: str = r#"{"Unit":{}}"#
+
+const LOCATED: str = r#"{"Unit":{"attributes":{"source":{"startLine":1,"startColumn":1,"endLine":1,"endColumn":2}}}}"#
+
+/// The content of a JSON text, without its line breaks.
+priv fn compact(text: str) -> str fails { morphir_ir.Refusal } { morphir_ir.Json.parse(text)?.text() }
+
+/// The names in a directory.
+priv fn names(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = std.sys.Fs.list(dir)?.map { e => e.name.clone() }
+    out.sort()
+    std.text.join(out, " ")
+}
+
+test "each version goes to each version that can hold it" {
+    provide { std.sys.Host } {
+        let v1 = std.sys.Fs.read_text("$FIXTURES/v1/rentals.json")?
+        let v2 = std.sys.Fs.read_text("$FIXTURES/v2/rentals.json")?
+        let v3 = std.sys.Fs.read_text("$FIXTURES/v3/example-project.json")?
+        provide { std.sys.MemFs } {
+            std.sys.write_text("1.json", v1)?
+            std.sys.write_text("2.json", v2)?
+            std.sys.write_text("3.json", v3)?
+            for from in ["1", "2", "3"] {
+                let original = morphir_ir.read(std.sys.Fs.read_text("$from.json")?)?.file
+                for to in ["v1", "v2", "v3", "classic", "v4", "latest", "1", "2", "3", "4"] {
+                    let found = on_disk(words("migrate $from.json --target-version $to -o out.json"))
+                    let major: u64 = match to { "v1" | "1" => 1, "v2" | "2" => 2, "v3" | "classic" | "3" => 3, _ => 4 }
+                    assert found.code == 0 && found.out == ""
+                    assert found.err.ends_with("Migration complete: $from.json ($from.0.0) to out.json ($major.0.0)\n")
+                    let want = morphir_ir.convert_to(original, morphir_ir.FormatVersion { major })?.file
+                    assert morphir_ir.read(std.sys.Fs.read_text("out.json")?)?.file == want
+                }
+            }
+        }
+    }
+}
+
+test "without a target, the output is version 4 and goes to the standard output" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("3.json", r#"{"formatVersion":3,"distribution":["Library",[["p"]],[],{"modules":[]}]}"#)?
+        let found = on_disk(["migrate", "3.json"])
+        assert found.code == 0 && found.err == ""
+        assert found.out.starts_with("{\n  \"formatVersion\": 4,\n") && found.out.ends_with("\n}\n")
+        // The documented option `--json` without `--output` gives the model too.
+        assert on_disk(["migrate", "3.json", "--json"]) == found
+        assert names(".")? == "3.json"
+    }
+}
+
+test "a model that has the major version keeps its exact version" {
+    provide { std.sys.Host } {
+        let single = std.sys.Fs.read_text("$FIXTURES/trees/acme-orders/v3.1/single-file.json")?
+        provide { std.sys.MemFs } {
+            let specs = r#"{"formatVersion":"3.1.0","distribution":["Specs",[["p"]],[],{"modules":[]}]}"#
+            std.sys.write_text("specs.json", specs)?
+            std.sys.write_text("patch.json", v4_library(UNIT).replace("\"formatVersion\":4", "\"formatVersion\":\"4.0.1\""))?
+            std.sys.write_text("orders.json", single)?
+            copy(morphir_ir.write_tree(morphir_ir.read(specs)?.file, morphir_ir.TreeOptions {})?, "specs")?
+            assert compact(on_disk(words("migrate specs.json --target-version v3")).out)? == specs
+            assert compact(on_disk(words("migrate specs --target-version v3")).out)? == specs
+            assert on_disk(words("migrate patch.json")).out.contains("\"formatVersion\": \"4.0.1\"")
+            // Version 4 to 3 gives 3.1 only when the distribution needs it.
+            assert on_disk(words("migrate specs.json -o specs4.json")).code == 0
+            assert compact(on_disk(words("migrate specs4.json --target-version v3")).out)? == specs
+            assert on_disk(words("migrate orders.json -o orders4.json")).code == 0
+            assert on_disk(words("migrate orders4.json --target-version v3")).out.contains("\"formatVersion\": 3,")
+            let old = on_disk(words("migrate specs.json --target-version v2"))
+            assert old.code == 1 && old.out == "" && old.err.starts_with("specs.json: error[specs_before_3_1]: ")
+        }
+    }
+}
+
+test "content that does not fit gives its location and writes nothing" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("app.json", r#"{"formatVersion":4,"distribution":{"Application":{"packageName":"p","dependencies":{},"def":{"modules":{}},"entryPoints":{}}}}"#)?
+        std.sys.write_text("name.json", v4_library(UNIT).replace("\"t\":", "\"s-3\":"))?
+        std.sys.write_text("out.json", "old")?
+        let app = on_disk(words("migrate app.json --target-version v3 -o out.json"))
+        assert app.code == 1 && app.out == "" && app.err.starts_with("app.json: error[unsupported_v4_downgrade]")
+        assert std.sys.Fs.read_text("out.json")? == "old" && names(".")? == "app.json name.json out.json"
+        let json = on_disk(words("migrate app.json --target-version v3 -o out.json --json"))
+        assert json.code == 1 && json.err == "" && json.out.contains("\"error\":{\"code\":\"cannot_convert\",\"message\":\"app.json: ")
+    }
+}
+
+test "a source location goes away only with the option" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("m.json", v4_library(LOCATED))?
+        std.sys.write_text("both.json", v4_library(LOCATED).replace("\"source\":", "\"constraints\":{\"a\":1},\"source\":"))?
+        let refused = on_disk(words("migrate m.json --target-version v3"))
+        assert refused.code == 1 && refused.out == ""
+        assert refused.err.starts_with("m.json: error[unsupported_attributes_downgrade] at /modules/m/types/t") && refused.err.contains("--drop source-locations")
+        let done = on_disk(words("migrate m.json --target-version v3 --drop source-locations"))
+        assert done.code == 0 && done.out != "" && done.err.starts_with("m.json: warning[source_location_dropped] at /modules/m/types/t")
+        // The option does not help with other attributes, so the message does not name it.
+        let both = on_disk(words("migrate both.json --target-version v3"))
+        assert both.code == 1 && !both.err.contains("--drop")
+        assert on_disk(words("migrate both.json --target-version v3 --drop source-locations")).code == 1
+        // Version 4 holds it.
+        assert on_disk(words("migrate m.json")).out.contains("startLine")
+    }
+}
+
+test "the version of a package goes away only with the option" {
+    provide { std.sys.MemFs } {
+        write_tree_with("t", TYPE)?
+        std.sys.write_text("t/manifest.json", r#"{"formatVersion":4,"distribution":"Library","package":"p","pathBudget":4000,"version":"1.2.0"}"#)?
+        for to in ["v4", "v3"] {
+            let refused = on_disk(words("migrate t --target-version $to"))
+            assert refused == told(1, "t: error[unsupported_package_version]: one file cannot hold the package version 1.2.0; use --drop package-version to write the file without it\n")
+            let done = on_disk(words("migrate t --target-version $to --drop source-locations --drop package-version"))
+            assert done.code == 0 && done.err == "t: warning[package_version_dropped]: the output does not have the package version 1.2.0\n"
+            assert !done.out.contains("1.2.0") && morphir_ir.read(done.out)?.warnings.is_empty()
+        }
+    }
+}
+
+test "line breaks do not change the model" {
+    provide { std.sys.Host } {
+        let model = std.sys.Fs.read_text("$FIXTURES/v4/complete-example.canonical.json")?
+        provide { std.sys.MemFs } {
+            std.sys.write_text("m.json", model)?
+            let long = on_disk(["migrate", "m.json"]).out
+            let short = on_disk(["migrate", "m.json", "--no-indent"]).out
+            assert long == "${std.json.format_pretty(short)?}\n"
+            let lines: u64 = 0
+            for _ in short.split("\n") { lines += 1 }
+            assert lines == 2 && short.ends_with("}\n") && long.contains("\n    ")
+            assert compact(long)? == compact(short)? && compact(short)? == compact(model)?
+        }
+    }
+}
+
+test "line breaks go only between tokens" {
+    for text in [r#"{"a":"{,:[\"]}\\","b":[],"c":{},"d":[[1,-2.50e1],{"é":null}],"\\":"\\\\"}"#, "[]", "1", r#""a,b""#] {
+        assert indented(text) == std.json.format_pretty(text)?
+    }
+}
+
+test "numbers and text keep their form" {
+    let number = "123456789012345678901234567890"
+    let model = r#"{"formatVersion":4,"distribution":{"Library":{"packageName":"p","dependencies":{},"def":{"modules":{"m":{"Public":{"types":{},"values":{"v":{"Public":{"ExpressionBody":{"inputTypes":{},"outputType":"morphir/SDK:basics#int","body":{"Literal":{"literal":{"IntegerLiteral":NUMBER}}}}}}}}}}}}}}"#.replace("NUMBER", number)
+    provide { std.sys.MemFs } {
+        std.sys.write_text("m.json", model)?
+        for option in ["", " --no-indent"] {
+            let found = on_disk(words("migrate m.json$option"))
+            assert found.code == 0 && found.out.contains(number)
+        }
+    }
+}
+
+test "a model at the depth limit gets line breaks" {
+    let deep: str = UNIT
+    for _ in 0..325 { deep = "{\"Tuple\":{\"elements\":[$deep]}}" }
+    provide { std.sys.MemFs } {
+        std.sys.write_text("deep.json", v4_library(deep))?
+        let found = on_disk(["migrate", "deep.json"])
+        assert found.code == 0
+        assert compact(found.out)? == compact(on_disk(["migrate", "deep.json", "--no-indent"]).out)?
+    }
+}
+
+test "the output can be the input" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("m.json", v4_library(UNIT))?
+        assert on_disk(words("migrate m.json -o m.json --target-version v3")).code == 0
+        assert std.sys.Fs.read_text("m.json")?.starts_with("{\n  \"formatVersion\": 3,")
+        assert names(".")? == "m.json"
+    }
+}
+
+test "an output that cannot be used stays as it is" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("m.json", v4_library(UNIT))?
+        std.sys.write_text("other", "mine")?
+        std.sys.Fs.symlink("other", "link.json")?
+        std.sys.Fs.make_dir_all("dir")?
+        assert on_disk(words("migrate m.json -o link.json")) == told(2, "link.json: error[cannot_write]: this is a symbolic link\n")
+        assert on_disk(words("migrate m.json -o dir")) == told(2, "dir: error[cannot_write]: this is a directory\n")
+        assert on_disk(words("migrate m.json -o other/m.json")).code == 2
+        for name in ["m.yaml", "m.YML", "m.ion"] {
+            let found = on_disk(words("migrate m.json -o $name --output-format json"))
+            assert found.code == 2 && found.err.contains("this version writes only JSON")
+        }
+        assert on_disk(["migrate", "m.json", "-o", ""]).code == 2
+        assert std.sys.Fs.read_text("other")? == "mine" && names(".")? == "dir link.json m.json other"
+        // Directories above the output are made.
+        assert on_disk(words("migrate m.json -o new/a/m.json")).code == 0 && names("new/a")? == "m.json"
+    }
+}
+
+test "the option for the format reads a file with another extension" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("model.yaml", v4_library(UNIT))?
+        assert on_disk(words("migrate model.yaml")).code == 2
+        assert on_disk(words("migrate model.yaml --input-format json")).code == 0
+        assert on_disk(words("migrate model.yaml --input-format yaml")).code == 2
+    }
+}
+
+const NO_FAULTS: std.sim.SimFsFaults = std.sim.SimFsFaults { eio_at: 0, space: 1000000 }
+
+test "after a disk error the output has the old model or the new model" {
+    let faults: Vec<std.sim.SimFsFaults> = []
+    for i in 1..20 {
+        faults.push(std.sim.SimFsFaults { eio_at: i, ..NO_FAULTS })
+        faults.push(std.sim.SimFsFaults { meta_eio_at: i, ..NO_FAULTS })
+        faults.push(std.sim.SimFsFaults { short_write_at: i, ..NO_FAULTS })
+    }
+    for space in [1u64, 100, 500] { faults.push(std.sim.SimFsFaults { space, ..NO_FAULTS }) }
+    let failed: u64 = 0
+    for is_present in [false, true] {
+        for f in faults {
+            provide { std.sim.SimDisk(), std.sys.SimFs } {
+                std.sys.Fs.make_dir_all("/w")?
+                std.sys.write_text("/m.json", v4_library(UNIT))?
+                if is_present { std.sys.write_text("/w/out.json", "old")? }
+                std.sim.Disk.faults(f)
+                let found = on_disk(words("migrate /m.json -o /w/out.json"))
+                std.sim.Disk.faults(NO_FAULTS)
+                let content: str = if std.sys.Fs.exists("/w/out.json")? { std.sys.Fs.read_text("/w/out.json")? } else { "" }
+                let is_new = content.ends_with("\n}\n")
+                assert found.code == 0 || found.code == 2
+                if found.code == 0 { assert is_new } else {
+                    failed += 1
+                    let old: str = if is_present { "old" } else { "" }
+                    assert if is_new { found.err.contains("the file has the new model") } else { content == old }
+                }
+            }
+        }
+    }
+    assert failed > 0
+}
+
+test "the output keeps the permissions of the old file" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("morphir-cli")?
+        let base = temp.path().clone()
+        // The directory must go away also after an error.
+        let found = try {
+            let path = std.path.join(base, "m.json")
+            std.sys.Fs.write_atomic(path, v4_library(UNIT))?
+            assert on_disk(["migrate", path.clone(), "-o", std.path.join(base, "new.json")]).code == 0
+            let readable = std.sys.Fs.stat(std.path.join(base, "new.json"))?.mode & 0o400
+            std.sys.Fs.write(std.path.join(base, "private.json"), b"old".to_vec())?
+            assert on_disk(["migrate", path.clone(), "-o", std.path.join(base, "private.json")]).code == 0
+            let mode = std.sys.Fs.stat(std.path.join(base, "private.json"))?.mode & 0o777
+            assert names(base)? == "m.json new.json private.json"
+            "${readable == 0o400} ${mode == 0o600}"
+        } catch { e => "$e" }
+        temp.close()?
+        std.r#test.assert_eq("modes", found, "true true")
+    }
+}
+
+test "the JSON result of a migration" {
+    provide { std.sys.MemFs } {
+        write_tree_with("t", TYPE)?
+        std.sys.write_text("t/manifest.json", r#"{"formatVersion":4,"distribution":"Library","package":"p","pathBudget":4000,"version":"1.2.0"}"#)?
+        let done = on_disk(words("migrate t --output m.json --target-version v3 --drop package-version --json"))
+        assert done.code == 0 && done.err == ""
+        std.r#test.assert_eq("done", done.out, "$HEAD\"migrate\",\"state\":\"succeeded\",\"exitCode\":0,\"result\":{\"input\":\"t\",\"output\":\"m.json\",\"inputVersion\":\"4.0.0\",\"outputVersion\":\"3.0.0\",\"inputLayout\":\"vfs\",\"outputLayout\":\"single-file\",\"fileCount\":1},\"diagnostics\":[{\"severity\":\"warning\",\"code\":\"package_version_dropped\",\"message\":\"the output does not have the package version 1.2.0\",\"file\":\"t\",\"path\":\"\"}]}\n")
+        let failed = on_disk(words("migrate t --output m.json --json"))
+        std.r#test.assert_eq("failed", failed.out, "$HEAD\"migrate\",\"state\":\"failed\",\"exitCode\":1,\"error\":{\"code\":\"cannot_convert\",\"message\":\"t: one file cannot hold the package version 1.2.0; use --drop package-version to write the file without it\"},\"diagnostics\":[{\"severity\":\"error\",\"code\":\"unsupported_package_version\",\"message\":\"one file cannot hold the package version 1.2.0; use --drop package-version to write the file without it\",\"file\":\"t\",\"path\":\"\"}]}\n")
+    }
+}
+
+test "a function input with two different types gives a warning" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("m.json", r#"{"formatVersion":3,"distribution":["Library",[["p"]],[],{"modules":[[[["m"]],{"access":"Public","value":{"types":[],"values":[[["f"],{"access":"Public","value":{"doc":"","value":{"inputTypes":[[["x"],["Unit",{}],["Variable",{},["a"]]]],"outputType":["Unit",{}],"body":["Unit",["Unit",{}]]}}}]]}}]]}]}"#)?
+        let found = on_disk(words("migrate m.json"))
+        assert found.code == 0 && found.err.starts_with("m.json: warning[input_attributes_dropped] at /modules/m/values/f/inputs/x: ")
+        assert found.out.contains("\"x\": \"a\"")
+    }
+}
+
+test "documentation is optional" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("in.json", v4_library(UNIT).replace("\"doc\":\"\",", ""))?
+        let found = on_disk(words("migrate in.json --target-version v3 --no-indent"))
+        assert found.code == 0 && found.err == ""
+        assert found.out.contains("\"doc\":\"\"")
+    }
+}

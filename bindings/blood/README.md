@@ -9,7 +9,7 @@ in WebAssembly.
 | --- | --- |
 | [`morphir_ir/`](morphir_ir/README.md) | The library |
 | [`morphir_ir_fs/`](morphir_ir_fs/README.md) | Document trees in directories, for the library |
-| [`morphir_cli/`](morphir_cli/README.md) | The command line program `morphir-blood`, which checks a model. There is no release |
+| [`morphir_cli/`](morphir_cli/README.md) | The command line program `morphir-blood`, which checks and migrates models. There is no release |
 | `morphir_mck_adapter/` | The adapter for the Morphir Compatibility Kit. For tests only |
 | `morphir_wasm_check/` | A WebAssembly module that tests the library at the depth limit. For tests only |
 | [`morphir_blood_extension/`](morphir_blood_extension/README.md) | A Morphir extension that generates Blood code. Its release tags are `extension/blood/v*` |

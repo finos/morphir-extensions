@@ -12,7 +12,7 @@ pub struct Validate {
 
 /// Checks the structure of a model. The type shows that it only reads: it has no way to change a file.
 pub fn validate(options: Validate) -> Outcome needs { ModelInput } {
-    let model = ModelInput.load(options.input) catch { e => { return e.report("validate").outcome(options.json) } }
+    let model = ModelInput.load(options.input, false) catch { e => { return e.report("validate").outcome(options.json) } }
     Report {
         command: "validate"
         end: .Done(.Validated {
