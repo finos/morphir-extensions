@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>add-blood-cli: design</title>
+<meta name="color-scheme" content="light dark">
+<style>
+:root { color-scheme: light dark; --bg: #fafafa; --fg: #18212f; --muted: #526071;
+  --line: #cbd5e1; --panel: #eef2f6; --link: #075caa; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #111827; --fg: #e5e7eb; --muted: #b0bdce;
+    --line: #475569; --panel: #1e293b; --link: #8cc8ff; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg);
+  font: 1rem/1.6 system-ui, sans-serif; }
+main { max-width: 70rem; margin: auto; padding: clamp(1rem, 4vw, 3rem); }
+h1, h2, h3 { line-height: 1.25; overflow-wrap: anywhere; }
+h2 { margin-top: 2rem; border-bottom: 1px solid var(--line); padding-bottom: .4rem; }
+a { color: var(--link); }
+a:focus-visible { outline: 3px solid var(--link); outline-offset: 3px; }
+.meta { color: var(--muted); }
+.toc, pre, details { background: var(--panel); border: 1px solid var(--line);
+  border-radius: .4rem; padding: 1rem; }
+code { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+pre { overflow-x: auto; } pre code { overflow-wrap: normal; }
+table { border-collapse: collapse; width: 100%; }
+th, td { border: 1px solid var(--line); padding: .6rem; text-align: left;
+  overflow-wrap: anywhere; }
+svg { max-width: 100%; height: auto; }
+@media print { main { max-width: none; padding: 0; } pre, tr { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<main>
+<h1>add-blood-cli: design</h1>
+<p class="meta">OpenSpec change | 2026-12-31 | CLI-1 to CLI-9 approved by Damian</p>
+
+<nav class="toc" aria-label="Contents">
+<ul>
+<li><a href="#context">Context</a></li>
+<li><a href="#goals">Goals and non-goals</a></li>
+<li><a href="#decisions">Decisions</a></li>
+<li><a href="#risks">Risks and trade-offs</a></li>
+<li><a href="#migration">Migration plan</a></li>
+</ul>
+</nav>
+
+<h2 id="context">Context</h2>
+<p>See <a href="proposal.md">proposal.md</a> for the reason. This page follows one user, who has a version 3 file from morphir-elm and
+wants a version 4 document tree in Git:</p>
+<pre><code class="language-console">$ morphir-blood validate morphir-ir.json
+morphir-ir.json: the structure is correct (Library, version 3.0.0). Types and references are not checked.
+
+$ morphir-blood migrate morphir-ir.json --output orders.morphir-dist
+Migration complete: morphir-ir.json (3.0.0) to orders.morphir-dist (4.0.0, 7 files)
+
+$ # edit order.type.json by hand
+$ morphir-blood validate orders.morphir-dist
+orders.morphir-dist/pkg/acme/orders/domain/order.type.json: error[missing_member] at /def: missing member "typeExp"
+1 problem in 1 file</code></pre>
+<p>Three other command lines set the expectations of this user:</p>
+<table>
+<thead><tr><th>CLI</th><th>State</th><th>What it does with a model</th></tr></thead>
+<tbody>
+<tr><td>Rust</td><td>Source removed from finos/morphir on 2026-11-10. The guide <code>ir-migrate.md</code> is still published</td>
+<td><code>migrate</code> between versions 3 and 4 (only upward), formats and layouts</td></tr>
+<tr><td>.NET 0.5.0-alpha.7</td><td>Active</td><td><code>model convert</code> changes the layout and keeps the version. <code>model verify</code> checks against
+the JSON Schema. <code>validate</code> runs analyzers</td></tr>
+<tr><td>MoonBit</td><td>Active</td><td>No command for the version or layout. Its JSON results have the profile <code>morphir/command-result</code></td></tr>
+</tbody>
+</table>
+<p>A prototype of this design compiled and ran with Blood 0.0.28. The measurements on this page come from it. It is not a part of
+this change.</p>
+
+<h2 id="goals">Goals and non-goals</h2>
+<p><strong>Goals:</strong> the commands of the published <code>morphir migrate</code> guide work when they use local JSON files; a user cannot lose a
+model or a part of it without a message; the type of each command shows if it can change files; a second backend or format does not change
+the structure of the program.</p>
+<p><strong>Non-goals:</strong> <code>generate</code>, YAML, Ion and models from the network; <code>morphir.toml</code>; checks of types and references; the .NET
+stream of JSON events (<code>--json=stream</code>); shell completion; a release and Windows. The options <code>--expanded</code>, <code>--allow-partial</code>,
+<code>--force-refresh</code> and <code>--no-cache</code> of the guide are not accepted, because they would have no effect.</p>
+
+<h2 id="decisions">Decisions</h2>
+<p><strong>Decided by agents and approved by Damian on 2026-12-31:</strong> CLI-1 to CLI-9. Damian selected the name <code>morphir-blood</code>.</p>
+
+<h3 id="cli-1">CLI-1. A new package, and the parser of Blood</h3>
+<p>The program is the package <code>bindings/blood/morphir_cli</code>, and its command is <code>morphir-blood</code>.
+Damian selected this name, because it follows <code>morphir-elm</code>. The name <code>morphir</code> would hide another CLI on the <code>PATH</code>.</p>
+<p>The released extension already has the id <code>morphir-blood</code>, and its files have names such as <code>morphir-blood-0.1.0.wasm</code>. The two do not
+collide when they run: one is a command, the other is the id of a WASM module. The id does not change. To keep them apart in text, the documentation says "the Morphir Blood
+CLI" and "the extension <code>morphir-blood</code>". The names of the release files and tags of the CLI must be different from those of the extension, and the release
+plan selects them.</p>
+<p>The package <code>cli</code> of Blood reads the command line from a type:</p>
+<pre><code class="language-blood">@derive(cli.Command)
+pub struct Validate {
+    @cli.Command(positional: true, help: "A JSON file or the directory of a document tree")
+    input: str,
+    @cli.Command(help: "Write the result as JSON")
+    json: bool,
+}</code></pre>
+<p>In the prototype this gave the help, the version, exit code 2 for a wrong command line, and suggestions
+(<code>a similar argument exists: '--json'</code>) without more code.</p>
+<p>Alternative: a separate repository, as for the Extism PDK. The program needs changes in <code>morphir_ir_fs</code> now, and later the generator, so
+one repository is simpler. The place of the released program is a decision for the release plan.</p>
+
+<h3 id="cli-2">CLI-2. The type of a command says what it can do</h3>
+<p>Two small services stand between the commands and the disk:</p>
+<pre><code class="language-blood">/// Reads models. It has no operation that changes something.
+service ModelInput { fn load(path: str) -&gt; Loaded fails { LoadError }; }
+
+/// Writes models. Each operation writes all or nothing.
+service ModelOutput {
+    fn write_file(path: str, text: str) fails { OutputError };
+    fn write_tree(path: str, files: Vec&lt;TreeFile&gt;, replace: bool) fails { OutputError };
+}
+
+fn validate(options: Validate) -&gt; Outcome needs { ModelInput }
+fn migrate(options: Migrate) -&gt; Outcome needs { ModelInput, ModelOutput }</code></pre>
+<p><code>validate</code> cannot change a file. In the prototype, a call to <code>std.sys.Fs.remove_tree</code> in this function did not compile:
+<code>this call needs `std.sys.Fs`, which the enclosing definition does not hold</code>. Only <code>main</code> and the two layers know the file
+system.</p>
+<p>A command returns its exit code and texts as a value, and <code>main</code> prints them. Tests thus call a command and compare the value, and they
+do not start a process.</p>
+<p><code>generate</code> will need <code>ModelInput</code> and a service for backends. The generator in Blood is the first backend, and WASM extensions can be
+the second.</p>
+<p>Alternative: <code>needs { std.sys.Fs }</code> on both commands. This is less code, but the type then says that <code>validate</code> can delete files.</p>
+
+<h3 id="cli-3">CLI-3. The options of the published guide, and nothing without effect</h3>
+<table>
+<thead><tr><th>Option of <code>migrate</code></th><th>Meaning</th><th>Source</th></tr></thead>
+<tbody>
+<tr><td><code>&lt;INPUT&gt;</code></td><td>A file, or a directory with a tree</td><td>Guide</td></tr>
+<tr><td><code>-o</code>, <code>--output</code></td><td>The file or directory. Without it, the model goes to the standard output</td><td>Guide</td></tr>
+<tr><td><code>--target-version</code></td><td><code>latest</code> (default, version 4), <code>v4</code>, <code>4</code>, <code>classic</code>, <code>v3</code>, <code>3</code>, and also
+<code>v2</code>, <code>2</code>, <code>v1</code>, <code>1</code></td><td>Guide; <code>v1</code> and <code>v2</code> are new</td></tr>
+<tr><td><code>--output-layout</code></td><td><code>vfs</code> or <code>single-file</code>. <code>document-tree</code> is another name for <code>vfs</code></td><td>Guide; the other name is from .NET</td></tr>
+<tr><td><code>--input-format</code>, <code>--output-format</code></td><td>Only <code>json</code> now</td><td>Guide</td></tr>
+<tr><td><code>--json</code></td><td>See CLI-5</td><td>Guide</td></tr>
+<tr><td><code>--drop</code></td><td>See CLI-6</td><td>New</td></tr>
+<tr><td><code>--no-indent</code></td><td>See CLI-7</td><td>New</td></tr>
+<tr><td><code>--replace</code></td><td>See CLI-8</td><td>New</td></tr>
+<tr><td><code>--path-budget</code></td><td>The longest path in a tree. Default: the budget of the input tree, or 4000</td><td>New</td></tr>
+</tbody>
+</table>
+<p>Without <code>--output-layout</code>, the output is a tree when the path is an existing directory, ends with <code>/</code>, or ends with
+<code>.morphir-dist</code>. The guide says only "directory-like"; this rule is in the source of the last Rust CLI.</p>
+<p>There is one difference from the guide. Without a format, the Rust CLI writes YAML. We write JSON, because the library has no YAML yet. An output
+<code>model.yaml</code> is refused, so no file has JSON under a YAML name. The plan for YAML decides about the default, and there is no release
+before that.</p>
+<p><code>validate</code> has <code>&lt;INPUT&gt;</code> and <code>--json</code>. In .NET the same operation has the name <code>model verify</code>, and
+<code>validate</code> there runs analyzers, for example for types. For this reason our text always says that types and references are not
+checked. When the library gets such checks, <code>validate</code> is the correct place for them.</p>
+<p>Alternative: the name <code>verify</code>. It is closer to .NET, but in the MoonBit CLI <code>verify</code> runs tests of a model.</p>
+
+<h3 id="cli-4">CLI-4. Exit code 1 is for the model, 2 is for the command</h3>
+<pre><code class="language-console">$ morphir-blood validate wrong.json   ; echo $?     # the model is wrong
+1
+$ morphir-blood validate wrnog.json   ; echo $?     # there is no such file
+2</code></pre>
+<p>A CI job can thus see the difference between a wrong model and a wrong path. The .NET CLI documents the same general rule: 2 is for "a usage, configuration or
+I/O error". Its <code>model verify</code> is an exception and gives 1 for a file that does not exist.</p>
+<p>This changes our first proposal, where 1 was each failure and 2 only a wrong command line. The cost is one difference from the MoonBit CLI, which gives 1 when
+an output cannot be written.</p>
+<p>When a program such as <code>head</code> closes the pipe, the operating system ends our program with its usual signal, as for other command line tools.</p>
+
+<h3 id="cli-5">CLI-5. Data to the standard output, text to the standard error output</h3>
+<p>The standard output has only the model, a JSON result, the help or the version. All sentences for people go to the standard error output, also the success line of
+<code>validate</code>. Then <code>migrate a.json | jq .formatVersion</code> always works.</p>
+<p>The JSON result has the profile of the MoonBit CLI, <code>morphir/command-result</code> 0.1.0. The WASM worker contract in finos/morphir uses this
+profile too. The program writes it on one line:</p>
+<pre><code class="language-json">{
+  "profile": "morphir/command-result",
+  "contractVersion": "0.1.0",
+  "command": "validate",
+  "state": "failed",
+  "exitCode": 1,
+  "error": { "code": "invalid_model", "message": "1 problem in 1 file" },
+  "diagnostics": [
+    { "severity": "error", "code": "missing_member", "message": "missing member \"typeExp\"",
+      "file": "orders.morphir-dist/pkg/acme/orders/domain/order.type.json", "path": "/def" }
+  ]
+}</code></pre>
+<ul>
+<li><code>error.code</code> is <code>syntax</code>, <code>cannot_read</code>, <code>invalid_model</code>, <code>cannot_convert</code> or <code>cannot_write</code>.</li>
+<li>The profile gives a diagnostic only <code>severity</code> and <code>message</code>. We add <code>code</code>, <code>file</code>, <code>path</code>, and
+<code>line</code> and <code>column</code> when the library knows them.</li>
+<li>After success, <code>migrate</code> gives <code>input</code>, <code>output</code>, <code>inputVersion</code>, <code>outputVersion</code>, <code>inputLayout</code>,
+<code>outputLayout</code> and <code>fileCount</code>, and <code>validate</code> gives <code>input</code>, <code>layout</code>, <code>version</code>, <code>distribution</code> and
+<code>checks</code> with the value <code>["structure"]</code>.</li>
+</ul>
+<p>For <code>migrate --json</code> without <code>--output</code>, the guide says that the output is the model as JSON. We keep this. The cost is that a
+program gets no result document in this case, only the exit code and the text.</p>
+<p>Alternative: the report of the .NET CLI (<code>success</code>, <code>exitCode</code>, …). It has no profile or version, its members are different for each command, and a bare
+<code>--json</code> there means a stream.</p>
+
+<h3 id="cli-6">CLI-6. A version change does not lose data in silence</h3>
+<p>The library refuses content that the target cannot hold. Two kinds of content are only information about the model, and a user can want to drop them:</p>
+<pre><code class="language-console">$ morphir-blood migrate orders.morphir-dist --output orders.json
+orders.morphir-dist: error[unsupported_package_version]: one file cannot hold the package version 1.2.0
+Use --drop package-version to write the file without it.
+$ morphir-blood migrate orders.morphir-dist --output orders.json --drop package-version
+warning[package_version_dropped]: the output does not have the package version 1.2.0
+Migration complete: orders.morphir-dist (4.0.0) to orders.json (4.0.0)</code></pre>
+<p>The option names the content, so a script does not drop something new after an update. The guide has <code>--allow-partial</code>, but that option is for incomplete
+nodes and does not say what is lost. The .NET CLI drops the version with a notice.</p>
+<p><code>v3</code> means "a classic version 3", not "exactly 3.0": a model that already has the major version keeps its exact version, and a version 4 Specs distribution becomes
+3.1.0, because 3.0 has no such distribution. Without this rule, the tree of a 3.1 Specs distribution could not become one file.</p>
+
+<h3 id="cli-7">CLI-7. JSON with line breaks is the default</h3>
+<p>The library writes each document on one line. In Git, a change to one type would show the complete file as changed. The formatter is
+<code>std.json.format_pretty_with</code> of the Blood standard library, which works on the text of the values. In a test, a number with 30 digits and <code>1.50</code>
+did not change. Its limit for the output is 64 MiB when the caller gives none, so the program gives a limit that follows from the size of the input.</p>
+<p><code>--no-indent</code> gives the short form. The LCR model as version 4 has 12.1 MB with line breaks. The name is not <code>--compact</code>, because in .NET this option
+gives repeated names a short alias.</p>
+<p>Alternative: line breaks only in trees. Then one rule becomes two, and the .NET CLI also writes line breaks in both layouts.</p>
+
+<h3 id="cli-8">CLI-8. The output has the old model or the new model</h3>
+<table>
+<thead><tr><th>Output</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td>One file, does not exist</td><td>Written</td></tr>
+<tr><td>One file, exists</td><td>Replaced in one step, as in the guide. .NET refuses</td></tr>
+<tr><td>Directory, does not exist or is empty</td><td>Written</td></tr>
+<tr><td>Directory with a tree, no <code>--replace</code></td><td>Refused. The message names the option</td></tr>
+<tr><td>Directory with a tree, <code>--replace</code></td><td>Replaced</td></tr>
+<tr><td>Directory with other files, <code>--replace</code></td><td>Refused. The message names the first such file</td></tr>
+<tr><td>Symbolic link</td><td>Refused</td></tr>
+</tbody>
+</table>
+<p>A file goes to a temporary file beside the target, and a rename puts it in place. The write functions of the standard library replace a symbolic link with a file, as a test
+showed, so the program checks for a link first. <code>std.sys.Fs.write</code> also gave a new file the mode 0600, which other users cannot read, and
+<code>write_atomic</code> gave 0644; we use the second one.</p>
+<p>For a tree, the Rust CLI replaced any directory. With <code>--output ~/work --output-layout vfs</code> it would remove everything there. With our rule, only files of a JSON
+document tree can be removed: <code>manifest.json</code>, and <code>module.json</code>, <code>*.type.json</code> and <code>*.value.json</code> under <code>pkg/</code>
+and <code>deps/</code>. The cost is that a tree with a <code>README.md</code> beside the model cannot be replaced; the user must move this file first.</p>
+<p>The replacement needs two renames: the old tree gets a temporary name beside the target, the new tree gets the name of the target, and then the old tree is removed. When the
+second rename fails, the function gives the old tree its name back. If the computer stops between the two renames, the target does not exist, and the old tree is
+beside it. The function <code>replace_directory</code> is in <code>morphir_ir_fs</code>, so other programs have it too.</p>
+<p>Alternative: no <code>--replace</code> in the first version. Scripts would then use <code>rm -rf</code> before the command, which has no check.</p>
+
+<h3 id="cli-9">CLI-9. Tests run without a process, and one short CI step runs the program</h3>
+<p>Most tests call the commands with the file system in memory of Blood, in the current step for unit tests. Disk errors come from <code>std.sim</code>, as for <code>write_directory</code>. A new task
+<code>blood:cli</code> builds the program and runs it on the samples, because only this shows that the command line and the exit code are correct.</p>
+<p>The task becomes one more step of the job "Blood binding", which now takes 2 minutes. Building the prototype took 10 seconds on macOS arm64. LCR stays
+outside pull requests, in <code>blood:lcr</code>.</p>
+<table>
+<thead><tr><th>Prototype, macOS arm64</th><th>Time</th><th>Memory</th></tr></thead>
+<tbody>
+<tr><td>LCR version 3 (3.5 MB) to version 4 with line breaks</td><td>0.06 s</td><td>72 MB</td></tr>
+<tr><td><code>validate</code> of LCR</td><td>0.03 s</td><td>42 MB</td></tr>
+<tr><td>Size of the program</td><td colspan="2">1.8 MB</td></tr>
+</tbody>
+</table>
+<p>For comparison, <code>model verify</code> of the .NET CLI took 71 seconds and 3.8 GB for the same file, in one run. It does other work: it checks the file against the JSON
+Schema.</p>
+
+<h2 id="risks">Risks and trade-offs</h2>
+<table>
+<thead><tr><th>Risk</th><th>Mitigation</th></tr></thead>
+<tbody>
+<tr><td>A user reads "correct" as "the model has no errors"</td><td>The text and the JSON member <code>checks</code> name the structure as the only check</td></tr>
+<tr><td>The default format changes to YAML later</td><td>No release before the YAML plan. The README says that a script must give the extension or <code>--output-format json</code></td></tr>
+<tr><td>A strict reader of <code>morphir/command-result</code> refuses our additional members of a diagnostic</td><td>The MoonBit documents do not forbid them. If the profile gets a
+schema in finos/morphir, we follow it before the release</td></tr>
+<tr><td>A fourth CLI divides the work of the project</td><td>The change is small and fills a gap. The name does not compete with <code>morphir</code>, and there is no release without a separate decision</td></tr>
+<tr><td>The complete model and its text are in memory</td><td>LCR, a large real model, needs 72 MB</td></tr>
+<tr><td>Blood changes before 1.0, also its package <code>cli</code></td><td>The version of Blood is pinned, and only one file uses the package</td></tr>
+</tbody>
+</table>
+
+<h2 id="migration">Migration plan</h2>
+<p>The change adds a program and one function. The current functions of <code>morphir_ir</code> and <code>morphir_ir_fs</code> keep their behavior. To go back, use an earlier
+commit.</p>
+
+</main>
+</body>
+</html>
