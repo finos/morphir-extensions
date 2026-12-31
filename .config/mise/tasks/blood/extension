@@ -6,6 +6,11 @@
 build_extension
 rm -rf "$out/generated"
 node morphir_blood_extension/session.mjs "$module" "$out/generated"
+for model in samples/*/model.json; do
+    sample="$(dirname "$model")"
+    # If this fails, run `mise run blood:samples`.
+    diff -r -x morphir_sdk "$sample/output" "$out/generated/$(basename "$sample")"
+done
 check_output "$out/generated"
 # The tests of a sample call the generated functions. The folder has the name of the package.
 for tests in samples/*/tests; do

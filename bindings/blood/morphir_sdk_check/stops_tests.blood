@@ -30,6 +30,21 @@ test "no Int result" {
     }
 }
 
+test "a Decimal that is too large" {
+    let large = morphir_sdk.decimal.literal("79228162514264337593543950335")
+    let zero: f64 = 0.0
+    provide { std.os.Libc, std.test.TrapChild } {
+        std.test.expect_trap_kind(.AssertionFailed) { => let _ = morphir_sdk.decimal.add(large, morphir_sdk.decimal.one()) }
+        std.test.expect_trap_kind(.AssertionFailed) { => let _ = morphir_sdk.decimal.sub(morphir_sdk.decimal.negate(large), morphir_sdk.decimal.one()) }
+        std.test.expect_trap_kind(.AssertionFailed) { => let _ = morphir_sdk.decimal.mul(large, morphir_sdk.decimal.literal("1.1")) }
+        std.test.expect_trap_kind(.AssertionFailed) { => let _ = morphir_sdk.decimal.div(large, morphir_sdk.decimal.literal("0.1")) }
+        std.test.expect_trap_kind(.AssertionFailed) { => let _ = morphir_sdk.decimal.shift_decimal_right(1, large) }
+        std.test.expect_trap_kind(.AssertionFailed) { => let _ = morphir_sdk.decimal.from_float(1e29) }
+        std.test.expect_trap_kind(.AssertionFailed) { => let _ = morphir_sdk.decimal.from_float(zero / zero) }
+        std.test.expect_trap_kind(.AssertionFailed) { => let _ = morphir_sdk.decimal.from_float(1.0 / zero) }
+    }
+}
+
 test "no case is left" {
     provide { std.os.Libc, std.test.TrapChild } {
         std.test.expect_trap_kind(.AssertionFailed) { => let _: i64 = morphir_sdk.basics.stop("no case is left") }

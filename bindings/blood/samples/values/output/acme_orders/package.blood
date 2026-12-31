@@ -1,0 +1,7 @@
+/// Generated from the Morphir package `acme/orders`. Do not edit.
+Package {
+    name: "acme_orders"
+    src: "."
+    caps: []
+    deps: [Dep { name: "morphir_sdk" }]
+}

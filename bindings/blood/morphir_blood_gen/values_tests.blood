@@ -155,6 +155,17 @@ test "a pattern for a Float or for the content of a Box is a condition" {
     assert value_code("\"s\":\"acme/orders:m#shape\"", INT, match_json(named("s"), shapes)).contains("        .Pair(part_) if part_.view().0 is .Dot => {\n            let n: i64 = part_.view().1\n            n\n        }\n        _ => 0\n")
 }
 
+priv fn decimal_json(digits: str) -> str { "{\"Literal\":{\"literal\":{\"DecimalLiteral\":\"$digits\"}}}" }
+
+test "decimal literals keep their digits" {
+    let tpe: str = "\"morphir/SDK:decimal#decimal\""
+    let sum = call("morphir/SDK:decimal#add", [named("x"), decimal_json("-1.4500")])
+    let text = value_code("\"x\":$tpe", tpe, sum)
+    assert text.contains("pub fn f(x: morphir_sdk.decimal.Decimal) -> morphir_sdk.decimal.Decimal {\n    morphir_sdk.decimal.add(x, morphir_sdk.decimal.literal(\"-1.4500\"))\n}\n")
+    let cases = [(literal_pattern("\"DecimalLiteral\":\"1e-28\""), int("1")), (ANY, int("0"))]
+    assert value_code("\"x\":$tpe", INT, match_json(named("x"), cases)).contains("        part_ if part_ == morphir_sdk.decimal.literal(\"1e-28\") => 1\n        _ => 0\n")
+}
+
 test "two names for the content of a Box" {
     let inner = "{\"AsPattern\":{\"pattern\":${name_pattern("a")},\"name\":\"b\"}}"
     let result = basics("add", [call("morphir/SDK:tuple#second", [named("a")]), call("morphir/SDK:tuple#second", [named("b")])])
@@ -184,7 +195,9 @@ test "each value that cannot become Blood code is refused" {
         (call("morphir/SDK:local-date#add-days", [int("1")]), "unsupported_sdk_function: m#f uses `morphir/SDK:local-date#add-days`, which `morphir_sdk` does not have")
         (call("acme/orders:m#nothing", []), "unsupported_value: m#f uses `m#nothing`, which the Library does not have")
         (named("x"), "unsupported_value: m#f uses the name `x`, which has no definition")
-        ("{\"Literal\":{\"literal\":{\"DecimalLiteral\":\"1.5\"}}}", "unsupported_value: m#f has a decimal literal; `morphir_sdk` does not have decimal numbers yet")
+        (match_json(decimal_json("1e-29"), [(ANY, int("0"))]), "number_out_of_range: m#f has the decimal number 1e-29, which needs more than 96 bits or more than 28 digits after the point")
+        (match_json(decimal_json("79228162514264337593543950336"), [(ANY, int("0"))]), "number_out_of_range: m#f has the decimal number 79228162514264337593543950336, which needs more than 96 bits or more than 28 digits after the point")
+        (match_json(decimal_json("1"), [(literal_pattern("\"DecimalLiteral\":\"1e29\""), int("1")), (ANY, int("0"))]), "number_out_of_range: m#f has the decimal number 1e29, which needs more than 96 bits or more than 28 digits after the point")
         ("{\"Literal\":{\"literal\":{\"DocumentLiteral\":{}}}}", "unsupported_value: m#f has a document literal, which has no Blood type")
         (basics("negate", []), "unsupported_value: m#f uses `morphir/SDK:basics#negate` with 0 of 1 arguments as a value; in Blood a function can only be an argument of a call")
     ]

@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+#MISE description="Write the generated code of the Blood samples"
+# Run this task after a change of the generator, and read the difference in `samples/*/output`.
+# `blood:extension` compares these files with a new run. This task does not delete files. When the
+# generator does not write a file any more, `blood:extension` names it; then delete it by hand.
+. "$(dirname "$0")/_env.sh"
+. "$(dirname "$0")/_wasm.sh"
+. "$(dirname "$0")/_extension.sh"
+build_extension
+generated="$(mktemp -d "$out/samples.XXXXXX")"
+node morphir_blood_extension/session.mjs "$module" "$generated"
+for model in samples/*/model.json; do
+    sample="$(dirname "$model")"
+    mkdir -p "$sample/output"
+    # Each output has the same copy of `morphir_sdk`, so the samples do not have it.
+    tar -C "$generated/$(basename "$sample")" --exclude ./morphir_sdk -cf - . | tar -C "$sample/output" -xf -
+done

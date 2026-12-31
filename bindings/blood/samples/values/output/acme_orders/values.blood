@@ -1,0 +1,409 @@
+// Generated from the Morphir module `acme/orders:values`. Do not edit.
+/// The value forms that the Blood extension supports.
+namespace acme_orders.values
+
+@derive(Eq, Ord, Show)
+pub enum Color {
+    Custom(i64, i64, i64)
+    Green
+    Red
+}
+
+@derive(Eq, Ord, Show)
+pub enum Expression {
+    Choice(Box<Option<(acme_orders.values.Expression, i64)>>)
+    Number(i64)
+    Pair(Box<(acme_orders.values.Expression, acme_orders.values.Expression)>)
+    Scaled(Box<acme_orders.values.Labeled<acme_orders.values.Expression>>)
+}
+
+@derive(Eq, Ord, Show)
+pub struct Labeled<A> {
+    pub label: str
+    pub value: A
+}
+
+@derive(Eq, Ord, Show)
+pub enum OnlyOne {
+    OnlyOne(str)
+}
+
+@derive(Eq, Ord, Show)
+pub struct Point {
+    pub x: i64
+    pub y: i64
+}
+
+// `Position` has the same fields as `acme_orders.values.Point` and uses that struct.
+
+@derive(Eq, Ord, Show)
+pub enum Secret {
+    Secret(i64)
+}
+
+@derive(Eq, Ord, Show)
+pub enum Tree<A> {
+    Leaf
+    Node(acme_orders.values.Tree<A>, A, acme_orders.values.Tree<A>)
+}
+
+pub fn arithmetic(a: i64, b: i64) -> i64 {
+    -a
+        + (a - (b - 1)) * 2
+        - morphir_sdk.basics.integer_divide(a + b, 3)
+        + morphir_sdk.basics.mod_by(4, a)
+        - -b
+}
+
+pub fn color(value: acme_orders.values.Color) -> str {
+    match value {
+        .Red => "red"
+        .Custom(0, _, 0) => "green only"
+        .Custom(r, g, b) => morphir_sdk.string.from_int(r + g + b)
+        .Green => "green"
+    }
+}
+
+pub fn compare_all(a: i64, b: i64) -> Vec<bool> {
+    [
+        (a < b),
+        a <= b,
+        a > b,
+        a >= b,
+        a == b,
+        a != b,
+        (0 < a && b > 0 || !(a == 1)),
+        (a > 1) != (b > 1),
+        (a == b) == (b == a),
+    ]
+}
+
+pub fn compare_pair(a: (i64, str), b: (i64, str)) -> bool {
+    a < b && (1i64, "a") != a
+}
+
+pub fn defaults(value: Option<i64>) -> (i64, i64, f64) {
+    (
+        morphir_sdk.maybe.with_default(0i64, value),
+        morphir_sdk.maybe.with_default(1i64, Option<i64>.None),
+        morphir_sdk.maybe.with_default(2.0f64, Option<f64>.Some(0.5)),
+    )
+}
+
+pub fn depth<A: std.Eq + std.Ord + std.Clone + std.Storable>(tree: acme_orders.values.Tree<A>) -> i64 {
+    match tree {
+        .Leaf => 0
+        .Node(left, _, right) => 1 + morphir_sdk.basics.max(acme_orders.values.depth(left), acme_orders.values.depth(right))
+    }
+}
+
+pub fn double<Number: std.Eq + std.Ord + std.Clone + std.Storable + morphir_sdk.basics.Number>(
+    n: Number,
+) -> Number {
+    morphir_sdk.basics.subtract(
+        morphir_sdk.basics.multiply(n, morphir_sdk.basics.Number.of_int<Number>(2)),
+        morphir_sdk.basics.Number.of_int<Number>(0),
+    )
+}
+
+pub fn empty_length() -> i64 {
+    morphir_sdk.list.length(acme_orders.values.nothing<()>())
+        + morphir_sdk.list.length(Vec<()>.new())
+        + 1
+}
+
+pub fn evaluate(expression: acme_orders.values.Expression) -> i64 {
+    match expression {
+        .Number(n) => n
+        .Pair(part_) if part_.view().0 is .Number(part_2_) && part_2_ == 0 => 0
+        .Pair(part_) => {
+            let left: acme_orders.values.Expression = part_.view().0
+            let right: acme_orders.values.Expression = part_.view().1
+            acme_orders.values.evaluate(left) + acme_orders.values.evaluate(right)
+        }
+        .Scaled(item) => acme_orders.values.evaluate(item.view().value) * morphir_sdk.string.length(item.view().label)
+        .Choice(part_) if part_.view() is .Some(part_2_) && part_2_.0 is .Number(_) => match part_.view() {
+            .Some((.Number(n), m)) => n * m
+            _ => morphir_sdk.basics.stop("no case fits")
+        }
+        .Choice(part_) if part_.view() is .Some(_) => match part_.view() {
+            .Some(pair) => morphir_sdk.tuple.second(pair)
+            _ => morphir_sdk.basics.stop("no case fits")
+        }
+        .Choice(part_) if part_.view() is .None => -1
+        _ => morphir_sdk.basics.stop("no case fits")
+    }
+}
+
+pub fn example() -> acme_orders.values.Expression {
+    acme_orders.values.Expression.Pair(
+        Box.new((
+            acme_orders.values.Expression.Scaled(
+                Box.new(acme_orders.values.Labeled<acme_orders.values.Expression> {
+                    label: "abc",
+                    value: acme_orders.values.Expression.Number(2),
+                }),
+            ),
+            acme_orders.values.Expression.Choice(
+                Box.new(Option<(acme_orders.values.Expression, i64)>.Some(
+                    (
+                        acme_orders.values.Expression.Pair(
+                            Box.new((acme_orders.values.Expression.Number(1), acme_orders.values.Expression.Number(2))),
+                        ),
+                        7,
+                    ),
+                )),
+            ),
+        )),
+    )
+}
+
+pub fn grade(letter: morphir_sdk.char.Char) -> i64 {
+    match letter {
+        .Scalar('a') => 1
+        .Scalar('\'') => 2
+        _ => morphir_sdk.char.to_code(letter)
+    }
+}
+
+pub fn insert<Comparable: std.Eq + std.Ord + std.Clone + std.Storable>(
+    item: Comparable,
+    tree: acme_orders.values.Tree<Comparable>,
+) -> acme_orders.values.Tree<Comparable> {
+    match tree {
+        .Leaf => .Node(.Leaf, item.clone(), .Leaf)
+        .Node(left, value, right) => if item < value {
+            .Node(acme_orders.values.insert(item, left), value.clone(), right.clone())
+        } else if item > value {
+            .Node(left.clone(), value.clone(), acme_orders.values.insert(item, right))
+        } else {
+            tree.clone()
+        }
+    }
+}
+
+pub fn join<Appendable: std.Eq + std.Ord + std.Clone + std.Storable + morphir_sdk.basics.Appendable>(
+    a: Appendable,
+    b: Appendable,
+) -> Appendable {
+    morphir_sdk.basics.append(a, morphir_sdk.basics.append(b, a))
+}
+
+pub fn labels() -> Vec<acme_orders.values.Labeled<i64>> {
+    [
+        acme_orders.values.Labeled<i64> { label: "one", value: 1 },
+        acme_orders.values.Labeled<i64> { label: "two", value: 2 },
+    ]
+}
+
+pub fn largest<Comparable: std.Eq + std.Ord + std.Clone + std.Storable>(
+    a: Comparable,
+    b: Comparable,
+) -> Comparable {
+    if a < b { b.clone() } else { a.clone() }
+}
+
+pub fn lists(items: Vec<Option<i64>>) -> str {
+    match items {
+        part_ if part_.len() == 0 => "empty"
+        part_ if part_.len() == 1 && part_[0] is .None => "nothing"
+        part_ if part_.len() == 1 && part_[0] is .Some(_) => match part_[0] {
+            .Some(n) => morphir_sdk.basics.append("one ", morphir_sdk.string.from_int(n))
+            _ => morphir_sdk.basics.stop("no case fits")
+        }
+        part_ if part_.len() >= 2 && part_[0] is .Some(part_2_) && part_2_ == 1 && part_[1] is .Some(_) => match part_[1] {
+            .Some(n) => {
+                let rest: Vec<Option<i64>> = morphir_sdk.list.drop(1, part_)
+                morphir_sdk.basics.append(
+                    "one, ",
+                    morphir_sdk.basics.append(
+                        morphir_sdk.string.from_int(n),
+                        morphir_sdk.basics.append(" and ", morphir_sdk.string.from_int(morphir_sdk.list.length(rest))),
+                    ),
+                )
+            }
+            _ => morphir_sdk.basics.stop("no case fits")
+        }
+        part_ if part_.len() >= 2 && part_[1] is .None => {
+            let rest: Vec<Option<i64>> = morphir_sdk.list.drop(2, part_)
+            morphir_sdk.basics.append(morphir_sdk.string.from_int(morphir_sdk.list.length(rest)), " more")
+        }
+        _ => "other"
+    }
+}
+
+/// Numbers, texts and characters.
+pub fn literals() -> ((i64, f64, f64), (str, morphir_sdk.char.Char, bool)) {
+    (
+        (-42, 1.5, 3.0),
+        (
+            "a \"quote\", a $$name, a \\ and\nlines é",
+            morphir_sdk.char.Char.Scalar(std.text.Char('\'')),
+            true,
+        ),
+    )
+}
+
+pub fn long(is_first_condition: bool, is_second_condition: bool, number_of_items: i64) -> bool {
+    is_first_condition && is_second_condition && number_of_items > 100
+        || !is_first_condition && number_of_items < 1000
+        || is_second_condition && number_of_items == 5
+}
+
+pub fn make_line(sku: str) -> acme_orders.prices.Line {
+    acme_orders.prices.Line { sku: sku.clone(), qty: 1, price: 2.0 }
+}
+
+pub fn members(n: i64) -> bool {
+    morphir_sdk.list.member(n, [1i64, 2, 3].to_vec())
+        || morphir_sdk.list.member(Option<i64>.Some(n), [Option<i64>.None, Option<i64>.Some(4)].to_vec())
+        || morphir_sdk.list.is_empty(Vec<()>.new())
+        || morphir_sdk.list.member(Vec<i64>.new(), [[n].to_vec()].to_vec())
+}
+
+pub fn move_by(distance: i64, point: acme_orders.values.Point) -> acme_orders.values.Point {
+    acme_orders.values.Point { x: point.x + distance, y: 0, ..point.clone() }
+}
+
+pub fn nested(value: Option<Vec<Vec<str>>>, flags: (i64, bool)) -> str {
+    match (value, flags) {
+        (.None, (_, true)) => "none"
+        (.Some(part_), (1, _)) if part_.len() >= 1 && part_[0].len() >= 1 => {
+            let name: str = part_[0][0]
+            name.clone()
+        }
+        (.Some(part_), _) if part_.len() == 0 => "no lists"
+        (.Some(part_), (n, false)) if part_.len() >= 1 => {
+            let names: Vec<str> = part_[0]
+            morphir_sdk.basics.append(morphir_sdk.string.join(",", names), morphir_sdk.string.from_int(n))
+        }
+        _ => "rest"
+    }
+}
+
+pub fn nested_let(n: i64) -> i64 {
+    morphir_sdk.basics.max(
+        {
+            let next: i64 = n + 1
+            next * next
+        },
+        10i64 - (if n > 2 { 1 } else { 2 }),
+    )
+}
+
+pub fn nothing<A: std.Eq + std.Ord + std.Clone + std.Storable>() -> Vec<A> {
+    []
+}
+
+pub fn order(a: i64, b: i64) -> str {
+    match morphir_sdk.basics.compare(a, b) {
+        .LT => "less"
+        .EQ => "equal"
+        .GT => "greater"
+    }
+}
+
+pub fn relabel<A: std.Eq + std.Ord + std.Clone + std.Storable>(
+    item: acme_orders.values.Labeled<A>,
+    label: str,
+) -> acme_orders.values.Labeled<A> {
+    acme_orders.values.Labeled<A> { label: label.clone(), ..item.clone() }
+}
+
+pub fn results(text: str) -> Result<i64, str> {
+    match morphir_sdk.string.to_int(text) {
+        .Some(n) => if n < 0 { .Err(morphir_sdk.basics.append("negative: ", text)) } else { .Ok(n) }
+        .None => .Err("not a number")
+    }
+}
+
+pub fn same_line(a: acme_orders.prices.Line, b: acme_orders.prices.Line) -> bool {
+    a == b || a == acme_orders.prices.Line { sku: "x", qty: 1, price: 1.5 }
+}
+
+pub fn secret(value: acme_orders.values.Secret) -> i64 {
+    match value {
+        .Secret(n) => n
+    }
+}
+
+pub fn shadow(std_: i64) -> i64 {
+    let r#type: i64 = std_ + 1
+    let acme_orders_: i64 = r#type * 2
+    acme_orders_
+}
+
+pub fn size(point: acme_orders.values.Point) -> str {
+    let area: i64 = point.x * point.y
+    let is_large: bool = area > 100
+    if is_large {
+        "large"
+    } else if area > 10 {
+        "medium"
+    } else {
+        "small"
+    }
+}
+
+pub fn sum_of(list: Vec<i64>) -> i64 {
+    match list {
+        part_ if part_.len() == 0 => 0
+        part_ if part_.len() >= 1 => {
+            let first: i64 = part_[0]
+            let rest: Vec<i64> = morphir_sdk.list.drop(1, part_)
+            first + acme_orders.values.sum_of(rest)
+        }
+        _ => morphir_sdk.basics.stop("no case fits")
+    }
+}
+
+pub fn swap<A: std.Eq + std.Ord + std.Clone + std.Storable, B: std.Eq + std.Ord + std.Clone + std.Storable>(
+    pair: (A, B),
+) -> (B, A) {
+    let (first, second): (A, B) = pair.clone()
+    (second.clone(), first.clone())
+}
+
+pub fn to_position(point: acme_orders.values.Point) -> acme_orders.values.Point {
+    point.clone()
+}
+
+pub fn total(lines: Vec<acme_orders.prices.Line>, rounding: acme_orders.prices.Rounding) -> i64 {
+    match lines {
+        part_ if part_.len() == 0 => 0
+        part_ if part_.len() >= 1 => {
+            let line: acme_orders.prices.Line = part_[0]
+            let rest: Vec<acme_orders.prices.Line> = morphir_sdk.list.drop(1, part_)
+            acme_orders.prices.round_2(rounding, acme_orders.prices.line_total(line))
+                + acme_orders.values.total(rest, rounding)
+        }
+        _ => morphir_sdk.basics.stop("no case fits")
+    }
+}
+
+pub fn unit(value: ()) -> i64 {
+    match value {
+        () => 1
+    }
+}
+
+pub fn unwrap_let(one: acme_orders.values.OnlyOne) -> str {
+    match one {
+        .OnlyOne(text) => morphir_sdk.basics.append(text, text)
+    }
+}
+
+pub fn use_generics() -> ((i64, f64), (str, Vec<i64>)) {
+    (
+        (acme_orders.values.double(4i64), acme_orders.values.double(1.5f64)),
+        (acme_orders.values.largest("a", "b"), acme_orders.values.join([1i64].to_vec(), [2i64, 3].to_vec())),
+    )
+}
+
+pub fn words(text: str) -> i64 {
+    match text {
+        "one" => 1
+        "$$two" => 2
+        _ => morphir_sdk.string.length(text)
+    }
+}

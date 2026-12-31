@@ -1,0 +1,47 @@
+// Generated from the Morphir module `acme/orders:prices`. Do not edit.
+/// Prices of order lines.
+namespace acme_orders.prices
+
+/// A line of an order.
+@derive(Eq, Ord, Show)
+pub struct Line {
+    pub sku: str
+    pub qty: i64
+    pub price: f64
+}
+
+@derive(Eq, Ord, Show)
+pub enum Rounding {
+    Down
+    Up
+}
+
+// The constructors are private in Morphir.
+@derive(Eq, Ord, Show)
+priv enum Step {
+    Step(i64)
+}
+
+/// The price of a line with the tax.
+pub fn line_total(line: acme_orders.prices.Line) -> f64 {
+    line.qty.to_f64() * line.price * (1.0 + acme_orders.prices.tax())
+}
+
+/// Rounds to a number of steps.
+pub fn round_2(rounding: acme_orders.prices.Rounding, amount: f64) -> i64 {
+    let step: acme_orders.prices.Step = match rounding {
+        .Up => acme_orders.prices.Step.Step(1)
+        .Down => acme_orders.prices.Step.Step(0)
+    }
+    morphir_sdk.basics.floor(amount) + acme_orders.prices.step_size(step)
+}
+
+pub fn step_size(step: acme_orders.prices.Step) -> i64 {
+    match step {
+        .Step(n) => n
+    }
+}
+
+pub fn tax() -> f64 {
+    0.25
+}

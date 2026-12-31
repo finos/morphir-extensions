@@ -1,0 +1,21 @@
+// Generated from the Morphir module `examples/types:geometry`. Do not edit.
+/// Points and shapes.
+namespace examples_types.geometry
+
+/// A point in the plane.
+///
+/// The axes have the same unit.
+@derive(Eq, Ord, Show)
+pub struct Point {
+    pub x: f64
+    pub y: f64
+}
+
+/// A shape.
+@derive(Eq, Ord, Show)
+pub enum Shape {
+    Circle(examples_types.geometry.Point, f64)
+    Polygon(Vec<examples_types.geometry.Point>)
+    Frame((examples_types.geometry.Point, examples_types.geometry.Point))
+    Nothing
+}

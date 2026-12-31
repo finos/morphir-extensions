@@ -1,0 +1,143 @@
+// Generated from the Morphir module `acme/orders:reports`. Do not edit.
+/// Dictionaries, sets, keys and aggregations.
+namespace acme_orders.reports
+
+@derive(Eq, Ord, Show)
+pub enum Kind {
+    Big
+    Small(i64)
+}
+
+@derive(Eq, Ord, Show)
+pub struct Row {
+    pub r#region: str
+    pub product: str
+    pub kind: acme_orders.reports.Kind
+    pub value: f64
+}
+
+@derive(Eq, Ord, Show)
+pub struct Total {
+    pub r#region: str
+    pub count: f64
+    pub sum: f64
+    pub max: f64
+    pub min: f64
+}
+
+pub fn by_kind(rows: Vec<acme_orders.reports.Row>) -> Vec<(acme_orders.reports.Kind, f64)> {
+    morphir_sdk.aggregate.aggregate(
+        morphir_sdk.aggregate.group_by(rows, { arg_ => arg_.kind.clone() }),
+        { kind, inputs => (kind.clone(), morphir_sdk.aggregate.average_of(inputs, { arg_ => arg_.value })) },
+    )
+}
+
+pub fn find(k: str, d: morphir_sdk.dict.Dict<str, i64>) -> i64 {
+    morphir_sdk.maybe.with_default(-1i64, morphir_sdk.dict.get(k, d))
+}
+
+pub fn four(rows: Vec<acme_orders.reports.Row>, low: f64) -> Vec<f64> {
+    let arg_: Vec<acme_orders.reports.Row> = morphir_sdk.list.filter(rows, { r => r.value > 0.0 })
+    morphir_sdk.list.map_5(
+        morphir_sdk.aggregate.group_values(
+            arg_,
+            { arg_2_ => arg_2_.r#region.clone() },
+            { arg_2_ => morphir_sdk.aggregate.sum_of(arg_2_, { arg_3_ => arg_3_.value }) },
+        ),
+        morphir_sdk.aggregate.group_values(
+            arg_,
+            { arg_2_ => arg_2_.product.clone() },
+            { arg_2_ =>
+                morphir_sdk.aggregate.maximum_of(
+                    morphir_sdk.list.filter(arg_2_, { r => r.value > low }),
+                    { arg_3_ => arg_3_.value },
+                )
+            },
+        ),
+        morphir_sdk.aggregate.group_values(
+            arg_,
+            { arg_2_ =>
+                morphir_sdk.key.key_2(
+                    arg_2_,
+                    { arg_3_ => arg_3_.r#region.clone() },
+                    { arg_3_ => arg_3_.product.clone() },
+                )
+            },
+            { arg_2_ => morphir_sdk.aggregate.minimum_of(arg_2_, { arg_3_ => arg_3_.value }) },
+        ),
+        morphir_sdk.aggregate.group_values(
+            arg_,
+            { _ => 0i64 },
+            { arg_2_ =>
+                morphir_sdk.aggregate.weighted_average_of(
+                    arg_2_,
+                    { arg_3_ => morphir_sdk.basics.always(1.0f64, arg_3_) },
+                    { arg_3_ => arg_3_.value },
+                )
+            },
+        ),
+        arg_,
+        { a, b, c, d, row => a * b / row.value + c + d },
+    )
+}
+
+pub fn index(rows: Vec<acme_orders.reports.Row>) -> morphir_sdk.dict.Dict<str, Vec<f64>> {
+    morphir_sdk.list.foldl(
+        morphir_sdk.dict.empty<str, Vec<f64>>(),
+        rows,
+        { r, d =>
+            morphir_sdk.dict.update(
+                r.r#region,
+                d,
+                { old =>
+                    .Some(morphir_sdk.list.cons(r.value, morphir_sdk.maybe.with_default(Vec<f64>.new(), old)))
+                },
+            )
+        },
+    )
+}
+
+pub fn regions(rows: Vec<acme_orders.reports.Row>) -> morphir_sdk.set.Set<str> {
+    morphir_sdk.set.union(
+        morphir_sdk.set.from_list(morphir_sdk.list.map(rows, { arg_ => arg_.r#region.clone() })),
+        morphir_sdk.set.singleton("z"),
+    )
+}
+
+pub fn shares(rows: Vec<acme_orders.reports.Row>) -> Vec<(str, f64)> {
+    let arg_: Vec<acme_orders.reports.Row> = rows.clone()
+    morphir_sdk.list.map_2(
+        morphir_sdk.aggregate.group_values(
+            arg_,
+            { arg_2_ => arg_2_.r#region.clone() },
+            { arg_2_ => morphir_sdk.aggregate.sum_of(arg_2_, { arg_3_ => arg_3_.value }) },
+        ),
+        arg_,
+        { total, row => (row.product.clone(), row.value / total) },
+    )
+}
+
+pub fn sizes(d: morphir_sdk.dict.Dict<str, Vec<f64>>) -> Vec<str> {
+    morphir_sdk.list.map(
+        morphir_sdk.dict.to_list(d),
+        { arg_ =>
+            let (k, vs): (str, Vec<f64>) = arg_.clone()
+            morphir_sdk.basics.append(k, morphir_sdk.string.from_int(morphir_sdk.list.length(vs)))
+        },
+    )
+}
+
+pub fn totals(rows: Vec<acme_orders.reports.Row>) -> Vec<acme_orders.reports.Total> {
+    morphir_sdk.aggregate.aggregate(
+        morphir_sdk.aggregate.group_by(rows, { arg_ => arg_.r#region.clone() }),
+        { r#region, inputs =>
+            acme_orders.reports.Total {
+                count: morphir_sdk.aggregate.count(morphir_sdk.list.filter(inputs, { a => a.value < 7.0 })),
+                max: morphir_sdk.aggregate.maximum_of(inputs, { arg_ => arg_.value }),
+                min: morphir_sdk.aggregate.minimum_of(inputs, { arg_ => arg_.value }),
+                r#region: r#region.clone(),
+                sum: morphir_sdk.aggregate.sum_of(inputs, { arg_ => arg_.value }),
+            }
+        },
+    )
+}

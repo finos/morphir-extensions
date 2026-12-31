@@ -1,0 +1,8 @@
+// Generated from the Morphir module `examples/types:loan-tests`. Do not edit.
+// The module is private in Morphir.
+namespace examples_types.loan_tests
+
+@derive(Eq, Ord, Show)
+pub struct Loan {
+    pub amount: f64
+}

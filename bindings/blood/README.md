@@ -10,11 +10,11 @@ in WebAssembly.
 | [`morphir_ir/`](morphir_ir/README.md) | The library |
 | `morphir_mck_adapter/` | The adapter for the Morphir Compatibility Kit. For tests only |
 | `morphir_wasm_check/` | A WebAssembly module that tests the library at the depth limit. For tests only |
-| `morphir_blood_extension/` | A Morphir extension that generates Blood code. In development, no release |
+| [`morphir_blood_extension/`](morphir_blood_extension/README.md) | A Morphir extension that generates Blood code. In development, no release |
 | `morphir_blood_gen/` | The generator of the extension |
 | [`morphir_sdk/`](morphir_sdk/README.md) | The Morphir SDK functions for generated code |
 | `morphir_sdk_check/` | Tests of the SDK functions that stop the program. For tests only |
-| `samples/` | Morphir models for the tests of the generator. `values` and `functions` also have their Elm source and tests that call the generated code |
+| `samples/` | Morphir models with their generated code in `output/`. `pricing`, `values` and `functions` have tests that call this code, and the last two have their Elm source |
 
 ## Development
 
@@ -28,10 +28,11 @@ MISE_ENV=blood mise run blood:test    # unit tests
 MISE_ENV=blood mise run blood:mck     # Morphir Compatibility Kit
 MISE_ENV=blood mise run blood:wasm    # WebAssembly build, import check and depth limit
 MISE_ENV=blood mise run blood:extension   # build and run the extension, and check its output
+MISE_ENV=blood mise run blood:samples # write the generated code of the samples again
 MISE_ENV=blood mise run blood:lcr     # generate and check a large example; needs the network
 ```
 
-`blood:wasm`, `blood:extension` and `blood:lcr` also need `clang` and `wasm-ld` of the same LLVM version, 18 or later:
+`blood:wasm`, `blood:extension`, `blood:samples` and `blood:lcr` also need `clang` and `wasm-ld` of the same LLVM version, 18 or later:
 `brew install llvm@22 lld@22` on macOS, or `apt-get install clang-18 lld-18` on Ubuntu. For
 another location, set `BLOOD_CC` and `BLOOD_WASM_LD`.
 

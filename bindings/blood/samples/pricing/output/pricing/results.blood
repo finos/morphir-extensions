@@ -1,0 +1,46 @@
+// Generated from the Morphir module `pricing:results`. Do not edit.
+namespace pricing.results
+
+/// Scalar fixture
+pub fn total() -> morphir_sdk.decimal.Decimal {
+    pricing.quotes.total(pricing.quotes.sample())
+}
+
+/// Scalar fixture
+pub fn repriced() -> morphir_sdk.decimal.Decimal {
+    pricing.quotes.total(
+        pricing.quotes.reprice(pricing.quotes.sample(), morphir_sdk.decimal.literal("4.25")),
+    )
+}
+
+/// Scalar fixture
+pub fn mapped_sum() -> i64 {
+    morphir_sdk.list.sum(
+        morphir_sdk.list.map([1i64, 2, 3].to_vec(), { arg_ => pricing.quotes.captured(10, arg_) }),
+    )
+}
+
+/// Scalar fixture
+pub fn ordered() -> i64 {
+    pricing.quotes.difference(100, 3)
+}
+
+/// Scalar fixture
+pub fn safe_branch() -> i64 {
+    if true { 42 } else { morphir_sdk.basics.integer_divide(1, 0) }
+}
+
+/// Scalar fixture
+pub fn safe_and() -> bool {
+    false && morphir_sdk.basics.integer_divide(1, 0) == 0
+}
+
+/// Scalar fixture
+pub fn failure() -> i64 {
+    morphir_sdk.basics.integer_divide(1, 0)
+}
+
+/// Scalar fixture
+pub fn approved_amount() -> morphir_sdk.decimal.Decimal {
+    pricing.quotes.status_amount(pricing.quotes.approved())
+}

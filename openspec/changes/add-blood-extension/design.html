@@ -385,6 +385,21 @@ stops the program, as in Elm. A <code>Float</code> division gives infinity.</li>
 digits. Too many digits stop the program. The alternative was arbitrary precision, which
 Blood does not have as a decimal type. The documentation lists this difference.</li>
 </ul>
+<p>Task group 6 added these rules, and the first one changes the text above. They were decided by
+agents, pending Damian review:</p>
+<ul>
+<li>Only a number that is <strong>too large</strong> stops the program. Digits after the point that do
+not fit are rounded to the nearest number, and to the even one in the middle. <code>1 / 3</code> never
+ends, and its 28 digits times <code>0.05</code> need 30 digits, so the first text would stop correct
+programs. morphir-elm has 32 digits after the point and cuts off the others.</li>
+<li><code>tenth</code>, <code>bps</code> and the functions like them are exact. morphir-elm uses
+<code>Float</code>, and <code>tenth 3</code> is <code>0.30000000000000004</code> there.</li>
+<li><code>Decimal.fromString</code> accepts the texts that the documentation of Morphir permits, also
+<code>-0</code>, <code>1.50e3</code> and <code>-1e2</code>, which morphir-elm refuses. A number that is
+too large gives <code>Nothing</code>, as in <code>String.toInt</code>.</li>
+<li>A decimal literal becomes <code>morphir_sdk.decimal.literal("12.50")</code>, with the digits of the
+model. A literal that is not exact in 96 bits has the code <code>number_out_of_range</code>.</li>
+</ul>
 
 <h3 id="sdk-1">SDK-1. Which SDK functions</h3>
 <p>The first version covers 13 modules with about 285 functions: Basics, Char, String, List,
@@ -494,6 +509,17 @@ workflow, and <code>qualify:moonbit</code> by hand</td></tr>
 </table>
 <p>The samples are the customer, pricing and schema files that the Rust guest check already has, and
 one new model with each supported form.</p>
+<p>Task group 6 added these rules. They were decided by agents, pending Damian review:</p>
+<ul>
+<li>The generator must refuse two definitions of the pricing file: the integer <code>huge</code> with 40
+digits, and the pair <code>SDK</code> and <code>sdk</code>, which have one name in Blood. The sample is a
+copy in which <code>huge</code> is the largest <code>i64</code> and <code>SDK</code> is not there.</li>
+<li>The model with each form is three models: <code>types</code>, <code>values</code> and
+<code>functions</code>. The last two have Elm source.</li>
+<li>Each sample has its generated code in <code>output/</code>, without the copy of
+<code>morphir_sdk</code>. <code>blood:samples</code> writes it, and <code>blood:extension</code> compares
+it with a new run of the module.</li>
+</ul>
 
 <h3 id="ci-1">CI-1. Steps in the existing job</h3>
 <p>The <code>Blood binding</code> job gets the new packages through its existing check, lint and test

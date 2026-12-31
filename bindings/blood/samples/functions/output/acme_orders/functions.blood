@@ -1,0 +1,245 @@
+// Generated from the Morphir module `acme/orders:functions`. Do not edit.
+/// The forms of functions that the Blood extension supports.
+namespace acme_orders.functions
+
+@derive(Eq, Ord, Show)
+pub struct Line {
+    pub sku: str
+    pub qty: i64
+}
+
+pub fn adjust(m: Option<i64>, arg_: i64) -> i64 {
+    match m {
+        .Some(n) => {
+            let x: i64 = arg_
+            x - n
+        }
+        .None => morphir_sdk.basics.identity(arg_)
+    }
+}
+
+pub fn adjust_all(xs: Vec<i64>) -> Vec<i64> {
+    morphir_sdk.basics.append(
+        morphir_sdk.list.map(xs, { arg_ => acme_orders.functions.adjust(.Some(2), arg_) }),
+        morphir_sdk.list.map(xs, { arg_ => acme_orders.functions.adjust(.None, arg_) }),
+    )
+}
+
+pub fn apply_to<A: std.Eq + std.Ord + std.Clone + std.Storable, B: std.Eq + std.Ord + std.Clone + std.Storable>(
+    x: A,
+    f: A -> B,
+) -> B {
+    f(x)
+}
+
+pub fn at_least(n: i64, line: acme_orders.functions.Line) -> bool {
+    line.qty >= n
+}
+
+pub fn below(n: i64, line: acme_orders.functions.Line) -> bool {
+    line.qty < n
+}
+
+pub fn between(
+    low: i64,
+    high: i64,
+    lines: Vec<acme_orders.functions.Line>,
+) -> Vec<acme_orders.functions.Line> {
+    morphir_sdk.list.filter(
+        morphir_sdk.list.filter(lines, { arg_ => acme_orders.functions.at_least(low, arg_) }),
+        { arg_ => acme_orders.functions.below(high, arg_) },
+    )
+}
+
+pub fn captures(lines: Vec<acme_orders.functions.Line>, k: i64) -> Vec<i64> {
+    let bonus: i64 = k * 2
+    morphir_sdk.basics.append(
+        acme_orders.functions.captures_all_(lines, k, bonus, 1),
+        acme_orders.functions.captures_all_(lines, k, bonus, 2),
+    )
+}
+
+// The local function `score` of `captures`.
+priv fn captures_score_(bonus: i64, line: acme_orders.functions.Line, extra: i64) -> i64 {
+    line.qty * bonus + extra
+}
+
+// The local function `all` of `captures`.
+priv fn captures_all_(lines: Vec<acme_orders.functions.Line>, k: i64, bonus: i64, e: i64) -> Vec<i64> {
+    morphir_sdk.list.map(lines, { l => acme_orders.functions.captures_score_(bonus, l, e + k) })
+}
+
+pub fn combine(f: (i64, i64) -> i64, x: i64) -> i64 {
+    f(x, f(1, 2))
+}
+
+pub fn compose<A: std.Eq + std.Ord + std.Clone + std.Storable, B: std.Eq + std.Ord + std.Clone + std.Storable, C: std.Eq + std.Ord + std.Clone + std.Storable>(
+    f: A -> B,
+    g: B -> C,
+    x: A,
+) -> C {
+    g(f(x))
+}
+
+pub fn constructors(pairs: Vec<(str, i64)>) -> Vec<acme_orders.functions.Line> {
+    morphir_sdk.list.map(
+        pairs,
+        { arg_ =>
+            let (a, b): (str, i64) = arg_.clone()
+            acme_orders.functions.Line { sku: a.clone(), qty: b }
+        },
+    )
+}
+
+pub fn fill<A: std.Eq + std.Ord + std.Clone + std.Storable, B: std.Eq + std.Ord + std.Clone + std.Storable>(
+    z: A,
+    items: Vec<B>,
+) -> Vec<A> {
+    acme_orders.functions.fill_go_<A>(z, morphir_sdk.list.length(items), [])
+}
+
+// The local function `go` of `fill`.
+priv fn fill_go_<A: std.Eq + std.Ord + std.Clone + std.Storable>(z: A, n: i64, acc: Vec<A>) -> Vec<A> {
+    if n == 0 {
+        acc.clone()
+    } else {
+        acme_orders.functions.fill_go_<A>(z, n - 1, morphir_sdk.list.cons(z, acc))
+    }
+}
+
+pub fn folds(xs: Vec<i64>) -> i64 {
+    morphir_sdk.list.foldl(0i64, xs, { arg_, arg_2_ => arg_ + arg_2_ })
+        + morphir_sdk.list.foldl(1i64, xs, { x, acc => acc * 2 + x })
+        + morphir_sdk.list.foldl(0i64, xs, morphir_sdk.basics.max)
+}
+
+pub fn forward(f: i64 -> i64, xs: Vec<i64>) -> Vec<i64> {
+    morphir_sdk.basics.append(
+        morphir_sdk.list.map(xs, f),
+        morphir_sdk.basics.append(
+            morphir_sdk.list.map(xs, { x => f(f(x)) }),
+            morphir_sdk.list.map(xs, { arg_ => morphir_sdk.basics.always(3i64, arg_) }),
+        ),
+    )
+}
+
+pub fn generic<A: std.Eq + std.Ord + std.Clone + std.Storable>(items: Vec<A>) -> i64 {
+    acme_orders.functions.generic_count_<A>(items)
+}
+
+// The local function `count` of `generic`.
+priv fn generic_count_<A: std.Eq + std.Ord + std.Clone + std.Storable>(list: Vec<A>) -> i64 {
+    morphir_sdk.list.length(list)
+}
+
+pub fn is_even(n: i64) -> bool {
+    acme_orders.functions.is_even_even_(n)
+}
+
+// The local function `even` of `is_even`.
+priv fn is_even_even_(k: i64) -> bool {
+    if k == 0 { true } else { acme_orders.functions.is_even_odd_(k - 1) }
+}
+
+// The local function `odd` of `is_even`.
+priv fn is_even_odd_(k: i64) -> bool {
+    if k == 0 { false } else { acme_orders.functions.is_even_even_(k - 1) }
+}
+
+pub fn maybes(m: Option<acme_orders.functions.Line>) -> Option<i64> {
+    morphir_sdk.maybe.and_then(
+        morphir_sdk.maybe.map(m, { arg_ => arg_.qty }),
+        { q => if q > 0 { Option<i64>.Some(q * 2) } else { Option<i64>.None } },
+    )
+}
+
+pub fn multiply(n: i64, times: i64) -> i64 {
+    acme_orders.functions.multiply_go_(n, times, 0)
+}
+
+// The local function `go` of `multiply`.
+priv fn multiply_go_(n: i64, k: i64, acc: i64) -> i64 {
+    if k == 0 { acc } else { acme_orders.functions.multiply_go_(n, k - 1, acc + n) }
+}
+
+pub fn nested(lists: Vec<Vec<i64>>, k: i64) -> Vec<Vec<i64>> {
+    morphir_sdk.list.map(
+        lists,
+        { list => morphir_sdk.list.map(list, { x => x + k + morphir_sdk.list.length(list) }) },
+    )
+}
+
+pub fn patterns(pairs: Vec<(i64, str)>) -> Vec<str> {
+    morphir_sdk.basics.append(
+        morphir_sdk.list.map(
+            pairs,
+            { arg_ =>
+                let (n, _): (i64, str) = arg_.clone()
+                morphir_sdk.string.from_int(n)
+            },
+        ),
+        morphir_sdk.basics.append(
+            morphir_sdk.list.map(pairs, morphir_sdk.tuple.second),
+            morphir_sdk.list.map(pairs, { _ => "k" }),
+        ),
+    )
+}
+
+pub fn pipeline(lines: Vec<acme_orders.functions.Line>) -> Vec<i64> {
+    morphir_sdk.list.map(
+        morphir_sdk.list.map(morphir_sdk.list.filter(lines, { l => l.qty > 1 }), { arg_ => arg_.qty }),
+        { arg_ => 2i64 * (1 + arg_) },
+    )
+}
+
+pub fn simple(n: i64) -> i64 {
+    acme_orders.functions.simple_f_(n, 1) + acme_orders.functions.simple_f_(n, 20)
+}
+
+// The local function `f` of `simple`.
+priv fn simple_f_(n: i64, x: i64) -> i64 {
+    x * n
+}
+
+pub fn sorted(lines: Vec<acme_orders.functions.Line>) -> Vec<acme_orders.functions.Line> {
+    morphir_sdk.list.filter(
+        morphir_sdk.list.sort_by(lines, { l => (l.qty, l.sku.clone()) }),
+        { arg_ =>
+            let q: i64 = arg_.qty
+            q != 0
+        },
+    )
+}
+
+pub fn use_parameters(line: acme_orders.functions.Line) -> (i64, str, i64) {
+    (
+        acme_orders.functions.apply_to(line, { arg_ => arg_.qty }),
+        acme_orders.functions.compose(
+            { arg_: acme_orders.functions.Line => arg_.sku.clone() },
+            { s => morphir_sdk.basics.append(s, "!") },
+            line,
+        ),
+        acme_orders.functions.combine({ a, b => a * 10 + b }, 4),
+    )
+}
+
+pub fn values(n: i64) -> Vec<i64> {
+    morphir_sdk.list.map(
+        morphir_sdk.list.map([1i64, 9].to_vec(), { arg_ => acme_orders.functions.values_largest_(n, arg_) }),
+        { arg_ => acme_orders.functions.values_add_(n, arg_) },
+    )
+}
+
+// The local function `add` of `values`.
+priv fn values_add_(n: i64, x: i64) -> i64 {
+    x + n
+}
+
+// The local function `largest` of `values`.
+priv fn values_largest_(n: i64, arg_: i64) -> i64 {
+    morphir_sdk.basics.max(n, arg_)
+}
+
+pub fn wrapped(xs: Vec<i64>) -> Vec<Option<i64>> {
+    morphir_sdk.list.map(xs, { arg_ => Option<i64>.Some(arg_) })
+}

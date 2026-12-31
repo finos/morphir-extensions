@@ -1,0 +1,8 @@
+// Generated from the Morphir module `examples/types:match`. Do not edit.
+namespace examples_types.r#match
+
+@derive(Eq, Ord, Show)
+pub struct Rule {
+    pub loan: examples_types.loan_tests.Loan
+    pub token: examples_types.rules.due_date.Token
+}

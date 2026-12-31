@@ -1,0 +1,31 @@
+/// Calls the functions of the sample.
+namespace pricing
+
+test "decimal numbers" {
+    let q = pricing.quotes.sample()
+    assert "${q.price} * ${q.quantity} = ${pricing.quotes.total(q)}" == "12.5 * 3 = 37.5"
+    assert pricing.results.total() == morphir_sdk.decimal.literal("37.50") && "${pricing.results.repriced()}" == "12.75"
+    // The model has `+12.3400E-2`.
+    assert "${pricing.scalars.rate()}" == "0.1234"
+    assert pricing.results.approved_amount() == pricing.results.total() && pricing.quotes.status_amount(.Rejected) == morphir_sdk.decimal.zero()
+    assert pricing.boundaries.tuple((q.price, 2)) == (morphir_sdk.decimal.literal("12.5"), 2)
+}
+
+test "a record update and an equal value" {
+    let q = pricing.quotes.reprice(pricing.quotes.sample(), morphir_sdk.decimal.literal("4.25"))
+    assert q == pricing.quotes.Quote { quantity: 3, price: morphir_sdk.decimal.literal("4.250") } && q != pricing.quotes.sample()
+}
+
+test "the results of the model" {
+    assert pricing.results.mapped_sum() == 36 && pricing.results.ordered() == 97
+    assert pricing.results.safe_branch() == 42 && !pricing.results.safe_and() && pricing.results.failure() == 0
+    assert pricing.quotes.captured(10, 5) == 15
+}
+
+test "the limits of the scalar types" {
+    assert pricing.other.r#copy() == std.i64.MAX && pricing.scalars.tiny() > 0.0 && pricing.scalars.negative_zero() == 0.0
+    assert pricing.scalars.label() == "λ😀\n\"\\$$(forbidden)" && morphir_sdk.string.from_char(pricing.scalars.letter()) == "😀"
+    assert pricing.scalars.enabled() && !pricing.scalars.sdk() && pricing.scalars.nothing() == ()
+    assert morphir_sdk.string.from_char(pricing.boundaries.upper_character(morphir_sdk.char.Char.Scalar(std.text.Char('é')))) == "É"
+    assert pricing.boundaries.maybe(.Some(1)) == .Some(1) && pricing.boundaries.result(.Err("no")) == .Err("no")
+}

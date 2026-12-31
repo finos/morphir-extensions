@@ -1,0 +1,4 @@
+Workspace {
+    members: ["acme_orders", "morphir_sdk"]
+    toolchain: "0.0.28"
+}

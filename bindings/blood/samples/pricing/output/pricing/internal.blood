@@ -1,0 +1,8 @@
+// Generated from the Morphir module `pricing:internal`. Do not edit.
+// The module is private in Morphir.
+namespace pricing.internal
+
+/// Scalar fixture
+pub fn secret() -> bool {
+    true
+}

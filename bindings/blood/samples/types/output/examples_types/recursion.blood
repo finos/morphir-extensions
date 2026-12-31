@@ -1,0 +1,48 @@
+// Generated from the Morphir module `examples/types:recursion`. Do not edit.
+namespace examples_types.recursion
+
+@derive(Eq, Ord, Show)
+pub enum Expression {
+    Literal(i64)
+    Sum(examples_types.recursion.Operands)
+    Both(std.Box<(examples_types.recursion.Expression, examples_types.recursion.Expression)>)
+    LetIn(Vec<(str, examples_types.recursion.Expression)>, examples_types.recursion.Expression)
+    Maybe(std.Box<Option<(examples_types.recursion.Expression, i64)>>)
+    Optional(Option<examples_types.recursion.Expression>)
+    Labelled(std.Box<examples_types.recursion.Labelled<examples_types.recursion.Expression>>)
+    Noted(std.Box<examples_types.recursion.Noted<examples_types.recursion.Expression>>)
+}
+
+@derive(Eq, Ord, Show)
+pub struct Operands {
+    pub left: examples_types.recursion.Expression
+    pub right: examples_types.recursion.Expression
+}
+
+@derive(Eq, Ord, Show)
+pub struct Labelled<A> {
+    pub label: str
+    pub content: A
+}
+
+@derive(Eq, Ord, Show)
+pub enum Noted<A> {
+    Noted(str, A)
+}
+
+@derive(Eq, Ord, Show)
+pub enum Even<A> {
+    Zero
+    AfterOdd(examples_types.recursion.Odd<A>)
+}
+
+@derive(Eq, Ord, Show)
+pub enum Odd<A> {
+    AfterEven(examples_types.recursion.Even<A>, A)
+}
+
+@derive(Eq, Ord, Show)
+pub enum Box {
+    Full(std.Box<(examples_types.recursion.Box, i64)>)
+    Empty
+}

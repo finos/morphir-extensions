@@ -26,12 +26,6 @@ Generated code writes these functions directly:
 | `aggregate#by-key`, `aggregate#with-filter` | The key goes to `group_values`, the filter becomes `morphir_sdk.list.filter` |
 | `aggregate#aggregate-map`, `aggregate#aggregate-map-2`, `aggregate#aggregate-map-3`, `aggregate#aggregate-map-4` | `morphir_sdk.list.map_2(morphir_sdk.aggregate.group_values(list, key, value), list, f)` |
 
-This module is not available yet:
-
-| Module |
-| --- |
-| `decimal` |
-
 ## Aggregations
 
 An `Aggregation` of Morphir has functions in it, and Blood has no functions in data. Thus an
@@ -40,6 +34,19 @@ aggregation is a function of the items of a group here: `sumOf .value` is
 
 `morphir_sdk.aggregate.group_values` is not a function of Morphir. For each item of a list, it gives
 the value of the group of that item.
+
+## Decimal numbers
+
+`Decimal` is a struct with a number of the official Blood package
+[`decimal`](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/decimal) in the field `value`. Such a
+number has 96 bits: each number with 28 digits is possible, and some with 29. At most 28 digits are
+after the point.
+
+- When a result needs more digits after the point, it is the nearest number that is possible. When two
+  are equally near, it is the one with an even last digit. `1 / 3` is `0.3333333333333333333333333333`.
+- When a result is too large, the program stops.
+
+`morphir_sdk.decimal.literal` is not a function of Morphir. It is the number of a decimal literal.
 
 ## Differences from Morphir
 
@@ -57,6 +64,12 @@ The reference is morphir-elm, which uses the numbers and texts of JavaScript.
 | `toUpper`, `toLower` | A character can become two: `ß` gives `SS` | One character for one character: `ß` stays |
 | `toLocaleUpper`, `toLocaleLower` | The locale of the computer | The same as `toUpper` and `toLower` |
 | A text position between the two halves of an emoji | Half a character | `U+FFFD` for the half |
+| The size of a `Decimal` | All sizes | Below 2^96, about `7.9e28`. A larger result stops the program, and `Decimal.fromString` gives `Nothing` |
+| The digits of a `Decimal` after the point | 32. It cuts off the other digits | At most 28, and it rounds |
+| `Decimal.fromFloat` of `NaN`, of an infinite number, and from `1e21` | 0 | The number. It stops the program when there is none |
+| `tenth`, `bps` and `millionth` | They calculate with `Float`: `tenth 3` is `0.30000000000000004` | Exact: `0.3` |
+| `Decimal.fromString` of `-0`, `00`, `12e3`, `1.50e3` or `-1e2` | `Nothing` | The number, because the documentation of Morphir permits these texts |
+| `shiftDecimalRight` with a number below 0 or above 9 | Not correct | Correct |
 | The order of the entries of a `Dict` | The last new key first | By key, as in `elm/core`. Two dictionaries with the same entries are equal |
 | The groups of `groupBy` and `aggregate` | The last new group first | By key |
 | The items in a group | The last item first | The order of the list, as in the documentation of Morphir |

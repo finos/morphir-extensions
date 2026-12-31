@@ -1,0 +1,38 @@
+// Generated from the Morphir module `pricing:boundaries`. Do not edit.
+namespace pricing.boundaries
+
+pub fn float(input: f64) -> f64 {
+    input
+}
+
+pub fn text(input: str) -> str {
+    input.clone()
+}
+
+pub fn character(input: morphir_sdk.char.Char) -> morphir_sdk.char.Char {
+    input.clone()
+}
+
+pub fn decimal(input: morphir_sdk.decimal.Decimal) -> morphir_sdk.decimal.Decimal {
+    input.clone()
+}
+
+pub fn list(input: Vec<i64>) -> Vec<i64> {
+    input.clone()
+}
+
+pub fn tuple(input: (morphir_sdk.decimal.Decimal, i64)) -> (morphir_sdk.decimal.Decimal, i64) {
+    input.clone()
+}
+
+pub fn maybe(input: Option<i64>) -> Option<i64> {
+    input.clone()
+}
+
+pub fn result(input: Result<i64, str>) -> Result<i64, str> {
+    input.clone()
+}
+
+pub fn upper_character(input: morphir_sdk.char.Char) -> morphir_sdk.char.Char {
+    morphir_sdk.char.to_upper(input)
+}
