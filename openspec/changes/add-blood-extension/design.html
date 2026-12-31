@@ -1,0 +1,410 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>add-blood-extension: design</title>
+<meta name="color-scheme" content="light dark">
+<style>
+:root { color-scheme: light dark; --bg: #fafafa; --fg: #18212f; --muted: #526071;
+  --line: #cbd5e1; --panel: #eef2f6; --link: #075caa; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #111827; --fg: #e5e7eb; --muted: #b0bdce;
+    --line: #475569; --panel: #1e293b; --link: #8cc8ff; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg);
+  font: 1rem/1.6 system-ui, sans-serif; }
+main { max-width: 70rem; margin: auto; padding: clamp(1rem, 4vw, 3rem); }
+h1, h2, h3 { line-height: 1.25; overflow-wrap: anywhere; }
+h2 { margin-top: 2rem; border-bottom: 1px solid var(--line); padding-bottom: .4rem; }
+a { color: var(--link); }
+a:focus-visible { outline: 3px solid var(--link); outline-offset: 3px; }
+.meta { color: var(--muted); }
+.toc, pre, details { background: var(--panel); border: 1px solid var(--line);
+  border-radius: .4rem; padding: 1rem; }
+code { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+pre { overflow-x: auto; } pre code { overflow-wrap: normal; }
+table { border-collapse: collapse; width: 100%; }
+th, td { border: 1px solid var(--line); padding: .6rem; text-align: left;
+  overflow-wrap: anywhere; }
+svg { max-width: 100%; height: auto; }
+@media print { main { max-width: none; padding: 0; } pre, tr { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<main>
+<h1>add-blood-extension: design</h1>
+<p class="meta">OpenSpec change | 2026-12-31 | approved by the maintainer</p>
+
+<nav class="toc" aria-label="Contents">
+<ul>
+<li><a href="#context">Context</a></li>
+<li><a href="#goals">Goals and non-goals</a></li>
+<li><a href="#decisions">Decisions</a>
+<ul>
+<li><a href="#flow-1">FLOW-1. One generator over version 4</a></li>
+<li><a href="#out-1">OUT-1. The output contains the SDK package</a></li>
+<li><a href="#name-1">NAME-1. Names</a></li>
+<li><a href="#typ-1">TYP-1. Types</a></li>
+<li><a href="#typ-2">TYP-2. The generator knows the type of each value</a></li>
+<li><a href="#own-1">OWN-1. Borrow parameters, clone results</a></li>
+<li><a href="#fun-1">FUN-1. Functions as arguments only</a></li>
+<li><a href="#pat-1">PAT-1. List patterns become guards</a></li>
+<li><a href="#num-1">NUM-1. Numbers</a></li>
+<li><a href="#sdk-1">SDK-1. Which SDK functions</a></li>
+<li><a href="#err-1">ERR-1. All problems, no partial output</a></li>
+<li><a href="#mep-1">MEP-1. Protocol and claims</a></li>
+<li><a href="#pkg-1">PKG-1. Packages and dependencies</a></li>
+<li><a href="#test-1">TEST-1. How we know that the code is right</a></li>
+<li><a href="#ci-1">CI-1. Steps in the existing job</a></li>
+<li><a href="#rel-1">REL-1. Release tooling for more than Rust</a></li>
+</ul></li>
+<li><a href="#risks">Risks and trade-offs</a></li>
+<li><a href="#migration">Migration plan</a></li>
+<li><a href="#open-questions">Open questions</a></li>
+</ul>
+</nav>
+
+<h2 id="context">Context</h2>
+<p>See <a href="proposal.md">proposal.md</a> for the reason. The requirements are in
+<a href="specs/blood-extension/spec.md">blood-extension</a> and
+<a href="specs/blood-code-generation/spec.md">blood-code-generation</a>.</p>
+<p>This page follows one small Morphir module:</p>
+<pre><code class="language-elm">module Acme.Orders.Pricing
+
+type alias Line = { sku : String, qty : Int, price : Float }
+
+total : Float -&gt; List Line -&gt; Float
+total rate lines =
+    lines
+        |&gt; List.filter (\l -&gt; l.qty &gt; 0)
+        |&gt; List.foldl (\l acc -&gt; acc + l.price * toFloat l.qty * rate) 0</code></pre>
+<p>The extension turns it into this Blood code:</p>
+<pre><code class="language-blood">namespace acme_orders.pricing
+
+@derive(Eq, Show)
+pub struct Line { pub sku: str, pub qty: i64, pub price: f64 }
+
+pub fn total(rate: f64, lines: Vec&lt;acme_orders.pricing.Line&gt;) -&gt; f64 {
+    morphir_sdk.list.foldl(
+        morphir_sdk.list.filter(lines, { l =&gt; l.qty &gt; 0 }),
+        0.0,
+        { l, acc =&gt; acc + l.price * l.qty.to_f64() * rate },
+    )
+}</code></pre>
+
+<p>Observed on 2026-12-30 and 2026-12-31 with Blood 0.0.27, on macOS arm64:</p>
+<ul>
+<li><strong>A Blood guest works on real hosts.</strong> A test guest with
+<code>morphir_ir</code> and the plug-in kit is 1.0 MB and imports only
+<code>extism:host/env</code>. The MoonBit CLI 0.1.0 ran its describe and generate commands.
+Under Wasmtime with default settings it read a file with 990 levels, and the 3.5 MB
+Liquidity Coverage Ratio (LCR) example in 0.24 seconds.</li>
+<li><strong>The MoonBit CLI 0.1.0 has its own input limits.</strong> It refused the files
+with 400 and 990 levels and the LCR file (<code>extension.input_invalid</code>) before the
+guest saw them. It also has no way to give options to a backend.</li>
+<li><strong>Handwritten samples of the generated code</strong> pass <code>blood check</code>
+and their tests: generics, recursive types, nested closures, records, list matches with
+guards and sorted dictionaries. A check of 800 functions takes less than one second.</li>
+<li><strong>The LCR example is mostly simple.</strong> It has 84 modules, 103 types and 635
+functions, and uses 41 SDK names. One function returns a function, one takes a function as
+a parameter, and two define a local function.</li>
+</ul>
+<p>Not observed: a full generated model. The samples were written by hand.</p>
+
+<h2 id="goals">Goals and non-goals</h2>
+<p><strong>Goals:</strong> output that compiles without a manual change, results equal to
+those of Morphir, a clear refusal for everything else, and readable code.</p>
+<p><strong>Non-goals:</strong> reading Blood code, the fastest possible code, a stable API
+of the generated code before Blood 1.0, <code>Specs</code> and <code>Application</code>
+distributions, and code that calls another generated Morphir package.</p>
+
+<h2 id="decisions">Decisions</h2>
+<p>The maintainer selected the purpose (types and functions). <em>All decisions below were
+decided by agents and approved by Damian on 2026-12-31.</em></p>
+
+<h3 id="flow-1">FLOW-1. One generator over version 4</h3>
+<svg viewBox="0 0 880 210" role="img" aria-labelledby="flow-title" xmlns="http://www.w3.org/2000/svg">
+<title id="flow-title">The host sends IR to the guest. The library reads it and converts it to version 4. The generator checks it, plans names and types, and writes Blood files or diagnostics.</title>
+<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="currentColor"/></marker></defs>
+<g fill="none" stroke="currentColor" stroke-width="1.5">
+<rect x="10" y="60" width="130" height="60" rx="6"/>
+<rect x="190" y="60" width="160" height="60" rx="6"/>
+<rect x="400" y="60" width="180" height="60" rx="6"/>
+<rect x="680" y="15" width="190" height="60" rx="6"/>
+<rect x="680" y="115" width="190" height="60" rx="6"/>
+<path d="M140 90 H186" marker-end="url(#arr)"/>
+<path d="M350 90 H396" marker-end="url(#arr)"/>
+<path d="M580 80 L676 48" marker-end="url(#arr)"/>
+<path d="M580 100 L676 142" marker-end="url(#arr)"/>
+<path d="M180 30 H590 V150 H180 Z" stroke-dasharray="5 4"/>
+</g>
+<g fill="currentColor" font-family="system-ui, sans-serif" font-size="14" text-anchor="middle">
+<text x="75" y="86">Host</text><text x="75" y="105" font-size="12">IR 3 or 4</text>
+<text x="270" y="86">morphir_ir</text><text x="270" y="105" font-size="12">read, convert to 4</text>
+<text x="490" y="86">morphir_blood_gen</text><text x="490" y="105" font-size="12">names, types, code</text>
+<text x="775" y="41">Blood workspace</text><text x="775" y="60" font-size="12">no problem found</text>
+<text x="775" y="141">Diagnostics</text><text x="775" y="160" font-size="12">one or more problems</text>
+<text x="385" y="185" font-size="12">inside the guest module</text>
+</g>
+</svg>
+<p>The library reads the input and converts it to IR version 4. The generator knows version 4
+only. This uses the conversion that the compatibility tests already cover, and gives equal
+output for equal models. A generator for each family would double the work and the
+defects.</p>
+
+<h3 id="out-1">OUT-1. The output contains the SDK package</h3>
+<pre><code>out/
+  workspace.blood        # the members and Blood 0.0.27
+  acme_orders/
+    package.blood
+    pricing.blood
+  morphir_sdk/
+    package.blood
+    list.blood  dict.blood  …</code></pre>
+<p>A user can run <code>blood pkg lock</code> and <code>blood check</code> at once. The lock
+step downloads one official package, <code>decimal</code>, from the Blood repository.</p>
+<table>
+<thead><tr><th>Alternative</th><th>Why not</th></tr></thead>
+<tbody>
+<tr><td>A Git dependency on <code>morphir_sdk</code> in this repository</td><td>The SDK must
+have a release before each extension release, and the module must know that commit. A test
+of an SDK change needs a different path, and the CLI cannot send options.</td></tr>
+<tr><td>Only the generated package, and the user adds the SDK</td><td>The output does not
+compile as it is.</td></tr>
+</tbody>
+</table>
+<p>The cost: two generated workspaces each have a copy of <code>morphir_sdk</code>. A user who
+joins them keeps one copy. Blood has no way to include a text file in a program, so a task
+writes the SDK sources into one Blood source file, and the tests fail when that file is
+old.</p>
+
+<h3 id="name-1">NAME-1. Names</h3>
+<ul>
+<li>The package is the package path with underscores: <code>acme_orders</code>. Blood permits a
+package to declare only namespaces that start with its name.</li>
+<li>Each module is one file and one namespace: <code>acme_orders.pricing</code>.</li>
+<li>Each reference uses the full name. Blood has no imports, and a model can then have its own
+type <code>Option</code> beside the one of Blood.</li>
+<li>A public definition is <code>pub</code>, and a private one is <code>priv</code>. A private
+module and private constructors stay visible in Blood, because other modules of the package
+can use them. A comment marks them.</li>
+</ul>
+<p>Morphir documentation becomes <code>///</code> comments.</p>
+
+<h3 id="typ-1">TYP-1. Types</h3>
+<table>
+<thead><tr><th>Morphir</th><th>Blood</th></tr></thead>
+<tbody>
+<tr><td>Alias of a record</td><td><code>struct</code></td></tr>
+<tr><td>Other alias</td><td>Replaced by its target. Blood refuses a plain alias</td></tr>
+<tr><td>Custom type</td><td><code>enum</code> with positional values</td></tr>
+<tr><td><code>Bool</code>, <code>Int</code>, <code>Float</code>, <code>String</code></td><td><code>bool</code>, <code>i64</code>, <code>f64</code>, <code>str</code></td></tr>
+<tr><td><code>Maybe</code>, <code>Result</code>, <code>List</code>, tuple</td><td><code>Option</code>, <code>Result</code>, <code>Vec</code>, tuple</td></tr>
+<tr><td><code>Dict</code>, <code>Set</code>, <code>Decimal</code></td><td>Types of <code>morphir_sdk</code></td></tr>
+<tr><td>Type variable <code>a</code></td><td><code>A: std.Eq + std.Clone + std.Storable</code></td></tr>
+<tr><td><code>comparable</code>, <code>number</code></td><td>The same, with <code>std.Ord</code> or a number trait of <code>morphir_sdk</code></td></tr>
+</tbody>
+</table>
+<p>In Morphir, two record aliases with the same fields are one type. In Blood, two structs are
+always different. The generator therefore writes one struct, for the first alias in module
+order, and uses it for the others. <code>Dict</code> and <code>Set</code> are sorted, as in
+Elm. The <code>Map</code> of Blood keeps the insertion order, so it is not correct here.</p>
+
+<h3 id="typ-2">TYP-2. The generator knows the type of each value</h3>
+<p>Blood needs some types that a Morphir file does not always state. For example, the Morphir
+literal <code>0</code> in <code>total</code> is <code>0.0</code> in Blood, because the
+result is a <code>Float</code>. A record in a lambda needs the name of its struct.</p>
+<p>The generator uses the type attribute of a node when it is there. Version 3 files always
+have it. If not, it finds the type from the declared types of definitions, parameters and SDK
+functions. When this gives no answer, the result has the code <code>type_unknown</code>. The
+extension does not guess.</p>
+
+<h3 id="own-1">OWN-1. Borrow parameters, clone results</h3>
+<p>Morphir has no ownership; Blood has. Each generated parameter is a borrow, which is the
+default in Blood. The generator adds <code>.clone()</code> where a value goes into a result, a
+record or a list, except for numbers and other values that copy themselves. This is always
+correct and easy to read. It copies more than handwritten code. A later change can remove
+copies at the last use.</p>
+<p>A generic function needs the bound <code>std.Storable</code>. Without it, Blood refused a
+recursive generic function in the tests, because the type could be a borrow.</p>
+
+<h3 id="fun-1">FUN-1. Functions as arguments only</h3>
+<p>Blood can pass a function that uses local values only as a direct argument of a call. It
+cannot store or return it. Four rules cover the usual Morphir code:</p>
+<table>
+<thead><tr><th>Morphir</th><th>Blood</th></tr></thead>
+<tbody>
+<tr><td>Lambda or partial application as an argument</td><td>A closure, for example
+<code>{ x =&gt; add(offset, x) }</code></td></tr>
+<tr><td>Definition with a function as its result</td><td>The definition gets more
+parameters</td></tr>
+<tr><td>Local function</td><td>A private function with the local values as extra
+parameters</td></tr>
+<tr><td><code>Aggregate.aggregate</code></td><td>Each call of the aggregator parameter becomes
+a direct SDK call, for example <code>sum_of(items, { a =&gt; a.amount })</code></td></tr>
+</tbody>
+</table>
+<p>SDK functions take the closure as the last argument. Blood reads types from left to right,
+and refused a closure that came before its list. A function in a record, a list or a result
+that the rules do not cover is refused. A data type for each function value could support
+them, but the code would be hard to read, and the LCR example does not need it.</p>
+
+<h3 id="pat-1">PAT-1. List patterns become guards</h3>
+<p>Blood has no patterns for lists. A <code>case</code> without list patterns becomes a
+<code>match</code>. A list pattern becomes a name with a guard:</p>
+<pre><code class="language-blood">match lines {
+    l1 if l1.len() &gt;= 1 =&gt; {
+        let tail: Vec&lt;acme_orders.pricing.Line&gt; = morphir_sdk.list.tail(l1)
+        …
+    }
+    _ =&gt; …
+}</code></pre>
+<p>Blood cannot see that such a match is complete. If the last case has a list pattern, the
+generator adds a case that stops the program with a message. A complete Morphir
+<code>case</code> never comes there. A recursive function that takes the tail of a list copies
+the list each time; the documentation says so.</p>
+
+<h3 id="num-1">NUM-1. Numbers</h3>
+<ul>
+<li><strong>Int</strong> is <code>i64</code>. Blood checks each operation, so a value outside the
+range stops the program and never becomes wrong. A literal outside the range is refused.</li>
+<li><strong>Division by zero:</strong> <code>//</code> gives 0, as in Elm. <code>modBy 0</code>
+stops the program, as in Elm. A <code>Float</code> division gives infinity.</li>
+<li><strong>Decimal</strong> uses the official package <code>decimal</code>: 96 bits, about 28
+digits. Too many digits stop the program. The alternative was arbitrary precision, which
+Blood does not have as a decimal type. The documentation lists this difference.</li>
+</ul>
+
+<h3 id="sdk-1">SDK-1. Which SDK functions</h3>
+<p>The first version covers 13 modules with about 285 functions: Basics, Char, String, List,
+Maybe, Result, Tuple, Dict, Set, Int, Decimal, Key and Aggregate. These are the modules of the
+LCR and pricing examples and their neighbors. The names and types come from
+<code>Morphir.IR.SDK</code> in morphir-elm at a fixed commit. A test compares this list with
+<code>morphir_sdk</code>, so a missing function is a documented decision.</p>
+<p>Later: LocalDate, LocalTime, Instant, Regex, Number, UUID, Rule, ResultList and StatefulApp.
+Simple operators do not call the SDK: <code>a + b</code> becomes <code>a + b</code>.</p>
+
+<h3 id="err-1">ERR-1. All problems, no partial output</h3>
+<p>The generator goes through the full Library and collects the problems. If there is one or
+more, it writes no files:</p>
+<pre><code class="language-json">{ "severity": "error",
+  "code": "unsupported_sdk_function",
+  "message": "acme/orders:pricing#due-date uses morphir/SDK:local-date#add-days, which morphir_sdk does not have",
+  "data": { "definition": "acme/orders:pricing#due-date" } }</code></pre>
+<p>The alternative was to skip such functions and give a warning. A user could then miss a rule
+in the output. It needs an option to be safe, and the MoonBit CLI cannot send options
+today.</p>
+<p>The codes are those of <code>morphir_ir</code> for a file that it cannot read, and:
+<code>unsupported_distribution</code>, <code>unsupported_type</code>,
+<code>unsupported_value</code>, <code>unsupported_sdk_function</code>,
+<code>unsupported_dependency</code>, <code>name_collision</code>,
+<code>number_out_of_range</code>, <code>type_unknown</code>, <code>unknown_target</code> and
+<code>unknown_option</code>.</p>
+
+<h3 id="mep-1">MEP-1. Protocol and claims</h3>
+<p>The guest speaks MEP <code>0.2.0-draft.1</code> and <code>0.1</code>, like the Avro and
+OpenAPI extensions. It claims a model tuple for IR <code>3.0.0</code> and one for
+<code>4.0.0</code>. The Rust extensions claim only <code>4.0.0</code>, and bead
+<code>morphir-ukvn.5.64.36.31</code> records the result: the host must fall back to the older
+protocol for version 3 files. Files of version 1 and 2 are not claimed. A user converts them
+first.</p>
+<p>The module uses a WebAssembly stack of 8 MiB, as the library needs at its limit of 1,000
+levels.</p>
+
+<h3 id="pkg-1">PKG-1. Packages and dependencies</h3>
+<pre><code>bindings/blood/
+  morphir_ir/                # exists, no change
+  morphir_sdk/               # the SDK for generated code
+  morphir_blood_gen/         # IR to Blood text and diagnostics; no permissions, no C code
+  morphir_blood_extension/   # the guest: protocol and Extism
+  samples/                   # generated workspaces that the tests compare</code></pre>
+<p>The generator is separate from the guest, so its tests run natively, and a later Blood CLI can
+use it.</p>
+<p>Only the guest depends on
+<a href="https://github.com/Eleven19/extism-blood-pdk">extism-blood-pdk</a>, by the full commit of
+v0.3.0 (<code>a4618ee4c2717a42198a6e9523bd2ce9dbde8438</code>). The rule "never a git or path
+dependency on another repository" is written for the Morphir crates on crates.io. Blood has a
+registry only for its own packages, so a Git dependency is the only way. AGENTS.md gets this
+exception for Blood, with the condition of a full commit.</p>
+<p>The workspace stays at Blood 0.0.27. The kit v0.3.0 was made for it.</p>
+
+<h3 id="test-1">TEST-1. How we know that the code is right</h3>
+<table>
+<thead><tr><th>Question</th><th>Evidence</th></tr></thead>
+<tbody>
+<tr><td>Does the output compile?</td><td><code>blood check</code> on each committed sample</td></tr>
+<tr><td>Are the results right?</td><td>Tests call the generated functions of the samples and compare
+with values from the Elm definitions</td></tr>
+<tr><td>Is the SDK right?</td><td>Unit tests with the examples in the morphir-elm and elm/core
+documentation, and the limits: empty list, zero, negative numbers, overflow</td></tr>
+<tr><td>Does the output change by accident?</td><td>The samples are generated again and compared</td></tr>
+<tr><td>Is each refusal clear?</td><td>One small model for each code</td></tr>
+<tr><td>Does the module do the same as the native generator?</td><td>A Node test with a small Extism
+kernel runs each sample on both protocol versions</td></tr>
+<tr><td>Does it work for a real model?</td><td>The LCR example, by hand and before a release</td></tr>
+<tr><td>Does it work on real hosts?</td><td><code>extension-guest-check</code> (Wasmtime) in the release
+workflow, and <code>qualify:moonbit</code> by hand</td></tr>
+</tbody>
+</table>
+<p>The samples are the customer, pricing and schema files that the Rust guest check already has, and
+one new model with each supported form.</p>
+
+<h3 id="ci-1">CI-1. Steps in the existing job</h3>
+<p>The <code>Blood binding</code> job gets the new packages through its existing check, lint and test
+steps, and one new step: build the module, check its imports and run the Node test. It already has
+the tools. No new job is added. The LCR check, Wasmtime and the MoonBit CLI stay out of pull
+request runs.</p>
+<p>The job took 51 seconds without a cache. The target is less than 2 minutes with this change. The
+build-master skill reviews the change to the workflows before it is made.</p>
+
+<h3 id="rel-1">REL-1. Release tooling for more than Rust</h3>
+<p>A second list, <code>bindings/blood/extensions.toml</code>, declares the extension with the same
+keys as <code>rust/extensions.toml</code>, but <code>package</code> in place of
+<code>crate</code>. The release scripts read both lists and refuse a short id that is in both. The
+build job selects the Rust or the Blood tools. The bundle, attestation and publish jobs stay as
+they are, and so do the checks for the Rust extensions.</p>
+<p>This change proves the path with a dry run (<code>publish: false</code>). It creates no
+tag.</p>
+
+<h2 id="risks">Risks and trade-offs</h2>
+<table>
+<thead><tr><th>Risk</th><th>Mitigation</th></tr></thead>
+<tbody>
+<tr><td>A real model has a form that the handwritten samples do not show.</td><td>Generate the LCR
+example as soon as functions work (task 5.6), before the rest of the SDK. If a rule of this design
+fails there, stop and change the design.</td></tr>
+<tr><td>Generated code compiles but gives a different result.</td><td>Tests compare results, not only
+text. Known number differences stop the program.</td></tr>
+<tr><td>A deep recursion on a long list uses too much stack. Elm turns a tail call into a loop, and Blood
+does not promise this.</td><td>State it in the documentation. The SDK functions use loops. A later
+change can write loops for tail calls.</td></tr>
+<tr><td>Blood changes before 1.0.</td><td>The output names its Blood version. The samples show what a new
+version breaks.</td></tr>
+<tr><td>The kit is a separate, young repository with C code.</td><td>Full commit, only in the guest, and an
+import check on the module.</td></tr>
+<tr><td>A host with a small instruction budget stops a large model.</td><td>Measure the instructions for the
+samples and record them. The LCR example is too large for the MoonBit CLI 0.1.0 in any case.</td></tr>
+<tr><td>The change is large.</td><td>Pull requests follow the task groups. Each one leaves
+<code>main</code> green.</td></tr>
+</tbody>
+</table>
+
+<h2 id="migration">Migration plan</h2>
+<p>The change adds packages, and the release scripts get a second list. The order is that of
+<a href="tasks.md">tasks.md</a>. To go back, remove the three packages, the samples, the list and the
+CI step. The Rust extensions use the same release path before and after; their script tests must pass
+without a change to the expected files.</p>
+
+<h2 id="open-questions">Open questions</h2>
+<ul>
+<li>When does the first release occur? The tag needs maintainer approval after the
+qualification.</li>
+<li>Which SDK modules come next? LocalDate is the first candidate, because financial models use
+it.</li>
+</ul>
+
+</main>
+</body>
+</html>
