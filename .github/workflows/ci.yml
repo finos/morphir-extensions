@@ -17,7 +17,11 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # Each job installs its tools in the mise-action step, which has a GitHub token.
+  # Without these settings, mise run and mise exec download all other pinned
+  # tools without a token and can reach the GitHub API rate limit.
   MISE_TASK_RUN_AUTO_INSTALL: "false"
+  MISE_EXEC_AUTO_INSTALL: "false"
 
 jobs:
   # Selects the path-scoped jobs. A push to main and a manual run select all.

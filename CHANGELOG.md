@@ -18,6 +18,8 @@ Each extension has its own version and release tag `extension/<short-id>/v<versi
 
 ### Changed
 
+- CI jobs no longer download tools that they do not use, so the OpenSpec job does not
+  fail on the anonymous GitHub API rate limit.
 - OpenSpec moves from 1.14.3 to 2.2.0, and `mission-control-tools` from 0.1.0 to
   0.1.3, which accepts OpenSpec 2.2 in `openspec:setup`. The managed `html-design`
   bundle takes the narrative authoring guidance of `mission-control-tools` 0.1.2.
