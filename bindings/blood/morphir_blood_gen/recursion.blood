@@ -1,0 +1,260 @@
+/// The recursive custom types: which arguments need a `Box`, and which types Blood cannot have.
+namespace morphir_blood_gen
+
+/// The constructors of a custom type, without aliases. A type that has a problem is not here.
+struct Shape {
+    definition: str
+    params: Vec<morphir_ir.Name>
+    constructors: Vec<Vec<morphir_ir.v4.Type>>
+}
+
+struct Shapes {
+    all: Vec<Shape>
+    /// The item of `all` for the full Morphir name of a type.
+    index: Map<str, u64>
+    /// Types with the same number hold each other by value.
+    groups: Vec<u64>
+}
+
+fn Shapes.new() -> Shapes { Shapes { all: [], index: Map.new(), groups: [] } }
+
+/// Collects the custom types, and reports those that Blood cannot have.
+fn Generator.add_shapes(mut g: Generator, modules: Vec<morphir_ir.v4.ModuleDefinition>) {
+    for module in modules {
+        for entry in module.types {
+            if entry.value is .Custom { params, constructors, .. } {
+                let shape = Shape { definition: g.definition(module, entry.name), params: params.clone(), constructors: [] }
+                for constructor in constructors {
+                    let args: Vec<morphir_ir.v4.Type> = []
+                    for arg in constructor.args {
+                        // The code of the type reports the problem.
+                        args.push(g.expander.expand(arg.tpe) catch { Unsupported { .. } => continue })
+                    }
+                    shape.constructors.push(args)
+                }
+                g.shapes.index.insert(shape.definition.clone(), g.shapes.all.len())
+                g.shapes.all.push(shape)
+            }
+        }
+    }
+    let edges: Vec<Vec<u64>> = []
+    for shape in g.shapes.all {
+        let out: Vec<u64> = []
+        for args in shape.constructors {
+            for arg in args { g.shapes.held(arg, mut out) }
+        }
+        edges.push(out)
+    }
+    g.shapes.groups = groups_of(edges)
+    for definition in g.shapes.without_values() {
+        g.problem("unsupported_type", definition, "has no value, because each constructor needs a value of the same type")
+    }
+    for definition in g.shapes.growing() {
+        g.problem("unsupported_type", definition, "uses itself with type arguments that become larger without an end")
+    }
+}
+
+/// Adds the custom types that a value of `tpe` holds directly. A list keeps its items in a buffer.
+priv fn Shapes.held(s: Shapes, tpe: morphir_ir.v4.Type, mut out: Vec<u64>) {
+    match tpe.node {
+        .Reference { name, args } => {
+            let key = name.text()
+            if key == "morphir/SDK:list#list" { return }
+            if s.index.get_cloned(key) is .Some(index) { out.push(index) }
+            for arg in args { s.held(arg, mut out) }
+        }
+        .Tuple { elements } => { for element in elements { s.held(element, mut out) } }
+        .Record { fields } => { for field in fields { s.held(field.tpe, mut out) } }
+        _ => (),
+    }
+}
+
+/// True when an argument of a constructor needs a `Box`. Blood puts recursion in a buffer itself
+/// when the argument is a type of the cycle, also in an `Option` or a `Result`. It does not do so in
+/// a tuple or in the arguments of a generic type.
+fn Generator.needs_box(g: Generator, definition: str, tpe: morphir_ir.v4.Type) -> bool {
+    match g.shapes.index.get_cloned(definition) {
+        .Some(index) => g.is_hidden_recursion(g.shapes.groups[index], tpe),
+        .None => false,
+    }
+}
+
+priv fn Generator.is_hidden_recursion(g: Generator, group: u64, tpe: morphir_ir.v4.Type) -> bool {
+    match tpe.node {
+        .Tuple { elements } => g.any_in_group(group, elements),
+        .Record { fields } => match g.records.find(fields) {
+            .Some(found) => g.any_in_group(group, found.args),
+            .None => false,
+        },
+        .Reference { name, args } => match name.text() {
+            "morphir/SDK:list#list" => false,
+            "morphir/SDK:maybe#maybe" | "morphir/SDK:result#result" => {
+                for arg in args { if g.is_hidden_recursion(group, arg) { return true } }
+                false
+            }
+            _ => g.any_in_group(group, args),
+        },
+        _ => false,
+    }
+}
+
+priv fn Generator.any_in_group(g: Generator, group: u64, types: Vec<morphir_ir.v4.Type>) -> bool {
+    let held: Vec<u64> = []
+    for tpe in types { g.shapes.held(tpe, mut held) }
+    for index in held { if g.shapes.groups[index] == group { return true } }
+    false
+}
+
+/// The definitions of the types for which no value can exist.
+priv fn Shapes.without_values(s: Shapes) -> Vec<str> {
+    let known: Vec<bool> = []
+    for _ in s.all { known.push(false) }
+    let changed = true
+    while changed {
+        changed = false
+        for i in 0..s.all.len() {
+            if known[i] { continue }
+            // A type without constructors has its own problem.
+            let found = s.all[i].constructors.is_empty()
+            for args in s.all[i].constructors { found = found || s.all_have_values(args, known) }
+            if found {
+                known[i] = true
+                changed = true
+            }
+        }
+    }
+    let out: Vec<str> = []
+    for i in 0..known.len() { if !known[i] { out.push(s.all[i].definition.clone()) } }
+    out
+}
+
+priv fn Shapes.all_have_values(s: Shapes, types: Vec<morphir_ir.v4.Type>, known: Vec<bool>) -> bool {
+    for tpe in types { if !s.has_value(tpe, known) { return false } }
+    true
+}
+
+priv fn Shapes.has_value(s: Shapes, tpe: morphir_ir.v4.Type, known: Vec<bool>) -> bool {
+    match tpe.node {
+        .Tuple { elements } => s.all_have_values(elements, known),
+        .Record { fields } => {
+            for field in fields { if !s.has_value(field.tpe, known) { return false } }
+            true
+        }
+        .Reference { name, args } => {
+            let key = name.text()
+            if s.index.get_cloned(key) is .Some(index) { return known[index] }
+            if key != "morphir/SDK:result#result" { return true }
+            for arg in args { if s.has_value(arg, known) { return true } }
+            args.is_empty()
+        }
+        _ => true,
+    }
+}
+
+/// The definitions of the types that need an unlimited number of types in Blood, for example
+/// `type Nested a = Flat a | Nest (Nested (List a))`. Such a type has a cycle of type parameters in
+/// which one step puts a parameter in a larger type.
+priv fn Shapes.growing(s: Shapes) -> Vec<str> {
+    let first: Vec<u64> = []
+    let count: u64 = 0
+    for shape in s.all {
+        first.push(count)
+        count += shape.params.len()
+    }
+    let edges: Vec<Vec<u64>> = []
+    for _ in 0..count { edges.push([]) }
+    let larger: Vec<(u64, u64, u64)> = []
+    for i in 0..s.all.len() {
+        for args in s.all[i].constructors {
+            for arg in args { s.add_steps(i, arg, first, mut edges, mut larger) }
+        }
+    }
+    let groups = groups_of(edges)
+    let out: Vec<str> = []
+    for step in larger {
+        let definition = s.all[step.0].definition.clone()
+        if groups[step.1] == groups[step.2] && !out.contains(definition) { out.push(definition) }
+    }
+    out
+}
+
+/// Adds the steps from the parameters of type `from` to the parameters of the types in `tpe`.
+priv fn Shapes.add_steps(s: Shapes, from_index: u64, tpe: morphir_ir.v4.Type, first: Vec<u64>, mut edges: Vec<Vec<u64>>, mut larger: Vec<(u64, u64, u64)>) {
+    match tpe.node {
+        .Reference { name, args } => {
+            for arg in args { s.add_steps(from_index, arg, first, mut edges, mut larger) }
+            let to_index = s.index.get_cloned(name.text()) ?? return
+            if args.len() != s.all[to_index].params.len() { return }
+            let params = s.all[from_index].params.clone()
+            for i in 0..params.len() {
+                for j in 0..args.len() {
+                    if !has_variable(args[j], params[i]) { continue }
+                    let start_at = first[from_index] + i
+                    let end_at = first[to_index] + j
+                    edges[start_at].push(end_at)
+                    if args[j].node is .Variable { .. } { continue }
+                    larger.push((from_index, start_at, end_at))
+                }
+            }
+        }
+        .Tuple { elements } => { for element in elements { s.add_steps(from_index, element, first, mut edges, mut larger) } }
+        .Record { fields } => { for field in fields { s.add_steps(from_index, field.tpe, first, mut edges, mut larger) } }
+        _ => (),
+    }
+}
+
+/// Numbers the nodes of a graph. Two nodes have the same number when each one can reach the other.
+/// Uses loops only, because a model can have a long chain of types.
+fn groups_of(edges: Vec<Vec<u64>>) -> Vec<u64> {
+    let count = edges.len()
+    let back: Vec<Vec<u64>> = []
+    let visited: Vec<bool> = []
+    let groups: Vec<u64> = []
+    for _ in 0..count {
+        back.push([])
+        visited.push(false)
+        groups.push(count)
+    }
+    for i in 0..count { for to in edges[i] { back[to].push(i) } }
+
+    // The nodes in the order in which a depth-first search leaves them.
+    let order: Vec<u64> = []
+    for root in 0..count {
+        if visited[root] { continue }
+        visited[root] = true
+        let path: Vec<(u64, u64)> = [(root, 0)]
+        while !path.is_empty() {
+            let last = path.len() - 1
+            let node = path[last].0
+            let next = path[last].1
+            if next < edges[node].len() {
+                path[last] = (node, next + 1)
+                let to = edges[node][next]
+                if !visited[to] {
+                    visited[to] = true
+                    path.push((to, 0))
+                }
+            } else {
+                order.push(node)
+                path.truncate(last)
+            }
+        }
+    }
+    for i in 0..count {
+        let root = order[count - 1 - i]
+        if groups[root] != count { continue }
+        groups[root] = root
+        let open: Vec<u64> = [root]
+        while !open.is_empty() {
+            let node = open[open.len() - 1]
+            open.truncate(open.len() - 1)
+            for to in back[node] {
+                if groups[to] == count {
+                    groups[to] = root
+                    open.push(to)
+                }
+            }
+        }
+    }
+    groups
+}

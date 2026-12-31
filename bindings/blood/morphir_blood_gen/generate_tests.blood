@@ -89,7 +89,7 @@ test "all problems are reported, and there are no files" {
         assert !outcome.succeeded()
         assert outcome.files.is_empty()
         let definition = "examples/customer:domain#customer"
-        assert report(outcome) == "unsupported_type: $definition has the field `name` with a type that cannot become Blood code\nunsupported_type: $definition has the field `age` with a type that cannot become Blood code"
+        assert report(outcome) == "unsupported_type: $definition has a problem in the field `name`: `morphir/SDK:list#list` has 0 type arguments and needs 1\nunsupported_dependency: $definition has a problem in the field `age`: `acme/other:a#b` is in another package"
         assert outcome.diagnostics[0].place == Place.Definition { name: definition.clone() }
     }
 }
@@ -113,10 +113,4 @@ test "documentation becomes comments" {
     let out: str = ""
     push_doc(mut out, " First line.\n\nLast line. \n", "    ")
     assert out == "    /// First line.\n    ///\n    /// Last line.\n"
-}
-
-test "names" {
-    assert snake("value-in-USD") == "value_in_usd"
-    assert snake("acme/due-date") == "acme_due_date"
-    assert camel("value-in-USD") == "ValueInUsd"
 }

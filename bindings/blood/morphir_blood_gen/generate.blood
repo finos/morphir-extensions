@@ -4,10 +4,18 @@ namespace morphir_blood_gen
 /// The Blood version that the output is tested with.
 priv const TOOLCHAIN: str = "0.0.27"
 
-/// One run: the package, and the problems that it found. An error is the only kind of diagnostic here.
+/// One run: what the generator knows of the Library, and the problems that it found. An error is
+/// the only kind of diagnostic here.
 struct Generator {
     package: morphir_ir.Path
     diagnostics: Vec<Diagnostic>
+    expander: Expander
+    records: Records
+    /// The custom types by their full Morphir name.
+    customs: Map<str, Custom>
+    shapes: Shapes
+    /// The Blood names of the types that a different namespace uses.
+    used_outside: Set<str>
 }
 
 /// Generates from the JSON text of a Morphir IR file of version 3 or 4.
@@ -33,7 +41,15 @@ pub fn from_file(file: morphir_ir.File) -> Outcome {
 }
 
 priv fn from_library(package: morphir_ir.Path, modules: Vec<morphir_ir.v4.ModuleDefinition>) -> Outcome {
-    let g = Generator { package: package.clone(), diagnostics: [] }
+    let g = Generator {
+        package: package.clone()
+        diagnostics: []
+        expander: Expander.new()
+        records: Records.new()
+        customs: Map.new()
+        shapes: Shapes.new()
+        used_outside: Set.new()
+    }
     let files = g.workspace(modules)
     if !g.diagnostics.is_empty() { files = [] }
     Outcome { files, diagnostics: g.diagnostics.clone() }
@@ -67,16 +83,41 @@ fn Generator.problem(mut g: Generator, code: str, definition: str, message: str)
     g.diagnostics.push(Diagnostic { severity: .Error, code: code.clone(), message: "$definition $message", place })
 }
 
+/// The full Morphir name of a definition.
+fn Generator.definition(g: Generator, module: morphir_ir.v4.ModuleDefinition, name: morphir_ir.Name) -> str {
+    "${g.package.text()}:${module.name.text()}#${name.text()}"
+}
+
+/// Refuses two Morphir names that give the same Blood name. `names` has pairs of the two names.
+fn Generator.check_names(mut g: Generator, definition: str, kind: str, names: Vec<(str, str)>) {
+    let seen: Map<str, str> = Map.new()
+    for pair in names {
+        if seen.get_view(pair.1) is .Some(other) {
+            g.problem("name_collision", definition, "has the $kind `$other` and `${pair.0}`, which both become `${pair.1}`")
+        } else {
+            seen.insert(pair.1.clone(), pair.0.clone())
+        }
+    }
+}
+
 priv fn Generator.workspace(mut g: Generator, modules: Vec<morphir_ir.v4.ModuleDefinition>) -> Vec<SourceFile> {
-    let package = snake(g.package.text())
+    let package = package_name(g.package)
+    for other in ["std", "morphir_sdk", "decimal"] {
+        if package == other { g.problem("name_collision", g.package.text(), "becomes the Blood package `$other`, which the output needs") }
+    }
+    let names: Vec<(str, str)> = []
+    for module in modules { names.push((module.name.text(), namespace_name(g.package, module.name))) }
+    g.check_names(g.package.text(), "modules", names)
+    g.add_types(modules)
+    g.add_shapes(modules)
+    // The visibility of a type is known only when all modules are complete.
+    let parts: Vec<ModuleCode> = []
+    for module in modules { parts.push(g.module(module)) }
     let files: Vec<SourceFile> = [
         SourceFile { path: "workspace.blood", text: workspace_text(package) }
         SourceFile { path: "$package/package.blood", text: package_text(g.package.text(), package) }
     ]
-    for module in modules {
-        let path = segments(module.name)
-        files.push(SourceFile { path: "$package/${std.text.join(path, "/")}.blood", text: g.module(module, "$package.${std.text.join(path, ".")}") })
-    }
+    for i in 0..modules.len() { files.push(SourceFile { path: file_path(g.package, modules[i].name), text: g.module_text(parts[i]) }) }
     files.append_move(sdk_sources())
     files
 }
@@ -89,24 +130,64 @@ priv fn package_text(origin: str, package: str) -> str {
     "/// Generated from the Morphir package `$origin`. Do not edit.\nPackage {\n    name: \"$package\"\n    src: \".\"\n    caps: []\n    deps: [Dep { name: \"morphir_sdk\" }]\n}\n"
 }
 
-priv fn Generator.module(mut g: Generator, module: morphir_ir.v4.ModuleDefinition, namespace_name: str) -> str {
+/// The parts of a module file.
+struct ModuleCode {
+    header: str
+    types: Vec<TypeCode>
+}
+
+priv fn Generator.module(mut g: Generator, module: morphir_ir.v4.ModuleDefinition) -> ModuleCode {
     let origin = "${g.package.text()}:${module.name.text()}"
-    let out: str = "// Generated from the Morphir module `$origin`. Do not edit.\n"
-    if module.doc is .Some(doc) { push_doc(mut out, doc, "") }
-    out.push("namespace $namespace_name\n")
+    let home = namespace_name(g.package, module.name)
+    let header: str = "// Generated from the Morphir module `$origin`. Do not edit.\n"
+    if module.access == .Private { header.push("// The module is private in Morphir.\n") }
+    if module.doc is .Some(doc) { push_doc(mut header, doc, "") }
+    header.push("namespace $home\n")
+
+    let names: Vec<(str, str)> = []
+    let hidden: Vec<str> = []
     for entry in module.types {
-        out.push(g.type_definition(entry, "$origin#${entry.name.text()}"))
+        names.push((entry.name.text(), type_name(entry.name)))
+        hidden.push(type_name(entry.name))
+    }
+    g.check_names(origin, "types", names)
+    let types: Vec<TypeCode> = []
+    for entry in module.types {
+        let code = g.type_definition(entry, Origin {
+            definition: g.definition(module, entry.name)
+            path: "$home.${type_name(entry.name)}"
+            is_private: entry.access == .Private
+            scope: Scope { namespace_name: home.clone(), hidden: hidden.clone() }
+        })
+        if code is .Some(found) { types.push(found) }
     }
     for entry in module.values {
-        g.problem("unsupported_value", "$origin#${entry.name.text()}", "is a value; this version generates only types")
+        g.problem("unsupported_value", g.definition(module, entry.name), "is a value; this version generates only types")
+    }
+    ModuleCode { header, types }
+}
+
+priv fn Generator.module_text(g: Generator, module: ModuleCode) -> str {
+    let out = module.header.clone()
+    for tpe in module.types {
+        out.push("\n${tpe.before}")
+        if tpe.after.is_empty() { continue }
+        let outside = g.used_outside.contains(tpe.path)
+        if tpe.is_private && outside { out.push("// Private in Morphir. A different part of the output uses it.\n") }
+        out.push(tpe.derive)
+        out.push("${if tpe.is_private && !outside { "priv" } else { "pub" }} ${tpe.after}")
     }
     out
 }
 
-/// Writes documentation as `///` lines.
+/// Writes documentation as `///` lines. Control characters become spaces.
 fn push_doc(mut out: str, doc: str, indent: str) {
-    if doc.trim().is_empty() { return }
-    for line in doc.trim().split("\n") {
+    let clean = std.bytes.of_str(doc.replace("\r\n", "\n").replace("\r", "\n").trim())
+    if clean.is_empty() { return }
+    for i in 0..clean.len() {
+        if (clean[i] < 0x20 && clean[i] != '\t' && clean[i] != '\n') || clean[i] == 0x7f { clean[i] = ' ' }
+    }
+    for line in (std.text.from_utf8_slice(clean) ?? "").split("\n") {
         let text = line.trim_end()
         out.push(if text.is_empty() { "$indent///\n" } else { "$indent/// $text\n" })
     }

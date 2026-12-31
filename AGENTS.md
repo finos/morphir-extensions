@@ -95,8 +95,9 @@ A guest may import only `extism:host/env`. `rust:wasm` fails on any other import
 | `morphir_blood_gen` | The generator: a Morphir Library to Blood source files or diagnostics |
 | `morphir_sdk` | The Morphir SDK functions that generated code calls; a part of each output |
 
-The extension is in development and has no release. It generates record types with
-`Bool`, `Int`, `Float` and `String` fields, and refuses all other content.
+The extension is in development and has no release. It generates the types of a Library
+and refuses values, and types of the SDK other than the basic ones, `Char`, `List`,
+`Maybe` and `Result`.
 
 Blood tools are in `.config/mise/config.blood.toml`; select them with
 `MISE_ENV=blood`.

@@ -1,0 +1,124 @@
+/// The structs for record types. In Morphir, two records with the same fields have the same type. In
+/// Blood, two structs are always different, so equal records must use one struct.
+namespace morphir_blood_gen
+
+/// An alias of a record.
+struct RecordAlias {
+    /// The full Morphir name, for example `acme/orders:pricing#line`.
+    definition: str
+    /// The full Blood name, for example `acme_orders.pricing.Line`.
+    path: str
+    namespace_name: str
+    is_private: bool
+    /// The parameters that the fields use.
+    params: Vec<morphir_ir.Name>
+    /// The fields without aliases, sorted by name.
+    fields: Vec<morphir_ir.v4.NamedType>
+}
+
+struct Records {
+    /// In the order of the model.
+    all: Vec<RecordAlias>
+    /// The items of `all` for each list of field names.
+    priv by_fields: Map<str, Vec<u64>>
+    priv by_definition: Map<str, u64>
+}
+
+fn Records.new() -> Records { Records { all: [], by_fields: Map.new(), by_definition: Map.new() } }
+
+priv fn key_of(fields: Vec<morphir_ir.v4.NamedType>) -> str {
+    let out: str = ""
+    for field in fields {
+        out.push(field.name.text())
+        out.push(",")
+    }
+    out
+}
+
+fn Records.add(mut r: Records, move alias: RecordAlias) {
+    r.by_fields.push_entry(key_of(alias.fields), r.all.len())
+    r.by_definition.insert(alias.definition.clone(), r.all.len())
+    r.all.push(move alias)
+}
+
+/// The item of `all` for a definition. There is none if the record has a problem.
+fn Records.index_of(r: Records, definition: str) -> Option<u64> { r.by_definition.get_cloned(definition) }
+
+/// The struct for a record: the item of `all`, and its type arguments.
+struct RecordUse {
+    index: u64
+    args: Vec<morphir_ir.v4.Type>
+}
+
+/// Finds the struct for the fields. If more than one alias fits, a generic one comes before one with
+/// fixed types, so each use of the generic record has the same struct. Then the first one in the
+/// model is used.
+fn Records.find(r: Records, fields: Vec<morphir_ir.v4.NamedType>) -> Option<RecordUse> {
+    let candidates: Vec<u64> = r.by_fields.get_cloned(key_of(fields)) ?? []
+    let best: Option<RecordUse> = .None
+    for index in candidates {
+        let args = match_record(r.all[index], fields) ?? continue
+        if best is .Some(found) {
+            let more_general = match_record(r.all[index], r.all[found.index].fields) is .Some(_)
+            let less_general = match_record(r.all[found.index], r.all[index].fields) is .Some(_)
+            if !more_general || less_general { continue }
+        }
+        best = .Some(RecordUse { index, args })
+    }
+    best
+}
+
+/// The type arguments for which the alias has these fields.
+priv fn match_record(alias: RecordAlias, fields: Vec<morphir_ir.v4.NamedType>) -> Option<Vec<morphir_ir.v4.Type>> {
+    let bound: Map<str, morphir_ir.v4.Type> = Map.new()
+    if !match_fields(alias.fields, fields, alias.params, mut bound) { return .None }
+    let args: Vec<morphir_ir.v4.Type> = []
+    for param in alias.params { args.push(bound.get_cloned(param.text()) ?? return .None) }
+    .Some(args)
+}
+
+priv fn match_fields(pattern: Vec<morphir_ir.v4.NamedType>, fields: Vec<morphir_ir.v4.NamedType>, params: Vec<morphir_ir.Name>, mut bound: Map<str, morphir_ir.v4.Type>) -> bool {
+    if pattern.len() != fields.len() { return false }
+    for i in 0..pattern.len() {
+        if pattern[i].name != fields[i].name || !match_type(pattern[i].tpe, fields[i].tpe, params, mut bound) { return false }
+    }
+    true
+}
+
+priv fn match_types(pattern: Vec<morphir_ir.v4.Type>, types: Vec<morphir_ir.v4.Type>, params: Vec<morphir_ir.Name>, mut bound: Map<str, morphir_ir.v4.Type>) -> bool {
+    if pattern.len() != types.len() { return false }
+    for i in 0..pattern.len() {
+        if !match_type(pattern[i], types[i], params, mut bound) { return false }
+    }
+    true
+}
+
+/// Compares a type with the type of an alias, and records the types of its parameters.
+priv fn match_type(pattern: morphir_ir.v4.Type, tpe: morphir_ir.v4.Type, params: Vec<morphir_ir.Name>, mut bound: Map<str, morphir_ir.v4.Type>) -> bool {
+    match pattern.node {
+        .Variable { name } => {
+            if !params.contains(name) { return pattern == tpe }
+            if bound.get_view(name.text()) is .Some(before) { return before == tpe }
+            bound.insert(name.text(), tpe.clone())
+            true
+        }
+        .Reference { name, args } => match tpe.node {
+            .Reference { name: other, args: types } => name == other && match_types(args, types, params, mut bound),
+            _ => false,
+        },
+        .Tuple { elements } => match tpe.node {
+            .Tuple { elements: types } => match_types(elements, types, params, mut bound),
+            _ => false,
+        },
+        .Record { fields } => match tpe.node {
+            .Record { fields: others } => match_fields(fields, others, params, mut bound),
+            _ => false,
+        },
+        .Function { parameter, result } => match tpe.node {
+            .Function { parameter: from_type, result: to_type } =>
+                match_type(parameter.view(), from_type.view(), params, mut bound) && match_type(result.view(), to_type.view(), params, mut bound),
+            _ => false,
+        },
+        .ExtensibleRecord { .. } | .Unit => pattern == tpe,
+    }
+}

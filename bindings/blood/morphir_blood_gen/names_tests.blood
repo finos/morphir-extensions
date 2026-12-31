@@ -1,0 +1,37 @@
+namespace morphir_blood_gen
+
+priv fn name(text: str) -> morphir_ir.Name fails { morphir_ir.Refusal } { morphir_ir.Name.parse(text)? }
+priv fn path(text: str) -> morphir_ir.Path fails { morphir_ir.Refusal } { morphir_ir.Path.parse(text)? }
+
+test "names of values and types" {
+    assert value_name(name("value-in-USD")?) == "value_in_usd"
+    assert type_name(name("value-in-USD")?) == "ValueInUsd"
+    assert value_name(name("1st")?) == "_1st"
+    assert type_name(name("1st-item")?) == "_1stItem"
+}
+
+test "keywords use the raw form" {
+    assert value_name(name("type")?) == "r#type"
+    assert value_name(name("with-timeout")?) == "r#with_timeout"
+    assert value_name(name("types")?) == "types"
+    assert type_name(name("string")?) == "r#String"
+    assert type_name(name("type")?) == "Type"
+    assert type_name(name("self")?) == "Self_"
+}
+
+test "packages, namespaces and files" {
+    let package = path("acme/due-date")?
+    assert package_name(package) == "acme_due_date"
+    assert namespace_name(package, path("rules/match")?) == "acme_due_date.rules.r#match"
+    assert file_path(package, path("rules/match")?) == "acme_due_date/rules/match.blood"
+    assert namespace_name(path("test")?, path("a")?) == "r#test.a"
+    assert package_name(path("con")?) == "con_"
+}
+
+test "a module file does not replace another file of the output" {
+    let package = path("acme")?
+    assert file_path(package, path("package")?) == "acme/package_.blood"
+    assert file_path(package, path("a/package")?) == "acme/a/package_.blood"
+    assert file_path(package, path("loan-tests")?) == "acme/loan_tests_.blood"
+    assert file_path(package, path("aux/com1")?) == "acme/aux_/com1_.blood"
+}

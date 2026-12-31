@@ -33,6 +33,11 @@ extension SHALL refuse two Morphir names that give the same Blood name in one sc
 - **WHEN** a record has a field named `type`
 - **THEN** the field in Blood is `r#type`
 
+#### Scenario: Module with the name of a special file
+- **WHEN** a Library has a module `package`
+- **THEN** the output has the package file and the code of the module, and `blood check`
+  accepts it
+
 #### Scenario: Collision
 - **WHEN** one module has the values `in-USD` and `in-usd`, which both give `in_usd`
 - **THEN** the result has the code `name_collision` and names both values
@@ -45,6 +50,10 @@ by its target, because Blood has no plain alias.
 #### Scenario: Recursive custom type
 - **WHEN** a Library has a generic `Tree a` with a `Node` that holds two trees
 - **THEN** the output has a generic enum `Tree<A>` that `blood check` accepts
+
+#### Scenario: Recursion in a tuple
+- **WHEN** a constructor of `Expression` has the argument `( Expression, Expression )`
+- **THEN** the argument in Blood is a `Box` of the tuple, and `blood check` accepts it
 
 #### Scenario: Alias of a number
 - **WHEN** a field has the type `Rate`, an alias of `Float`
@@ -88,7 +97,8 @@ definition, and a value whose type is a function when each use gives all argumen
 
 ### Requirement: Unsupported content is refused
 The extension SHALL refuse content that it cannot generate correctly: functions stored in
-data, extensible records, record types without a name, holes, native and external bodies,
+data, extensible records, record types without a name, types for which no value can exist,
+types that use themselves with larger and larger arguments, holes, native and external bodies,
 SDK functions that `morphir_sdk` does not have, content of other packages, and
 distributions other than a Library.
 
