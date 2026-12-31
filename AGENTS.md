@@ -94,10 +94,11 @@ A guest may import only `extism:host/env`. `rust:wasm` fails on any other import
 | `morphir_blood_extension` | The extension `morphir-blood`, target `blood`: an Extism guest on MEP `0.1` |
 | `morphir_blood_gen` | The generator: a Morphir Library to Blood source files or diagnostics |
 | `morphir_sdk` | The Morphir SDK functions that generated code calls; a part of each output |
+| `morphir_sdk_check` | Tests of `morphir_sdk` that stop a program; they need a C capability |
 
 The extension is in development and has no release. It generates the types of a Library
-and refuses values, and types of the SDK other than the basic ones, `Char`, `List`,
-`Maybe` and `Result`.
+and refuses values and the types of the SDK modules `Dict`, `Set`, `Decimal`, `Key` and
+`Aggregate`.
 
 Blood tools are in `.config/mise/config.blood.toml`; select them with
 `MISE_ENV=blood`.
@@ -109,6 +110,7 @@ MISE_ENV=blood mise run blood:mck     # Morphir Compatibility Kit
 MISE_ENV=blood mise run blood:wasm    # needs clang and wasm-ld of one LLVM version
 MISE_ENV=blood mise run blood:extension     # build, import check, Node session; needs the same tools
 MISE_ENV=blood mise run blood:sdk-sources   # after a change in morphir_sdk
+MISE_ENV=blood mise run blood:sdk-spec      # after a change of the morphir-elm commit; uses the network
 ```
 
 - `morphir_ir` stays pure: no permissions, no C code and no WebAssembly imports. The
@@ -118,6 +120,9 @@ MISE_ENV=blood mise run blood:sdk-sources   # after a change in morphir_sdk
   import.
 - `morphir_blood_gen/sdk_sources.blood` holds a copy of the `morphir_sdk` sources.
   `blood:sdk-sources` writes it, and a test fails when it is old.
+- `morphir_blood_gen/sdk_spec.blood` holds the SDK functions of morphir-elm at one commit.
+  A test compares their names and types with `morphir_sdk`. List each function that
+  `morphir_sdk` does not have in its README.
 - `morphir_mck_adapter/allowed-failing.json` stays empty. Fix the library instead.
 - Give each new node kind with children its own `@inline(never)` function in the
   readers, writers and conversion. One large function uses too much stack at the

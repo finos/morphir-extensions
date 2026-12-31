@@ -1,0 +1,178 @@
+/// Compares `morphir_sdk` with the list of the Morphir SDK functions.
+namespace morphir_blood_gen
+
+priv fn sdk_modules() -> Vec<morphir_ir.v4.ModuleSpecification> fails { morphir_ir.Refusal } {
+    let result = morphir_ir.read(sdk_spec_text())?
+    assert result.warnings.is_empty()
+    match result.file.distribution() {
+        .V4 { body } => match body.contents {
+            .Specs { modules, .. } => modules.clone()
+            _ => []
+        }
+        .Classic { .. } => []
+    }
+}
+
+/// The names in the tables of the section "Functions that are not here" in the README of
+/// `morphir_sdk`: one function, such as `basics#equal`, or a full module, such as `dict`.
+priv fn documented_exceptions() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let out: Vec<str> = []
+    let is_in_section = false
+    for line in std.sys.Fs.read_text("morphir_sdk/README.md")?.split("\n") {
+        if line.starts_with("## ") { is_in_section = line == "## Functions that are not here" }
+        if !is_in_section || !line.starts_with("| `") { continue }
+        // The names are between two backticks.
+        let parts = line.split(" | ")[0].split("`")
+        for i in 0..parts.len() { if i % 2 == 1 { out.push(parts[i].clone()) } }
+    }
+    out
+}
+
+/// The type parameter, the types of the parameters and the type of the result of each public
+/// function in a file of `morphir_sdk`: `map(Vec<A>, A -> B) -> Vec<B>`.
+priv fn signatures(source: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in source.split("\n") {
+        if !line.starts_with("pub fn ") || line.starts_with("pub fn Char.") { continue }
+        let text = line[7..]
+        let start = text.find("(") ?? continue
+        let name = text[..text.find("<") ?? start]
+        if name.len() > start { name = text[..start] }
+        let types: Vec<str> = []
+        let part: str = ""
+        let level: i64 = 0
+        let end = start
+        for i in start + 1..text.len() {
+            let b = text.byte(i)
+            if b == ')' && level == 0 {
+                end = i
+                break
+            }
+            // The `>` of an arrow closes nothing.
+            if b == '(' || b == '<' { level += 1 }
+            if b == ')' || (b == '>' && text.byte(i - 1) != '-') { level -= 1 }
+            if b == ',' && level == 0 {
+                types.push(part.clone())
+                part = ""
+            } else {
+                part.push(text[i..i + 1])
+            }
+        }
+        if part != "" { types.push(part.clone()) }
+        for i in 0..types.len() { types[i] = types[i][(types[i].find(": ") ?? 0) + 2..].clone() }
+        let rest = text[end + 1..]
+        out.push("$name(${std.text.join(types, ", ")})${rest[..rest.find(" {") ?? rest.len()]}")
+    }
+    out
+}
+
+/// The signature that generated code needs: a function parameter comes after the other parameters.
+priv fn needed_signature(entry: morphir_ir.v4.SpecificationEntry<morphir_ir.v4.ValueSpecification>) -> str fails { Unsupported, morphir_ir.Refusal } {
+    let g = Generator.new(morphir_ir.Path.parse("acme/orders")?)
+    let scope = Scope { namespace_name: "m", hidden: [] }
+    let data: Vec<str> = []
+    let functions: Vec<str> = []
+    for input in entry.value.inputs {
+        if input.tpe.node is .Function { .. } {
+            functions.push(function_text(mut g, input.tpe, scope)?)
+        } else {
+            data.push(g.type_text(input.tpe, scope)?)
+        }
+    }
+    data.append_move(functions)
+    // `r#all` and `all` are the same name.
+    "${value_name(entry.name).replace("r#", "")}(${std.text.join(data, ", ")}) -> ${g.type_text(entry.value.output, scope)?}"
+}
+
+priv fn function_text(mut g: Generator, tpe: morphir_ir.v4.Type, scope: Scope) -> str fails { Unsupported } {
+    let params: Vec<str> = []
+    let left = tpe.clone()
+    while left.node is .Function { parameter, result } {
+        params.push(g.type_text(parameter.view(), scope)?)
+        left = result.view().to_owned()
+    }
+    let text = std.text.join(params, ", ")
+    "${if params.len() == 1 { text } else { "($text)" }} -> ${g.type_text(left, scope)?}"
+}
+
+/// The differences between the list and the sources in `files`.
+priv fn differences(files: Vec<SourceFile>, exceptions: Vec<str>) -> Vec<str> fails { Unsupported, morphir_ir.Refusal } {
+    let out: Vec<str> = []
+    let found_exceptions: Vec<str> = []
+    for module in sdk_modules()? {
+        let name = module.name.text()
+        let source: str = ""
+        for file in files { if file.path == "morphir_sdk/$name.blood" { source = file.text.clone() } }
+        if source == "" && exceptions.contains(name) {
+            found_exceptions.push(name)
+            continue
+        }
+        let available = signatures(source)
+        let known: Vec<str> = []
+        for entry in module.values {
+            let key = "$name#${entry.name.text()}"
+            if exceptions.contains(key) {
+                found_exceptions.push(key)
+                continue
+            }
+            let needed = needed_signature(entry)?
+            known.push(needed.clone())
+            if !available.contains(needed) { out.push("$key needs $needed") }
+        }
+        for text in available {
+            // The only function that is not in Morphir.
+            if !known.contains(text) && text != "stop(str) -> A" { out.push("$name has $text, which is not in the list") }
+        }
+    }
+    for name in exceptions { if !found_exceptions.contains(name) { out.push("the README has the exception $name, which is not one") } }
+    out
+}
+
+test "each SDK function is available or a documented exception" {
+    provide { std.sys.Host } {
+        assert std.text.join(differences(sdk_sources(), documented_exceptions()?)?, "\n") == ""
+    }
+}
+
+test "a missing or different SDK function is a difference" {
+    provide { std.sys.Host } {
+        let files = sdk_sources()
+        for i in 0..files.len() {
+            if files[i].path == "morphir_sdk/tuple.blood" {
+                files[i].text = files[i].text.replace("pub fn first<", "priv fn first<").replace("second<A, B: std.Clone>(tuple: (A, B)) -> B", "second<A, B: std.Clone>(tuple: (A, B)) -> A")
+            }
+        }
+        let expected = [
+            "tuple#first needs first((A, B)) -> A"
+            "tuple#second needs second((A, B)) -> B"
+            "tuple has second((A, B)) -> A, which is not in the list"
+        ]
+        assert std.text.join(differences(files, documented_exceptions()?)?, "\n") == std.text.join(expected.to_vec(), "\n")
+        let exceptions = documented_exceptions()?
+        exceptions.push("list#map")
+        exceptions.push("list#no-such-function")
+        assert differences(sdk_sources(), exceptions)?.len() == 2
+    }
+}
+
+test "the types of the SDK have a Blood type" {
+    provide { std.sys.Host } {
+        let exceptions = documented_exceptions()?
+        for module in sdk_modules()? {
+            if exceptions.contains(module.name.text()) { continue }
+            for entry in module.types {
+                let name = morphir_ir.FQName.parse("morphir/SDK:${module.name.text()}#${entry.name.text()}")?
+                let params = match entry.value.node {
+                    .Opaque { params } => params.clone()
+                    .Custom { params, .. } => params.clone()
+                    _ => []
+                }
+                let args: Vec<morphir_ir.v4.Type> = []
+                for param in params { args.push(morphir_ir.v4.Type { node: .Variable { name: param.clone() } }) }
+                let g = Generator.new(morphir_ir.Path.parse("acme/orders")?)
+                let text = g.type_text(morphir_ir.v4.Type { node: .Reference { name, args } }, Scope { namespace_name: "m", hidden: [] })?
+                assert text != ""
+            }
+        }
+    }
+}

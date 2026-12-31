@@ -1,0 +1,121 @@
+namespace morphir_sdk.string
+
+priv fn char(c: str) -> morphir_sdk.char.Char { morphir_sdk.string.to_list(c)[0] }
+
+test "the length counts UTF-16 units" {
+    assert morphir_sdk.string.length("innumerable") == 11 && morphir_sdk.string.length("") == 0
+    assert morphir_sdk.string.length("né木") == 3 && morphir_sdk.string.length("a😀") == 3
+    assert morphir_sdk.string.is_empty("") && !morphir_sdk.string.is_empty(" ")
+}
+
+test "build a text" {
+    assert morphir_sdk.string.reverse("a木😀") == "😀木a"
+    assert morphir_sdk.string.repeat(3, "ha") == "hahaha" && morphir_sdk.string.repeat(-1, "ha") == ""
+    assert morphir_sdk.string.append("butter", "fly") == "butterfly"
+    assert morphir_sdk.string.concat(["never", "the", "less"]) == "nevertheless"
+    assert morphir_sdk.string.join("/", ["home", "é", "x"]) == "home/é/x" && morphir_sdk.string.join("/", []) == ""
+    assert morphir_sdk.string.replace(".", "-", "1.2.3") == "1-2-3"
+    assert morphir_sdk.string.replace("", "-", "né") == "n-é"
+    assert morphir_sdk.string.cons(char("木"), "a") == "木a" && morphir_sdk.string.from_char(char("é")) == "é"
+}
+
+test "split a text" {
+    assert morphir_sdk.string.split(",", "cat,dog,,cow") == ["cat", "dog", "", "cow"]
+    assert morphir_sdk.string.split(",", "") == [""]
+    assert morphir_sdk.string.split("", "a木") == ["a", "木"] && morphir_sdk.string.split("", "").is_empty()
+    assert morphir_sdk.string.words("How are \t you? \nGood?") == ["How", "are", "you?", "Good?"]
+    assert morphir_sdk.string.words(" a\u{a0}b\u{3000}é\u{feff}") == ["a", "b", "é"]
+    assert morphir_sdk.string.words("") == [""] && morphir_sdk.string.words("  ") == [""]
+    assert morphir_sdk.string.lines("a\nb\r\nc\rd\n") == ["a", "b", "c", "d", ""] && morphir_sdk.string.lines("") == [""]
+}
+
+test "a part of a text" {
+    assert morphir_sdk.string.slice(7, 9, "snakes on a plane!") == "on"
+    assert morphir_sdk.string.slice(0, 6, "snakes on a plane!") == "snakes"
+    assert morphir_sdk.string.slice(0, -7, "snakes on a plane!") == "snakes on a"
+    assert morphir_sdk.string.slice(-6, -1, "snakes on a plane!") == "plane"
+    assert morphir_sdk.string.slice(3, 1, "snakes") == "" && morphir_sdk.string.slice(-99, 99, "snakes") == "snakes"
+    assert morphir_sdk.string.left(2, "é木x") == "é木" && morphir_sdk.string.left(0, "ab") == ""
+    assert morphir_sdk.string.right(2, "é木x") == "木x" && morphir_sdk.string.right(-1, "ab") == ""
+    assert morphir_sdk.string.right(9, "ab") == "ab"
+    assert morphir_sdk.string.drop_left(2, "é木x") == "x" && morphir_sdk.string.drop_left(-1, "ab") == "ab"
+    assert morphir_sdk.string.drop_right(2, "é木x") == "é" && morphir_sdk.string.drop_right(0, "ab") == "ab"
+    assert morphir_sdk.string.drop_right(9, "ab") == ""
+}
+
+test "a position in a character of two units" {
+    assert morphir_sdk.string.left(3, "a😀b") == "a😀" && morphir_sdk.string.drop_left(3, "a😀b") == "b"
+    assert morphir_sdk.string.left(2, "a😀b") == "a\u{fffd}" && morphir_sdk.string.drop_left(2, "a😀b") == "\u{fffd}b"
+    assert morphir_sdk.string.slice(2, 2, "a😀b") == ""
+}
+
+test "find a text" {
+    assert morphir_sdk.string.contains("the", "theory") && !morphir_sdk.string.contains("hat", "theory")
+    assert morphir_sdk.string.starts_with("the", "theory") && !morphir_sdk.string.starts_with("ory", "theory")
+    assert morphir_sdk.string.ends_with("ory", "theory") && !morphir_sdk.string.ends_with("the", "theory")
+    assert morphir_sdk.string.contains("", "") && morphir_sdk.string.starts_with("", "a") && morphir_sdk.string.ends_with("", "a")
+    assert morphir_sdk.string.indexes("i", "Mississippi") == [1, 4, 7, 10]
+    assert morphir_sdk.string.indexes("aa", "aaaaa") == [0, 2]
+    assert morphir_sdk.string.indices("é", "😀éaé") == [2, 4]
+    assert morphir_sdk.string.indexes("", "abc").is_empty() && morphir_sdk.string.indexes("needle", "haystack").is_empty()
+}
+
+test "a text becomes an Int" {
+    let good: Vec<(str, i64)> = [
+        ("123", 123), ("-42", -42), ("+7", 7), ("007", 7), ("-0", 0),
+        ("9223372036854775807", std.i64.MAX), ("-9223372036854775808", std.i64.MIN),
+    ]
+    for pair in good { assert morphir_sdk.string.to_int(pair.0) == .Some(pair.1) }
+    for bad in ["", "-", "+", "3.1", "31a", " 1", "1_0", "+-1", "٣", "é", "9223372036854775808"] {
+        assert morphir_sdk.string.to_int(bad) == .None
+    }
+    assert morphir_sdk.string.from_int(-42) == "-42"
+}
+
+test "a text becomes a Float" {
+    let good: Vec<(str, f64)> = [
+        ("123", 123.0), ("-42", -42.0), ("3.1", 3.1), ("+5", 5.0), (".5", 0.5), ("5.", 5.0), ("5.e1", 50.0),
+        ("-.5e-3", -0.0005), ("1E+5", 100000.0),
+    ]
+    for pair in good { assert morphir_sdk.string.to_float(pair.0) == .Some(pair.1) }
+    for bad in ["", "-", ".", "e5", "1e", "31a", " 1", "1_0", "0x1", "inf", "nan", "NaN", "infinity", "é"] {
+        assert morphir_sdk.string.to_float(bad) == .None
+    }
+    for text in ["Infinity", "+Infinity", "1e999"] {
+        assert morphir_sdk.basics.is_infinite(morphir_sdk.maybe.with_default(0.0, morphir_sdk.string.to_float(text)))
+    }
+}
+
+test "a Float becomes the shortest text" {
+    let zero: f64 = 0.0
+    let cases: Vec<(f64, str)> = [
+        (123.0, "123"), (-42.0, "-42"), (3.9, "3.9"), (0.0, "0"), (-0.0, "0"), (0.1, "0.1"), (-0.05, "-0.05"),
+        (100.0, "100"), (1200.5, "1200.5"), (0.000001, "0.000001"), (0.0000001, "1e-7"), (0.00000015, "1.5e-7"),
+        (100000000000000000000.0, "100000000000000000000"), (1.0e21, "1e+21"), (-1.25e300, "-1.25e+300"),
+        (123456789012345680000.0, "123456789012345680000"), (5.0e-324, "5e-324"),
+        (1.7976931348623157e308, "1.7976931348623157e+308"),
+        (zero / zero, "NaN"), (1.0 / zero, "Infinity"), (-1.0 / zero, "-Infinity"),
+    ]
+    for pair in cases { assert morphir_sdk.string.from_float(pair.0) == pair.1 }
+}
+
+test "characters of a text" {
+    assert morphir_sdk.string.uncons("木bc") == .Some((char("木"), "bc")) && morphir_sdk.string.uncons("") == .None
+    assert morphir_sdk.string.from_list(morphir_sdk.string.to_list("a木😀")) == "a木😀"
+    assert morphir_sdk.string.map("a/b/é", { c => if c == char("/") { char(".") } else { c } }) == "a.b.é"
+    assert morphir_sdk.string.filter("R2é-D2", morphir_sdk.char.is_digit) == "22"
+    assert morphir_sdk.string.foldl("", "a木😀", { c, out => morphir_sdk.string.cons(c, out) }) == "😀木a"
+    assert morphir_sdk.string.foldr("", "a木😀", { c, out => morphir_sdk.string.cons(c, out) }) == "a木😀"
+    assert morphir_sdk.string.any("90210", morphir_sdk.char.is_digit) && !morphir_sdk.string.any("", morphir_sdk.char.is_digit)
+    assert morphir_sdk.string.all("", morphir_sdk.char.is_digit) && !morphir_sdk.string.all("R2", morphir_sdk.char.is_digit)
+}
+
+test "change the look of a text" {
+    assert morphir_sdk.string.to_upper("skinner é") == "SKINNER É" && morphir_sdk.string.to_lower("X-FILES Σ") == "x-files σ"
+    assert morphir_sdk.string.pad(5, char(" "), "1") == "  1  " && morphir_sdk.string.pad(5, char(" "), "11") == "  11 "
+    assert morphir_sdk.string.pad(5, char("é"), "121") == "é121é" && morphir_sdk.string.pad(std.i64.MIN, char(" "), "a") == "a"
+    assert morphir_sdk.string.pad_left(5, char("."), "😀") == "...😀" && morphir_sdk.string.pad_left(1, char("."), "12") == "12"
+    assert morphir_sdk.string.pad_right(5, char("."), "11") == "11..." && morphir_sdk.string.pad_right(-1, char("."), "") == ""
+    assert morphir_sdk.string.trim("  \u{feff}hats é \n") == "hats é" && morphir_sdk.string.trim(" \t") == ""
+    assert morphir_sdk.string.trim_left("  hats  ") == "hats  " && morphir_sdk.string.trim_right("  hats  ") == "  hats"
+}

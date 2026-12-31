@@ -1,0 +1,188 @@
+#!/usr/bin/env node
+//MISE description="Write the list of the Morphir SDK functions into the Blood generator"
+// The list comes from `Morphir.IR.SDK` in finos/morphir-elm at one commit. This task needs the
+// network, so run it by hand after a change of COMMIT or MODULES.
+const { execFileSync } = require("node:child_process");
+const { writeFileSync } = require("node:fs");
+const { join } = require("node:path");
+
+const COMMIT = "02055f2c2715f12595633fc674e203896c4e0591";
+const MODULES = [
+  "Basics", "Char", "String", "List", "Maybe", "Result", "Tuple", "Dict", "Set", "Int", "Decimal", "Key", "Aggregate",
+];
+const SOURCE = `https://raw.githubusercontent.com/finos/morphir-elm/${COMMIT}/src/Morphir/IR/SDK`;
+
+// The parts of Elm that the module specifications use: application, `|>`, lists, tuples, records
+// and texts.
+function parser(text, file) {
+  const tokens = text.match(/"[^"]*"|\|>|[A-Za-z_][\w.]*|[()[\]{},=]|\S/g) ?? [];
+  let at = 0;
+  const fail = (what) => {
+    throw new Error(`${file}: expected ${what}, found ${tokens.slice(at, at + 5).join(" ")}`);
+  };
+  const take = (token) => (tokens[at] === token ? at++ : fail(token));
+  const items = (close, item) => {
+    const out = [];
+    while (tokens[at] !== close) {
+      out.push(item());
+      if (tokens[at] !== close) take(",");
+    }
+    at++;
+    return out;
+  };
+  const isAtom = () => at < tokens.length && !/^([)\]},=]|\|>)$/.test(tokens[at]);
+  function atom() {
+    const token = tokens[at++];
+    if (token === "(") return { tuple: items(")", expression) };
+    if (token === "[") return { list: items("]", expression) };
+    if (token === "{") {
+      const field = () => {
+        const name = tokens[at++];
+        take("=");
+        return [name, expression()];
+      };
+      return { record: Object.fromEntries(items("}", field)) };
+    }
+    if (token.startsWith('"')) return { text: token.slice(1, -1) };
+    if (/^[A-Za-z]/.test(token)) return { name: token };
+    at--;
+    return fail("an expression");
+  }
+  function application() {
+    const parts = [];
+    while (isAtom()) parts.push(atom());
+    if (parts.length === 0) fail("an expression");
+    return parts.length === 1 ? parts[0] : { call: parts[0], args: parts.slice(1) };
+  }
+  // `x |> f a` is `f a x`.
+  function expression() {
+    let left = application();
+    while (tokens[at] === "|>") {
+      at++;
+      const right = application();
+      left = { call: right.call ?? right, args: [...(right.args ?? []), left] };
+    }
+    return left;
+  }
+  const result = expression();
+  if (at !== tokens.length) fail("the end");
+  return result;
+}
+
+// `Name.fromString`, and the text of the name in IR version 4: two or more single letters in a row
+// are one word with upper-case letters.
+function nameText(source) {
+  const words = (typeof source === "string" ? source.match(/[a-zA-Z][a-z]*|[0-9]+/g) : source).map((w) => w.toLowerCase());
+  return words.join("-").replace(/(?<![a-z0-9])[a-z](-[a-z])+(?![a-z0-9])/g, (s) => s.replaceAll("-", "").toUpperCase());
+}
+
+const functionType = (args, result) =>
+  args.reduceRight((returnType, parameterType) => ({ Function: { parameterType, returnType } }), result);
+const reference = (_, name, args) => (args.length === 0 ? name : { Reference: [name, ...args] });
+// A few functions, such as `Result.map3`, have a parameter name two times, which the IR refuses. The
+// second one gets its position.
+const named = (pairs) =>
+  pairs.map(([name, type], i) => {
+    const isRepeated = pairs.slice(0, i).some(([other]) => nameText(other) === nameText(name));
+    return [isRepeated ? `${nameText(name)}-${i + 1}` : nameText(name), type];
+  });
+const constructors = (entries) => Object.fromEntries(entries.map(([name, args]) => [name, named(args)]));
+
+const BUILT_IN = {
+  "Dict.empty": [],
+  "Dict.fromList": (entries) => entries,
+  "Name.fromString": nameText,
+  "Path.fromString": nameText,
+  Just: (value) => value,
+  Nothing: null,
+  Documented: (_, value) => value,
+  toFQName: (module, name) => `morphir/SDK:${module}#${nameText(name)}`,
+  tVar: nameText,
+  tFun: functionType,
+  Reference: reference,
+  "Type.Reference": reference,
+  "Type.Variable": (_, name) => name,
+  "Type.Tuple": (_, elements) => ({ Tuple: elements }),
+  vSpec: (name, args, output) => [nameText(name), { inputs: named(args), output }],
+  OpaqueTypeSpecification: (params) => ({ OpaqueTypeSpecification: { typeParams: params.map(nameText) } }),
+  TypeAliasSpecification: (params, typeExp) => ({ TypeAliasSpecification: { typeParams: params.map(nameText), typeExp } }),
+  CustomTypeSpecification: (params, entries) => ({
+    CustomTypeSpecification: { typeParams: params.map(nameText), constructors: constructors(entries) },
+  }),
+  DerivedTypeSpecification: (params, { baseType, fromBaseType, toBaseType }) => ({
+    DerivedTypeSpecification: { typeParams: params.map(nameText), baseType, fromBaseType, toBaseType },
+  }),
+};
+
+function evaluate(expression, scope) {
+  const value = (e) => evaluate(e, scope);
+  if ("text" in expression) return expression.text;
+  if (expression.list) return expression.list.map(value);
+  if (expression.tuple) return expression.tuple.length === 1 ? value(expression.tuple[0]) : expression.tuple.map(value);
+  if (expression.record) return Object.fromEntries(Object.entries(expression.record).map(([k, v]) => [k, value(v)]));
+  if (expression.name) {
+    if (!(expression.name in scope)) throw new Error(`unknown name ${expression.name}`);
+    const found = scope[expression.name];
+    return found?.body ? found.body() : found;
+  }
+  return value(expression.call)(...expression.args.map(value));
+}
+
+async function read(module) {
+  const response = await fetch(`${SOURCE}/${module}.elm`);
+  if (!response.ok) throw new Error(`${module}.elm: HTTP ${response.status}`);
+  return (await response.text()).replace(/\{-[^]*?-\}/g, "").replace(/^\s*--.*$/gm, "");
+}
+
+async function main() {
+  const sources = await Promise.all(MODULES.map(read));
+  // The type functions, such as `listType`, have different names in all modules.
+  const shared = { ...BUILT_IN };
+  const scopes = MODULES.map((module, i) => {
+    const scope = Object.create(shared);
+    const definition = /^(moduleName|moduleSpec|typeSpec|[a-z]\w*Type)((?: \w+)*) =\n((?: .*\n|\n)+)/gm;
+    for (const [, name, params, body] of sources[i].matchAll(definition)) {
+      const names = params.split(" ").filter(Boolean);
+      const run = (...args) => {
+        const inner = Object.create(scope);
+        names.forEach((n, k) => (inner[n] = args[k]));
+        return evaluate(parser(body, module), inner);
+      };
+      (name.endsWith("Type") ? shared : scope)[name] = names.length === 0 ? { body: run } : run;
+    }
+    return scope;
+  });
+  // One line for each type and function, so that a change is easy to read.
+  const lines = (entries) => {
+    const names = entries.map(([name]) => name);
+    if (new Set(names).size !== names.length) throw new Error(`a name occurs two times: ${names}`);
+    return entries.map(([name, value]) => `\n${JSON.stringify(name)}:${JSON.stringify(value)}`).join(",");
+  };
+  let functions = 0;
+  const modules = MODULES.map((module, i) => {
+    const { types, values } = evaluate({ name: "moduleSpec" }, scopes[i]);
+    functions += values.length;
+    return `\n${JSON.stringify(nameText(module))}:{"types":{${lines(types)}},"values":{${lines(values)}}}`;
+  });
+  const spec = `{"formatVersion":4,"distribution":{"Specs":{"packageName":"morphir/SDK","dependencies":{},"spec":{"modules":{${modules.join(",")}}}}}}`;
+  if (spec.includes('"#')) throw new Error('a raw text in Blood cannot contain "#');
+  const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
+  writeFileSync(
+    join(root, "bindings", "blood", "morphir_blood_gen", "sdk_spec.blood"),
+    `// Written by \`mise run blood:sdk-spec\`. Do not edit.
+/// The types and functions of the Morphir SDK, from \`Morphir.IR.SDK\` in finos/morphir-elm at commit
+/// ${COMMIT}, as a Morphir IR version 4 file.
+namespace morphir_blood_gen
+
+priv const SDK_SPEC: str = r#"${spec}"#
+
+fn sdk_spec_text() -> str { SDK_SPEC }
+`,
+  );
+  console.log(`morphir_blood_gen/sdk_spec.blood: ${MODULES.length} modules, ${functions} functions`);
+}
+
+main().catch((error) => {
+  console.error(error.message);
+  process.exit(1);
+});

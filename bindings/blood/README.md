@@ -12,7 +12,8 @@ in WebAssembly.
 | `morphir_wasm_check/` | A WebAssembly module that tests the library at the depth limit. For tests only |
 | `morphir_blood_extension/` | A Morphir extension that generates Blood code. In development, no release |
 | `morphir_blood_gen/` | The generator of the extension |
-| `morphir_sdk/` | The Morphir SDK functions for generated code |
+| [`morphir_sdk/`](morphir_sdk/README.md) | The Morphir SDK functions for generated code |
+| `morphir_sdk_check/` | Tests of the SDK functions that stop the program. For tests only |
 | `samples/` | Morphir models for the tests of the generator |
 
 ## Development

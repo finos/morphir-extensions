@@ -7,8 +7,624 @@ fn sdk_sources() -> Vec<SourceFile> {
         SourceFile { path: "morphir_sdk/basics.blood", text: r#"/// The functions of the Morphir SDK module `Basics` that Blood has no operator for.
 namespace morphir_sdk.basics
 
+/// Morphir `Order`.
+@derive(Eq, Show, Copy)
+pub enum Order { LT, EQ, GT }
+
+/// Morphir `Never`: a type without a value.
+@derive(Eq, Show)
+pub enum Never { JustOneMore(Box<morphir_sdk.basics.Never>) }
+
+/// The types that the Morphir type variable `number` can be: `Int` and `Float`.
+pub trait Number {
+    fn zero() -> Self from {};
+    fn one() -> Self from {};
+    fn add(a: Self, b: Self) -> Self;
+    fn subtract(a: Self, b: Self) -> Self;
+    fn multiply(a: Self, b: Self) -> Self;
+    fn power(a: Self, b: Self) -> Self;
+    fn negate(a: Self) -> Self;
+}
+
+impl Number for i64 {
+    fn zero() -> i64 { 0 }
+    fn one() -> i64 { 1 }
+    fn add(a: i64, b: i64) -> i64 { a + b }
+    fn subtract(a: i64, b: i64) -> i64 { a - b }
+    fn multiply(a: i64, b: i64) -> i64 { a * b }
+    fn power(a: i64, b: i64) -> i64 { int_power(a, b) }
+    fn negate(a: i64) -> i64 { -a }
+}
+
+impl Number for f64 {
+    fn zero() -> f64 { 0.0 }
+    fn one() -> f64 { 1.0 }
+    fn add(a: f64, b: f64) -> f64 { a + b }
+    fn subtract(a: f64, b: f64) -> f64 { a - b }
+    fn multiply(a: f64, b: f64) -> f64 { a * b }
+    fn power(a: f64, b: f64) -> f64 { std.f64.pow(a, b) }
+    fn negate(a: f64) -> f64 { -a }
+}
+
+/// The types that the Morphir type variable `appendable` can be: `String` and `List`.
+pub trait Appendable {
+    fn append(a: Self, b: Self) -> Self;
+}
+
+impl Appendable for str {
+    fn append(a: str, b: str) -> str { "$a$b" }
+}
+
+impl<A: std.Clone + std.Storable> Appendable for Vec<A> {
+    fn append(a: Vec<A>, b: Vec<A>) -> Vec<A> { morphir_sdk.list.append(a, b) }
+}
+
+/// Stops the program. Generated code calls it where Morphir proves that no case is left, and the SDK
+/// calls it where there is no correct result. Blood reports the functions and the lines, but not the
+/// reason; read it in the source at that line.
+pub fn stop<A>(reason: str) -> A {
+    assert reason == ""
+    morphir_sdk.basics.stop(reason)
+}
+
+pub fn add<Number: morphir_sdk.basics.Number>(a: Number, b: Number) -> Number { Number.add(a, b) }
+
+pub fn subtract<Number: morphir_sdk.basics.Number>(a: Number, b: Number) -> Number { Number.subtract(a, b) }
+
+pub fn multiply<Number: morphir_sdk.basics.Number>(a: Number, b: Number) -> Number { Number.multiply(a, b) }
+
 /// Morphir `a // b`: the quotient without its fraction, and 0 when `b` is 0.
 pub fn integer_divide(a: i64, b: i64) -> i64 { if b == 0 { 0 } else { a / b } }
+
+/// Morphir `a ^ b`. An `Int` with a negative exponent stops the program when the result is not a
+/// whole number.
+pub fn power<Number: morphir_sdk.basics.Number>(a: Number, b: Number) -> Number { Number.power(a, b) }
+
+priv fn int_power(a: i64, b: i64) -> i64 {
+    if b < 0 {
+        return match a {
+            1 => 1
+            -1 => if b % 2 == 0 { 1 } else { -1 }
+            _ => morphir_sdk.basics.stop("an Int with a negative exponent has no Int result")
+        }
+    }
+    let out: i64 = 1
+    let base = a
+    let left = b
+    while left > 0 {
+        if left % 2 == 1 { out = out * base }
+        left = left / 2
+        if left > 0 { base = base * base }
+    }
+    out
+}
+
+pub fn to_float(a: i64) -> f64 { a.to_f64() }
+
+/// The nearest `Int`. A half goes up, so -1.5 gives -1.
+pub fn round(a: f64) -> i64 {
+    let below = std.f64.floor(a)
+    whole(if a - below >= 0.5 { below + 1.0 } else { below })
+}
+
+pub fn floor(a: f64) -> i64 { whole(std.f64.floor(a)) }
+
+pub fn ceiling(a: f64) -> i64 { whole(std.f64.ceil(a)) }
+
+/// The `Int` without the fraction.
+pub fn truncate(a: f64) -> i64 { whole(std.f64.trunc(a)) }
+
+/// Blood gives the nearest `i64` for a number outside its range, which is a wrong value here.
+priv fn whole(a: f64) -> i64 {
+    if a >= -9223372036854775808.0 && a < 9223372036854775808.0 { return a.to_i64() }
+    morphir_sdk.basics.stop("the Float is outside the range of Int")
+}
+
+/// `b` modulo `a`. The result has the sign of `a`.
+pub fn mod_by(a: i64, b: i64) -> i64 {
+    let rest = morphir_sdk.basics.remainder_by(a, b)
+    if rest != 0 && (rest < 0) != (a < 0) { rest + a } else { rest }
+}
+
+/// The remainder of `b` divided by `a`. The result has the sign of `b`.
+pub fn remainder_by(a: i64, b: i64) -> i64 {
+    if a == 0 { return morphir_sdk.basics.stop("the remainder of a division by zero") }
+    // The quotient of the smallest `i64` and -1 is outside the range, but the remainder is 0.
+    if a == -1 { 0 } else { b % a }
+}
+
+pub fn negate<Number: morphir_sdk.basics.Number>(a: Number) -> Number { Number.negate(a) }
+
+pub fn abs<Number: morphir_sdk.basics.Number + std.Ord + std.Clone>(a: Number) -> Number {
+    let zero = morphir_sdk.basics.Number.zero<Number>()
+    if a < zero { morphir_sdk.basics.Number.negate(a) } else { a.clone() }
+}
+
+/// `c`, or the limit `a` or `b` when `c` is outside the range.
+pub fn clamp<Number: std.Ord + std.Clone>(a: Number, b: Number, c: Number) -> Number {
+    if c < a { a.clone() } else if c > b { b.clone() } else { c.clone() }
+}
+
+pub fn is_na_n(a: f64) -> bool { std.f64.is_nan(a) }
+
+pub fn is_infinite(a: f64) -> bool { std.f64.is_infinite(a) }
+
+pub fn sqrt(a: f64) -> f64 { std.f64.sqrt(a) }
+
+/// The logarithm of `b` to the base `a`.
+pub fn log_base(a: f64, b: f64) -> f64 { std.f64.ln(b) / std.f64.ln(a) }
+
+pub fn e() -> f64 { 2.718281828459045 }
+
+pub fn pi() -> f64 { 3.141592653589793 }
+
+pub fn cos(a: f64) -> f64 { std.f64.cos(a) }
+
+pub fn sin(a: f64) -> f64 { std.f64.sin(a) }
+
+pub fn tan(a: f64) -> f64 { std.f64.tan(a) }
+
+pub fn acos(a: f64) -> f64 { std.f64.acos(a) }
+
+pub fn asin(a: f64) -> f64 { std.f64.asin(a) }
+
+pub fn atan(a: f64) -> f64 { std.f64.atan(a) }
+
+/// The angle of the point with `y` = `a` and `x` = `b`.
+pub fn atan_2(a: f64, b: f64) -> f64 { std.f64.atan2(a, b) }
+
+/// Degrees as radians.
+pub fn degrees(a: f64) -> f64 { a * morphir_sdk.basics.pi() / 180.0 }
+
+/// Radians are the unit for angles.
+pub fn radians(a: f64) -> f64 { a }
+
+/// Turns as radians.
+pub fn turns(a: f64) -> f64 { 2.0 * morphir_sdk.basics.pi() * a }
+
+/// The point `(x, y)` as `(radius, angle)`.
+pub fn to_polar(a: (f64, f64)) -> (f64, f64) {
+    (std.f64.sqrt(a.0 * a.0 + a.1 * a.1), std.f64.atan2(a.1, a.0))
+}
+
+/// The point `(radius, angle)` as `(x, y)`.
+pub fn from_polar(a: (f64, f64)) -> (f64, f64) { (a.0 * std.f64.cos(a.1), a.0 * std.f64.sin(a.1)) }
+
+pub fn max<Comparable: std.Ord + std.Clone>(a: Comparable, b: Comparable) -> Comparable {
+    if a > b { a.clone() } else { b.clone() }
+}
+
+pub fn min<Comparable: std.Ord + std.Clone>(a: Comparable, b: Comparable) -> Comparable {
+    if a < b { a.clone() } else { b.clone() }
+}
+
+pub fn compare<Comparable: std.Ord>(a: Comparable, b: Comparable) -> morphir_sdk.basics.Order {
+    match std.Ord.cmp(a, b) {
+        .Less => .LT
+        .Equal => .EQ
+        .Greater => .GT
+    }
+}
+
+/// Morphir `a ++ b`.
+pub fn append<Appendable: morphir_sdk.basics.Appendable>(a: Appendable, b: Appendable) -> Appendable {
+    Appendable.append(a, b)
+}
+
+pub fn identity<A: std.Clone>(a: A) -> A { a.clone() }
+
+/// `a`, whatever `b` is.
+pub fn always<A: std.Clone, B>(a: A, _b: B) -> A { a.clone() }
+
+/// The result for a value that cannot exist.
+pub fn never<A>(a: morphir_sdk.basics.Never) -> A {
+    match a { .JustOneMore(more) => morphir_sdk.basics.never(more.view()) }
+}
+"# }
+        SourceFile { path: "morphir_sdk/char.blood", text: r#"/// The Morphir SDK module `Char`.
+namespace morphir_sdk.char
+
+/// One Unicode character. The character type of Blood has no order, but a Morphir `Char` can be the
+/// key of a `Dict`.
+@derive(Copy)
+pub enum Char { Scalar(std.text.Char) }
+
+impl std.Eq for Char {
+    fn eq(a: Self, b: Self) -> bool { a.scalar() == b.scalar() }
+}
+
+impl std.Ord for Char {
+    fn cmp(a: Self, b: Self) -> std.Ordering {
+        let x = a.scalar()
+        let y = b.scalar()
+        if x < y { .Less } else if x > y { .Greater } else { .Equal }
+    }
+    fn unordered(_a: Self) -> bool { false }
+}
+
+impl std.Show for Char {
+    fn show(a: Self, mut s: str) {
+        s.push("'")
+        s.push_char(a.scalar())
+        s.push("'")
+    }
+}
+
+/// The character as Blood has it.
+pub fn Char.scalar(c: Char) -> std.text.Char { match c { .Scalar(scalar) => scalar } }
+
+/// The functions that test a character know only ASCII, as in Morphir.
+pub fn is_upper(c: morphir_sdk.char.Char) -> bool { between(c, 'A', 'Z') }
+
+pub fn is_lower(c: morphir_sdk.char.Char) -> bool { between(c, 'a', 'z') }
+
+pub fn is_alpha(c: morphir_sdk.char.Char) -> bool { morphir_sdk.char.is_upper(c) || morphir_sdk.char.is_lower(c) }
+
+pub fn is_alpha_num(c: morphir_sdk.char.Char) -> bool { morphir_sdk.char.is_alpha(c) || morphir_sdk.char.is_digit(c) }
+
+pub fn is_digit(c: morphir_sdk.char.Char) -> bool { between(c, '0', '9') }
+
+pub fn is_oct_digit(c: morphir_sdk.char.Char) -> bool { between(c, '0', '7') }
+
+pub fn is_hex_digit(c: morphir_sdk.char.Char) -> bool {
+    morphir_sdk.char.is_digit(c) || between(c, 'a', 'f') || between(c, 'A', 'F')
+}
+
+priv fn between(c: Char, first: u32, last: u32) -> bool { c.scalar() >= first && c.scalar() <= last }
+
+/// A character without an upper-case form of one character, such as `ß`, does not change.
+pub fn to_upper(c: morphir_sdk.char.Char) -> morphir_sdk.char.Char { .Scalar(std.text.upper_char(c.scalar())) }
+
+/// A character without a lower-case form of one character does not change.
+pub fn to_lower(c: morphir_sdk.char.Char) -> morphir_sdk.char.Char { .Scalar(std.text.lower_char(c.scalar())) }
+
+/// Blood has no locale, so this is `to_upper`.
+pub fn to_locale_upper(c: morphir_sdk.char.Char) -> morphir_sdk.char.Char { morphir_sdk.char.to_upper(c) }
+
+/// Blood has no locale, so this is `to_lower`.
+pub fn to_locale_lower(c: morphir_sdk.char.Char) -> morphir_sdk.char.Char { morphir_sdk.char.to_lower(c) }
+
+pub fn to_code(c: morphir_sdk.char.Char) -> i64 { c.scalar().to_i64() }
+
+/// The character with the code `c`, or `U+FFFD` when `c` is not the code of a character.
+pub fn from_code(c: i64) -> morphir_sdk.char.Char {
+    let is_character = c >= 0 && c <= 0x10ffff && !(c >= 0xd800 && c <= 0xdfff)
+    .Scalar(std.text.Char(if is_character { c.to_u32() } else { 0xfffd }))
+}
+"# }
+        SourceFile { path: "morphir_sdk/int.blood", text: r#"/// The Morphir SDK module `Int`: integers with a fixed size.
+namespace morphir_sdk.int
+
+pub fn from_int_8(n: i8) -> i64 { n.to_i64() }
+
+pub fn to_int_8(n: i64) -> Option<i8> { if n >= -128 && n <= 127 { .Some(n.to_i8()) } else { .None } }
+
+pub fn from_int_16(n: i16) -> i64 { n.to_i64() }
+
+pub fn to_int_16(n: i64) -> Option<i16> { if n >= -32768 && n <= 32767 { .Some(n.to_i16()) } else { .None } }
+
+pub fn from_int_32(n: i32) -> i64 { n.to_i64() }
+
+pub fn to_int_32(n: i64) -> Option<i32> {
+    if n >= -2147483648 && n <= 2147483647 { .Some(n.to_i32()) } else { .None }
+}
+
+pub fn from_int_64(n: i64) -> i64 { n }
+
+/// `Int` has 64 bits in Blood, so there is always a result.
+pub fn to_int_64(n: i64) -> Option<i64> { .Some(n) }
+"# }
+        SourceFile { path: "morphir_sdk/list.blood", text: r#"/// The Morphir SDK module `List`. A Morphir `List` is a `Vec` in Blood.
+namespace morphir_sdk.list
+
+pub fn singleton<A: std.Clone>(a: A) -> Vec<A> { [a.clone()] }
+
+/// `n` copies of `a`.
+pub fn repeat<A: std.Clone>(n: i64, a: A) -> Vec<A> {
+    let out: Vec<A> = []
+    for _ in 0..n { out.push(a.clone()) }
+    out
+}
+
+/// The numbers from `low` to `high`, with both.
+pub fn range(low: i64, high: i64) -> Vec<i64> {
+    let out: Vec<i64> = []
+    if low > high { return out }
+    for i in low..high { out.push(i) }
+    out.push(high)
+    out
+}
+
+pub fn cons<A: std.Clone + std.Storable>(head: A, tail: Vec<A>) -> Vec<A> {
+    let out: Vec<A> = [head.clone()]
+    out.append_cloned(tail)
+    out
+}
+
+pub fn map<A, B>(list: Vec<A>, f: A -> B) -> Vec<B> {
+    let out: Vec<B> = []
+    for a in list { out.push(f(a)) }
+    out
+}
+
+/// `map` with the index of each item.
+pub fn indexed_map<A, B>(list: Vec<A>, f: (i64, A) -> B) -> Vec<B> {
+    let out: Vec<B> = []
+    for i in 0..list.len() { out.push(f(i.to_i64(), list[i])) }
+    out
+}
+
+/// Starts with `z` and goes from left to right.
+pub fn foldl<A, B: std.Clone>(z: B, list: Vec<A>, f: (A, B) -> B) -> B {
+    let out = z.clone()
+    for a in list { out = f(a, out) }
+    out
+}
+
+/// Starts with `z` and goes from right to left.
+pub fn foldr<A, B: std.Clone>(z: B, list: Vec<A>, f: (A, B) -> B) -> B {
+    let out = z.clone()
+    let left = list.len()
+    while left > 0 {
+        left -= 1
+        out = f(list[left], out)
+    }
+    out
+}
+
+pub fn filter<A: std.Clone>(list: Vec<A>, f: A -> bool) -> Vec<A> {
+    let out: Vec<A> = []
+    for a in list { if f(a) { out.push(a.clone()) } }
+    out
+}
+
+/// The values of `f` that are there.
+pub fn filter_map<A, B>(list: Vec<A>, f: A -> Option<B>) -> Vec<B> {
+    let out: Vec<B> = []
+    for a in list { if f(a) is .Some(b) { out.push(b) } }
+    out
+}
+
+pub fn length<A>(list: Vec<A>) -> i64 { list.len().to_i64() }
+
+pub fn reverse<A: std.Clone>(list: Vec<A>) -> Vec<A> {
+    let out = list.clone()
+    out.reverse()
+    out
+}
+
+pub fn member<A: std.Eq>(a: A, list: Vec<A>) -> bool { list.contains(a) }
+
+pub fn all<A>(list: Vec<A>, f: A -> bool) -> bool {
+    for a in list { if !f(a) { return false } }
+    true
+}
+
+pub fn any<A>(list: Vec<A>, f: A -> bool) -> bool {
+    for a in list { if f(a) { return true } }
+    false
+}
+
+pub fn maximum<Comparable: std.Ord + std.Clone>(list: Vec<Comparable>) -> Option<Comparable> {
+    if list.is_empty() { return .None }
+    let at: u64 = 0
+    for i in 1..list.len() { if list[i] > list[at] { at = i } }
+    .Some(list[at].clone())
+}
+
+pub fn minimum<Comparable: std.Ord + std.Clone>(list: Vec<Comparable>) -> Option<Comparable> {
+    if list.is_empty() { return .None }
+    let at: u64 = 0
+    for i in 1..list.len() { if list[i] < list[at] { at = i } }
+    .Some(list[at].clone())
+}
+
+pub fn sum<Number: morphir_sdk.basics.Number>(list: Vec<Number>) -> Number {
+    let out: Number = Number.zero()
+    for a in list { out = Number.add(out, a) }
+    out
+}
+
+pub fn product<Number: morphir_sdk.basics.Number>(list: Vec<Number>) -> Number {
+    let out: Number = Number.one()
+    for a in list { out = Number.multiply(out, a) }
+    out
+}
+
+pub fn append<A: std.Clone + std.Storable>(list_1: Vec<A>, list_2: Vec<A>) -> Vec<A> {
+    let out = list_1.clone()
+    out.append_cloned(list_2)
+    out
+}
+
+pub fn concat<A: std.Clone + std.Storable>(lists: Vec<Vec<A>>) -> Vec<A> {
+    let out: Vec<A> = []
+    for list in lists { out.append_cloned(list) }
+    out
+}
+
+pub fn concat_map<A, B>(list: Vec<A>, f: A -> Vec<B>) -> Vec<B> {
+    let out: Vec<B> = []
+    for a in list { out.append_move(f(a)) }
+    out
+}
+
+/// Puts `a` between the items.
+pub fn intersperse<A: std.Clone>(a: A, list: Vec<A>) -> Vec<A> {
+    let out: Vec<A> = []
+    for i in 0..list.len() {
+        if i > 0 { out.push(a.clone()) }
+        out.push(list[i].clone())
+    }
+    out
+}
+
+/// The result of `f` for the items at the same index, up to the end of the shortest list.
+pub fn map_2<A, B, R>(list_1: Vec<A>, list_2: Vec<B>, f: (A, B) -> R) -> Vec<R> {
+    let out: Vec<R> = []
+    let length = std.num.min(list_1.len(), list_2.len())
+    for i in 0..length { out.push(f(list_1[i], list_2[i])) }
+    out
+}
+
+pub fn map_3<A, B, C, R>(list_1: Vec<A>, list_2: Vec<B>, list_3: Vec<C>, f: (A, B, C) -> R) -> Vec<R> {
+    let out: Vec<R> = []
+    let length = std.num.min(std.num.min(list_1.len(), list_2.len()), list_3.len())
+    for i in 0..length { out.push(f(list_1[i], list_2[i], list_3[i])) }
+    out
+}
+
+pub fn map_4<A, B, C, D, R>(list_1: Vec<A>, list_2: Vec<B>, list_3: Vec<C>, list_4: Vec<D>, f: (A, B, C, D) -> R) -> Vec<R> {
+    let out: Vec<R> = []
+    let length = std.num.min(std.num.min(std.num.min(list_1.len(), list_2.len()), list_3.len()), list_4.len())
+    for i in 0..length { out.push(f(list_1[i], list_2[i], list_3[i], list_4[i])) }
+    out
+}
+
+pub fn map_5<A, B, C, D, E, R>(list_1: Vec<A>, list_2: Vec<B>, list_3: Vec<C>, list_4: Vec<D>, list_5: Vec<E>, f: (A, B, C, D, E) -> R) -> Vec<R> {
+    let out: Vec<R> = []
+    let length = std.num.min(std.num.min(std.num.min(std.num.min(list_1.len(), list_2.len()), list_3.len()), list_4.len()), list_5.len())
+    for i in 0..length { out.push(f(list_1[i], list_2[i], list_3[i], list_4[i], list_5[i])) }
+    out
+}
+
+/// Equal items keep their order, also in the other sort functions.
+pub fn sort<Comparable: std.Ord + std.Clone>(list: Vec<Comparable>) -> Vec<Comparable> {
+    let out = list.clone()
+    out.sort()
+    out
+}
+
+pub fn sort_by<A: std.Clone, Comparable: std.Ord>(list: Vec<A>, f: A -> Comparable) -> Vec<A> {
+    let out = list.clone()
+    out.sort_by_key(f)
+    out
+}
+
+pub fn sort_with<A: std.Clone>(list: Vec<A>, f: (A, A) -> morphir_sdk.basics.Order) -> Vec<A> {
+    let out = list.clone()
+    out.sort_by { a, b =>
+        match f(a, b) {
+            .LT => std.Ordering.Less
+            .EQ => std.Ordering.Equal
+            .GT => std.Ordering.Greater
+        }
+    }
+    out
+}
+
+pub fn is_empty<A>(list: Vec<A>) -> bool { list.is_empty() }
+
+pub fn head<A: std.Clone>(list: Vec<A>) -> Option<A> { list.get_cloned(0) }
+
+pub fn tail<A: std.Clone>(list: Vec<A>) -> Option<Vec<A>> {
+    if list.is_empty() { .None } else { .Some(list.slice(1, list.len())) }
+}
+
+/// The first `n` items.
+pub fn take<A: std.Clone>(n: i64, list: Vec<A>) -> Vec<A> { list.slice(0, count(n, list.len())) }
+
+/// The list without its first `n` items.
+pub fn drop<A: std.Clone>(n: i64, list: Vec<A>) -> Vec<A> { list.slice(count(n, list.len()), list.len()) }
+
+/// `n` as a number of items from 0 to `length`.
+priv fn count(n: i64, length: u64) -> u64 {
+    if n <= 0 { 0 } else { std.num.min(n.to_u64(), length) }
+}
+
+/// The items for which `f` is true, and the others.
+pub fn partition<A: std.Clone>(list: Vec<A>, f: A -> bool) -> (Vec<A>, Vec<A>) {
+    let yes: Vec<A> = []
+    let no: Vec<A> = []
+    for a in list { if f(a) { yes.push(a.clone()) } else { no.push(a.clone()) } }
+    (yes, no)
+}
+
+pub fn unzip<A: std.Clone, B: std.Clone>(list: Vec<(A, B)>) -> (Vec<A>, Vec<B>) {
+    let first: Vec<A> = []
+    let second: Vec<B> = []
+    for pair in list {
+        first.push(pair.0.clone())
+        second.push(pair.1.clone())
+    }
+    (first, second)
+}
+
+/// The pairs for which `f` is true, in the order of `list_a`.
+pub fn inner_join<A: std.Clone, B: std.Clone>(list_b: Vec<B>, list_a: Vec<A>, f: (A, B) -> bool) -> Vec<(A, B)> {
+    let out: Vec<(A, B)> = []
+    for a in list_a {
+        for b in list_b { if f(a, b) { out.push((a.clone(), b.clone())) } }
+    }
+    out
+}
+
+/// `inner_join`, and also each item of `list_a` that has no pair.
+pub fn left_join<A: std.Clone, B: std.Clone>(list_b: Vec<B>, list_a: Vec<A>, f: (A, B) -> bool) -> Vec<(A, Option<B>)> {
+    let out: Vec<(A, Option<B>)> = []
+    for a in list_a {
+        let before = out.len()
+        for b in list_b { if f(a, b) { out.push((a.clone(), .Some(b.clone()))) } }
+        if out.len() == before { out.push((a.clone(), .None)) }
+    }
+    out
+}
+"# }
+        SourceFile { path: "morphir_sdk/maybe.blood", text: r#"/// The Morphir SDK module `Maybe`. A Morphir `Maybe` is an `Option` in Blood.
+namespace morphir_sdk.maybe
+
+pub fn and_then<A, B>(maybe: Option<A>, f: A -> Option<B>) -> Option<B> {
+    match maybe {
+        .Some(a) => f(a)
+        .None => .None
+    }
+}
+
+pub fn map<A, B>(maybe: Option<A>, f: A -> B) -> Option<B> {
+    match maybe {
+        .Some(a) => .Some(f(a))
+        .None => .None
+    }
+}
+
+/// The result of `f` when each value is there.
+pub fn map_2<A, B, R>(maybe_1: Option<A>, maybe_2: Option<B>, f: (A, B) -> R) -> Option<R> {
+    match (maybe_1, maybe_2) {
+        (.Some(a), .Some(b)) => .Some(f(a, b))
+        _ => .None
+    }
+}
+
+pub fn map_3<A, B, C, R>(maybe_1: Option<A>, maybe_2: Option<B>, maybe_3: Option<C>, f: (A, B, C) -> R) -> Option<R> {
+    match (maybe_1, maybe_2, maybe_3) {
+        (.Some(a), .Some(b), .Some(c)) => .Some(f(a, b, c))
+        _ => .None
+    }
+}
+
+pub fn map_4<A, B, C, D, R>(maybe_1: Option<A>, maybe_2: Option<B>, maybe_3: Option<C>, maybe_4: Option<D>, f: (A, B, C, D) -> R) -> Option<R> {
+    match (maybe_1, maybe_2, maybe_3, maybe_4) {
+        (.Some(a), .Some(b), .Some(c), .Some(d)) => .Some(f(a, b, c, d))
+        _ => .None
+    }
+}
+
+pub fn map_5<A, B, C, D, E, R>(maybe_1: Option<A>, maybe_2: Option<B>, maybe_3: Option<C>, maybe_4: Option<D>, maybe_5: Option<E>, f: (A, B, C, D, E) -> R) -> Option<R> {
+    match (maybe_1, maybe_2, maybe_3, maybe_4, maybe_5) {
+        (.Some(a), .Some(b), .Some(c), .Some(d), .Some(e)) => .Some(f(a, b, c, d, e))
+        _ => .None
+    }
+}
+
+/// The value, or `default` when there is none.
+pub fn with_default<A: std.Clone>(r#default: A, maybe: Option<A>) -> A {
+    match maybe {
+        .Some(a) => a.clone()
+        .None => r#default.clone()
+    }
+}
+
+pub fn has_value<A>(maybe: Option<A>) -> bool { maybe is .Some(_) }
 "# }
         SourceFile { path: "morphir_sdk/package.blood", text: r#"/// `morphir_sdk`: the functions of the Morphir SDK that generated Blood code calls. The Blood
 /// extension writes a copy of this package beside each generated package.
@@ -17,6 +633,404 @@ Package {
     src: "."
     caps: []
 }
+"# }
+        SourceFile { path: "morphir_sdk/result.blood", text: r#"/// The Morphir SDK module `Result`. A Morphir `Result x a` is a `Result<A, X>` in Blood.
+namespace morphir_sdk.result
+
+pub fn and_then<A, B, X: std.Clone>(result: Result<A, X>, f: A -> Result<B, X>) -> Result<B, X> {
+    match result {
+        .Ok(a) => f(a)
+        .Err(x) => .Err(x.clone())
+    }
+}
+
+pub fn map<A, B, X: std.Clone>(result: Result<A, X>, f: A -> B) -> Result<B, X> {
+    match result {
+        .Ok(a) => .Ok(f(a))
+        .Err(x) => .Err(x.clone())
+    }
+}
+
+/// The result of `f` when each result is `Ok`, else the first error.
+pub fn map_2<A, B, R, X: std.Clone>(result_1: Result<A, X>, result_2: Result<B, X>, f: (A, B) -> R) -> Result<R, X> {
+    match (result_1, result_2) {
+        (.Ok(a), .Ok(b)) => .Ok(f(a, b))
+        (.Err(x), _) => .Err(x.clone())
+        (.Ok(_), .Err(x)) => .Err(x.clone())
+    }
+}
+
+pub fn map_3<A, B, C, R, X: std.Clone>(result_1: Result<A, X>, result_2: Result<B, X>, result_3: Result<C, X>, f: (A, B, C) -> R) -> Result<R, X> {
+    match (result_1, result_2, result_3) {
+        (.Ok(a), .Ok(b), .Ok(c)) => .Ok(f(a, b, c))
+        (.Err(x), _, _) => .Err(x.clone())
+        (.Ok(_), .Err(x), _) => .Err(x.clone())
+        (.Ok(_), .Ok(_), .Err(x)) => .Err(x.clone())
+    }
+}
+
+pub fn map_4<A, B, C, D, R, X: std.Clone>(result_1: Result<A, X>, result_2: Result<B, X>, result_3: Result<C, X>, result_4: Result<D, X>, f: (A, B, C, D) -> R) -> Result<R, X> {
+    match (result_1, result_2, result_3, result_4) {
+        (.Ok(a), .Ok(b), .Ok(c), .Ok(d)) => .Ok(f(a, b, c, d))
+        (.Err(x), _, _, _) => .Err(x.clone())
+        (.Ok(_), .Err(x), _, _) => .Err(x.clone())
+        (.Ok(_), .Ok(_), .Err(x), _) => .Err(x.clone())
+        (.Ok(_), .Ok(_), .Ok(_), .Err(x)) => .Err(x.clone())
+    }
+}
+
+pub fn map_5<A, B, C, D, E, R, X: std.Clone>(result_1: Result<A, X>, result_2: Result<B, X>, result_3: Result<C, X>, result_4: Result<D, X>, result_5: Result<E, X>, f: (A, B, C, D, E) -> R) -> Result<R, X> {
+    match (result_1, result_2, result_3, result_4, result_5) {
+        (.Ok(a), .Ok(b), .Ok(c), .Ok(d), .Ok(e)) => .Ok(f(a, b, c, d, e))
+        (.Err(x), _, _, _, _) => .Err(x.clone())
+        (.Ok(_), .Err(x), _, _, _) => .Err(x.clone())
+        (.Ok(_), .Ok(_), .Err(x), _, _) => .Err(x.clone())
+        (.Ok(_), .Ok(_), .Ok(_), .Err(x), _) => .Err(x.clone())
+        (.Ok(_), .Ok(_), .Ok(_), .Ok(_), .Err(x)) => .Err(x.clone())
+    }
+}
+
+/// The value, or `default` for an error.
+pub fn with_default<A: std.Clone, X>(r#default: A, result: Result<A, X>) -> A {
+    match result {
+        .Ok(a) => a.clone()
+        .Err(_) => r#default.clone()
+    }
+}
+
+pub fn to_maybe<A: std.Clone, X>(result: Result<A, X>) -> Option<A> {
+    match result {
+        .Ok(a) => .Some(a.clone())
+        .Err(_) => .None
+    }
+}
+
+pub fn from_maybe<A: std.Clone, X: std.Clone>(error: X, maybe: Option<A>) -> Result<A, X> {
+    match maybe {
+        .Some(a) => .Ok(a.clone())
+        .None => .Err(error.clone())
+    }
+}
+
+pub fn map_error<A: std.Clone, X, Y>(result: Result<A, X>, f: X -> Y) -> Result<A, Y> {
+    match result {
+        .Ok(a) => .Ok(a.clone())
+        .Err(x) => .Err(f(x))
+    }
+}
+"# }
+        SourceFile { path: "morphir_sdk/string.blood", text: r#"/// The Morphir SDK module `String`.
+///
+/// Morphir counts UTF-16 units: a character above `U+FFFF`, such as an emoji, counts as two. The
+/// functions with a length or an index do the same. When such a position cuts a character in two
+/// halves, a half becomes `U+FFFD`, because a Blood `str` cannot contain it.
+namespace morphir_sdk.string
+
+pub fn is_empty(s: str) -> bool { s.is_empty() }
+
+pub fn length(s: str) -> i64 {
+    let out: i64 = 0
+    for c in s.chars() { out += units(c) }
+    out
+}
+
+/// The number of UTF-16 units.
+priv fn units(c: std.text.Char) -> i64 { if c > 0xffff { 2 } else { 1 } }
+
+pub fn reverse(s: str) -> str {
+    let all = morphir_sdk.string.to_list(s)
+    all.reverse()
+    morphir_sdk.string.from_list(all)
+}
+
+/// `n` copies of `s`.
+pub fn repeat(n: i64, s: str) -> str { if n <= 0 { "" } else { s.repeat(n.to_u64()) } }
+
+pub fn replace(before: str, after: str, s: str) -> str {
+    morphir_sdk.string.join(after, morphir_sdk.string.split(before, s))
+}
+
+pub fn append(s_1: str, s_2: str) -> str { "$s_1$s_2" }
+
+pub fn concat(list: Vec<str>) -> str { std.text.join(list, "") }
+
+/// The parts of `s` between each `sep`. An empty `sep` gives the characters.
+pub fn split(sep: str, s: str) -> Vec<str> {
+    if !sep.is_empty() { return s.split(sep) }
+    let out: Vec<str> = []
+    for c in s.chars() { out.push(text(c)) }
+    out
+}
+
+priv fn text(c: std.text.Char) -> str {
+    let out: str = ""
+    out.push_char(c)
+    out
+}
+
+pub fn join(sep: str, list: Vec<str>) -> str { std.text.join(list, sep) }
+
+/// The parts between white space. A text without words gives one empty word, as in Morphir.
+pub fn words(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word: str = ""
+    for c in morphir_sdk.string.trim(s).chars() {
+        if !is_space(c) {
+            word.push_char(c)
+        } else if !word.is_empty() {
+            out.push(word.clone())
+            word = ""
+        }
+    }
+    out.push(word)
+    out
+}
+
+/// The parts between line ends: `\n`, `\r` or `\r\n`.
+pub fn lines(s: str) -> Vec<str> { s.replace("\r\n", "\n").replace("\r", "\n").split("\n") }
+
+/// The text from `start` to `end`, without the unit at `end`. A negative index counts from the end
+/// of the text.
+pub fn slice(start: i64, end: i64, s: str) -> str {
+    let length = morphir_sdk.string.length(s)
+    let first = position(start, length)
+    let last = position(end, length)
+    let out: str = ""
+    if first >= last { return out }
+    let at: i64 = 0
+    for c in s.chars() {
+        let next = at + units(c)
+        if at >= first && next <= last {
+            out.push_char(c)
+        } else if at < last && next > first {
+            out.push("\u{fffd}")
+        }
+        at = next
+    }
+    out
+}
+
+priv fn position(index: i64, length: i64) -> i64 {
+    if index < 0 { std.num.max(0, length + index) } else { std.num.min(index, length) }
+}
+
+pub fn left(n: i64, s: str) -> str { if n < 1 { "" } else { morphir_sdk.string.slice(0, n, s) } }
+
+pub fn right(n: i64, s: str) -> str {
+    if n < 1 { "" } else { morphir_sdk.string.slice(-n, morphir_sdk.string.length(s), s) }
+}
+
+pub fn drop_left(n: i64, s: str) -> str {
+    if n < 1 { s.clone() } else { morphir_sdk.string.slice(n, morphir_sdk.string.length(s), s) }
+}
+
+pub fn drop_right(n: i64, s: str) -> str { if n < 1 { s.clone() } else { morphir_sdk.string.slice(0, -n, s) } }
+
+pub fn contains(r#ref: str, s: str) -> bool { s.contains(r#ref) }
+
+pub fn starts_with(r#ref: str, s: str) -> bool { s.starts_with(r#ref) }
+
+pub fn ends_with(r#ref: str, s: str) -> bool { s.ends_with(r#ref) }
+
+/// The index of each `ref` in `s`. The parts do not overlap.
+pub fn indexes(r#ref: str, s: str) -> Vec<i64> {
+    let out: Vec<i64> = []
+    if r#ref.is_empty() { return out }
+    let from: u64 = 0
+    let index: i64 = 0
+    loop {
+        let at = s.find_from(r#ref, from) catch { std.NotFound => break }
+        index += morphir_sdk.string.length(s[from..at])
+        out.push(index)
+        index += morphir_sdk.string.length(r#ref)
+        from = at + r#ref.len()
+    }
+    out
+}
+
+pub fn indices(r#ref: str, s: str) -> Vec<i64> { morphir_sdk.string.indexes(r#ref, s) }
+
+/// The number for digits with an optional sign, when it is in the range of `Int`.
+pub fn to_int(s: str) -> Option<i64> {
+    let digits = if s.starts_with("+") || s.starts_with("-") { s[1..] } else { s[0..] }
+    if digits.is_empty() { return .None }
+    for i in 0..digits.len() { if !std.text.is_ascii_digit(digits.byte(i)) { return .None } }
+    let number = std.num.parse_i64(if s.starts_with("+") { digits } else { s[0..] }) ?? return .None
+    .Some(number)
+}
+
+pub fn from_int(a: i64) -> str { "$a" }
+
+/// The number for a text such as `-12.5e3`, `.5` or `Infinity`.
+pub fn to_float(s: str) -> Option<f64> {
+    if s != "Infinity" && s != "+Infinity" && s != "-Infinity" {
+        for i in 0..s.len() {
+            let b = s.byte(i)
+            if !std.text.is_ascii_digit(b) && b != '+' && b != '-' && b != '.' && b != 'e' && b != 'E' { return .None }
+        }
+    }
+    let number = std.num.parse_f64(s) ?? return .None
+    .Some(number)
+}
+
+/// The shortest text for the number, with the rules of Morphir: `1`, `0.1`, `1e+21`, `1e-7`.
+pub fn from_float(a: f64) -> str {
+    if std.f64.is_nan(a) { return "NaN" }
+    if a < 0.0 { return "-${morphir_sdk.string.from_float(-a)}" }
+    if std.f64.is_infinite(a) { return "Infinity" }
+    if a == 0.0 { return "0" }
+    let shortest: str = ""
+    shortest.push_f64_shortest(a)
+    // The number is 0.digits * 10^point.
+    let digits: str = ""
+    let point: i64 = 0
+    let in_fraction = false
+    let parts = shortest.split("e")
+    for i in 0..parts[0].len() {
+        let b = parts[0].byte(i)
+        if b == '.' {
+            in_fraction = true
+            continue
+        }
+        if digits.is_empty() && b == '0' {
+            if in_fraction { point -= 1 }
+            continue
+        }
+        if !in_fraction { point += 1 }
+        digits.push(parts[0][i..i + 1])
+    }
+    digits = digits.trim_bytes({ b => b == '0' })
+    if parts.len() > 1 { point += morphir_sdk.maybe.with_default(0, morphir_sdk.string.to_int(parts[1])) }
+    let length = digits.len().to_i64()
+    if point > 21 || point < -5 {
+        let exponent = point - 1
+        let sign = if exponent < 0 { "" } else { "+" }
+        let fraction = if length == 1 { "" } else { ".${digits[1..]}" }
+        return "${digits[..1]}${fraction}e$sign$exponent"
+    }
+    if point <= 0 { return "0.${zeros(-point)}$digits" }
+    if point >= length { return "$digits${zeros(point - length)}" }
+    "${digits[..point.to_u64()]}.${digits[point.to_u64()..]}"
+}
+
+priv fn zeros(n: i64) -> str { morphir_sdk.string.repeat(n, "0") }
+
+pub fn from_char(ch: morphir_sdk.char.Char) -> str { text(ch.scalar()) }
+
+pub fn cons(ch: morphir_sdk.char.Char, s: str) -> str {
+    let out = text(ch.scalar())
+    out.push(s)
+    out
+}
+
+/// The first character and the rest.
+pub fn uncons(s: str) -> Option<(morphir_sdk.char.Char, str)> {
+    for c in s.chars() { return .Some((.Scalar(c), s[bytes(c)..].clone())) }
+    .None
+}
+
+/// The number of bytes of a character in a `str`.
+priv fn bytes(c: std.text.Char) -> u64 { if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 } }
+
+pub fn to_list(s: str) -> Vec<morphir_sdk.char.Char> {
+    let out: Vec<morphir_sdk.char.Char> = []
+    for c in s.chars() { out.push(.Scalar(c)) }
+    out
+}
+
+pub fn from_list(a: Vec<morphir_sdk.char.Char>) -> str {
+    let out: str = ""
+    for c in a { out.push_char(c.scalar()) }
+    out
+}
+
+/// Each character changes to one character, so `ß` does not change.
+pub fn to_upper(s: str) -> str { s.upper() }
+
+/// Each character changes to one character.
+pub fn to_lower(s: str) -> str { s.lower() }
+
+/// `s` in the center of `n` units. The left side gets the larger part.
+pub fn pad(n: i64, ch: morphir_sdk.char.Char, s: str) -> str {
+    let missing = std.num.max(n, 0) - morphir_sdk.string.length(s)
+    if missing <= 0 { return s.clone() }
+    let fill = text(ch.scalar())
+    let half = missing / 2
+    "${morphir_sdk.string.repeat(missing - half, fill)}$s${morphir_sdk.string.repeat(half, fill)}"
+}
+
+pub fn pad_left(n: i64, ch: morphir_sdk.char.Char, s: str) -> str {
+    let missing = std.num.max(n, 0) - morphir_sdk.string.length(s)
+    "${morphir_sdk.string.repeat(missing, text(ch.scalar()))}$s"
+}
+
+pub fn pad_right(n: i64, ch: morphir_sdk.char.Char, s: str) -> str {
+    let missing = std.num.max(n, 0) - morphir_sdk.string.length(s)
+    "$s${morphir_sdk.string.repeat(missing, text(ch.scalar()))}"
+}
+
+pub fn trim(s: str) -> str { morphir_sdk.string.trim_left(morphir_sdk.string.trim_right(s)) }
+
+pub fn trim_left(s: str) -> str {
+    let start: u64 = 0
+    for c in s.chars() {
+        if !is_space(c) { break }
+        start += bytes(c)
+    }
+    s[start..].clone()
+}
+
+pub fn trim_right(s: str) -> str {
+    let end: u64 = 0
+    let at: u64 = 0
+    for c in s.chars() {
+        at += bytes(c)
+        if !is_space(c) { end = at }
+    }
+    s[..end].clone()
+}
+
+/// The white space of Morphir is that of JavaScript: with `U+FEFF` and without `U+0085`.
+priv fn is_space(c: std.text.Char) -> bool { (std.text.is_whitespace(c) && c != 0x85) || c == 0xfeff }
+
+pub fn map(s: str, f: morphir_sdk.char.Char -> morphir_sdk.char.Char) -> str {
+    let out: str = ""
+    for c in morphir_sdk.string.to_list(s) { out.push_char(f(c).scalar()) }
+    out
+}
+
+pub fn filter(s: str, f: morphir_sdk.char.Char -> bool) -> str {
+    let out: str = ""
+    for c in morphir_sdk.string.to_list(s) { if f(c) { out.push_char(c.scalar()) } }
+    out
+}
+
+pub fn foldl<B: std.Clone>(z: B, s: str, f: (morphir_sdk.char.Char, B) -> B) -> B {
+    morphir_sdk.list.foldl(z, morphir_sdk.string.to_list(s), f)
+}
+
+pub fn foldr<B: std.Clone>(z: B, s: str, f: (morphir_sdk.char.Char, B) -> B) -> B {
+    morphir_sdk.list.foldr(z, morphir_sdk.string.to_list(s), f)
+}
+
+pub fn any(s: str, f: morphir_sdk.char.Char -> bool) -> bool { morphir_sdk.list.any(morphir_sdk.string.to_list(s), f) }
+
+pub fn all(s: str, f: morphir_sdk.char.Char -> bool) -> bool { morphir_sdk.list.all(morphir_sdk.string.to_list(s), f) }
+"# }
+        SourceFile { path: "morphir_sdk/tuple.blood", text: r#"/// The Morphir SDK module `Tuple`.
+namespace morphir_sdk.tuple
+
+pub fn pair<A: std.Clone, B: std.Clone>(a: A, b: B) -> (A, B) { (a.clone(), b.clone()) }
+
+pub fn first<A: std.Clone, B>(tuple: (A, B)) -> A { tuple.0.clone() }
+
+pub fn second<A, B: std.Clone>(tuple: (A, B)) -> B { tuple.1.clone() }
+
+pub fn map_first<A, B: std.Clone, X>(tuple: (A, B), f: A -> X) -> (X, B) { (f(tuple.0), tuple.1.clone()) }
+
+pub fn map_second<A: std.Clone, B, Y>(tuple: (A, B), f: B -> Y) -> (A, Y) { (tuple.0.clone(), f(tuple.1)) }
+
+pub fn map_both<A, B, X, Y>(tuple: (A, B), f: A -> X, g: B -> Y) -> (X, Y) { (f(tuple.0), g(tuple.1)) }
 "# }
     ]
 }

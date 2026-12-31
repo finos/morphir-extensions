@@ -1,0 +1,95 @@
+namespace morphir_sdk.list
+
+priv const EMPTY: Vec<i64> = []
+
+priv fn numbers(last: i64) -> Vec<i64> { morphir_sdk.list.range(1, last) }
+
+priv fn even(n: i64) -> bool { n % 2 == 0 }
+
+test "make a list" {
+    assert morphir_sdk.list.singleton(1i64) == [1]
+    assert morphir_sdk.list.repeat(3, "a") == ["a", "a", "a"]
+    assert morphir_sdk.list.repeat(-1, "a").is_empty()
+    assert morphir_sdk.list.range(3, 6) == [3, 4, 5, 6]
+    assert morphir_sdk.list.range(3, 3) == [3]
+    assert morphir_sdk.list.range(6, 3) == EMPTY
+    assert morphir_sdk.list.range(std.i64.MAX, std.i64.MAX) == [std.i64.MAX]
+    assert morphir_sdk.list.cons(1, numbers(2)) == [1, 1, 2]
+}
+
+test "map and fold" {
+    assert morphir_sdk.list.map(numbers(3), { n => "$n" }) == ["1", "2", "3"]
+    assert morphir_sdk.list.map(EMPTY, { n => n + 1 }) == EMPTY
+    assert morphir_sdk.list.indexed_map(["a", "b"].to_vec(), { i, s => "$i$s" }) == ["0a", "1b"]
+    assert morphir_sdk.list.foldl("", numbers(3), { n, out => "$out$n" }) == "123"
+    assert morphir_sdk.list.foldr("", numbers(3), { n, out => "$out$n" }) == "321"
+    assert morphir_sdk.list.concat_map(numbers(3), { n => morphir_sdk.list.repeat(n, n) }) == [1, 2, 2, 3, 3, 3]
+}
+
+test "select items" {
+    assert morphir_sdk.list.filter(numbers(5), even) == [2, 4]
+    assert morphir_sdk.list.filter_map(["3", "hi", "4"].to_vec(), morphir_sdk.string.to_int) == [3, 4]
+    assert morphir_sdk.list.partition(numbers(5), even) == ([2, 4], [1, 3, 5])
+    assert morphir_sdk.list.head(numbers(3)) == .Some(1) && morphir_sdk.list.head(EMPTY) == .None
+    assert morphir_sdk.list.tail(numbers(3)) == .Some([2, 3]) && morphir_sdk.list.tail(EMPTY) == .None
+    assert morphir_sdk.list.tail(numbers(1)) == .Some(EMPTY)
+    assert morphir_sdk.list.take(2, numbers(4)) == [1, 2] && morphir_sdk.list.take(9, numbers(2)) == [1, 2]
+    assert morphir_sdk.list.take(-1, numbers(4)) == EMPTY
+    assert morphir_sdk.list.drop(2, numbers(4)) == [3, 4] && morphir_sdk.list.drop(9, numbers(2)) == EMPTY
+    assert morphir_sdk.list.drop(-1, numbers(2)) == [1, 2]
+}
+
+test "questions about a list" {
+    assert morphir_sdk.list.length(numbers(3)) == 3 && morphir_sdk.list.length(EMPTY) == 0
+    assert morphir_sdk.list.is_empty(EMPTY) && !morphir_sdk.list.is_empty(numbers(1))
+    assert morphir_sdk.list.member(4, numbers(4)) && !morphir_sdk.list.member(9, numbers(4))
+    assert morphir_sdk.list.all(numbers(2), { n => n > 0 }) && !morphir_sdk.list.all(numbers(2), even)
+    assert morphir_sdk.list.any(numbers(2), even) && !morphir_sdk.list.any(EMPTY, even)
+    assert morphir_sdk.list.all(EMPTY, even)
+    assert morphir_sdk.list.maximum([1i64, 4, 2].to_vec()) == .Some(4) && morphir_sdk.list.maximum(EMPTY) == .None
+    assert morphir_sdk.list.minimum([3i64, 2, 1, 5].to_vec()) == .Some(1) && morphir_sdk.list.minimum(EMPTY) == .None
+}
+
+test "sum and product" {
+    assert morphir_sdk.list.sum(numbers(4)) == 10 && morphir_sdk.list.sum(EMPTY) == 0
+    assert morphir_sdk.list.product(numbers(4)) == 24 && morphir_sdk.list.product(EMPTY) == 1
+    let parts: Vec<f64> = [0.5, 0.25]
+    assert morphir_sdk.list.sum(parts) == 0.75 && morphir_sdk.list.product(parts) == 0.125
+}
+
+test "combine lists" {
+    assert morphir_sdk.list.reverse(numbers(4)) == [4, 3, 2, 1]
+    assert morphir_sdk.list.append(numbers(2), numbers(3)) == [1, 2, 1, 2, 3]
+    let lists: Vec<Vec<i64>> = [[1, 2], [], [3]]
+    assert morphir_sdk.list.concat(lists) == [1, 2, 3]
+    assert morphir_sdk.list.intersperse("on", ["turtles", "turtles", "turtles"]) == ["turtles", "on", "turtles", "on", "turtles"]
+    assert morphir_sdk.list.intersperse(0, EMPTY) == EMPTY
+    let pairs: Vec<(i64, bool)> = [(0, true), (17, false)]
+    assert morphir_sdk.list.unzip(pairs) == ([0, 17], [true, false])
+}
+
+test "lists with a different length" {
+    let two = numbers(2)
+    let three = numbers(3)
+    assert morphir_sdk.list.map_2(three, two, { a, b => a + b }) == [2, 4]
+    assert morphir_sdk.list.map_2(two, three, { a, b => a * b }) == [1, 4]
+    assert morphir_sdk.list.map_3(three, two, three, { a, b, c => a + b + c }) == [3, 6]
+    assert morphir_sdk.list.map_4(three, three, three, two, { a, b, c, d => a + b + c + d }) == [4, 8]
+    assert morphir_sdk.list.map_5(two, three, three, three, three, { a, b, c, d, e => a + b + c + d + e }) == [5, 10]
+    assert morphir_sdk.list.map_5(two, three, three, three, EMPTY, { a, b, c, d, e => a + b + c + d + e }) == EMPTY
+}
+
+test "sort lists" {
+    assert morphir_sdk.list.sort([3i64, 1, 5].to_vec()) == [1, 3, 5]
+    let words: Vec<str> = ["mouse", "cat", "dog"]
+    assert morphir_sdk.list.sort_by(words, { w => w.len() }) == ["cat", "dog", "mouse"]
+    assert morphir_sdk.list.sort_with(numbers(4), { a, b => morphir_sdk.basics.compare(b, a) }) == [4, 3, 2, 1]
+    assert morphir_sdk.list.sort_with(words, { _, _ => .EQ }) == words
+}
+
+test "join lists" {
+    let a: Vec<(i64, str)> = [(1, "a"), (2, "b")]
+    let b: Vec<(i64, str)> = [(3, "C"), (2, "B"), (2, "BB")]
+    assert morphir_sdk.list.inner_join(b, a, { x, y => x.0 == y.0 }) == [((2, "b"), (2, "B")), ((2, "b"), (2, "BB"))]
+    assert morphir_sdk.list.left_join(b, a, { x, y => x.0 == y.0 }) == [((1, "a"), .None), ((2, "b"), .Some((2, "B"))), ((2, "b"), .Some((2, "BB")))]
+}

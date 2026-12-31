@@ -478,6 +478,43 @@
                             "nothing": {
                               "Unit": {}
                             },
+                            "comparison": {
+                              "Reference": {
+                                "fqname": "morphir/SDK:basics#order"
+                              }
+                            },
+                            "impossible": {
+                              "Reference": {
+                                "fqname": "morphir/SDK:maybe#maybe",
+                                "args": [
+                                  {
+                                    "Reference": {
+                                      "fqname": "morphir/SDK:basics#never"
+                                    }
+                                  }
+                                ]
+                              }
+                            },
+                            "small": {
+                              "Reference": {
+                                "fqname": "morphir/SDK:int#int-8"
+                              }
+                            },
+                            "medium": {
+                              "Reference": {
+                                "fqname": "morphir/SDK:int#int-16"
+                              }
+                            },
+                            "large": {
+                              "Reference": {
+                                "fqname": "morphir/SDK:int#int-32"
+                              }
+                            },
+                            "full": {
+                              "Reference": {
+                                "fqname": "morphir/SDK:int#int-64"
+                              }
+                            },
                             "triple": {
                               "Tuple": {
                                 "elements": [

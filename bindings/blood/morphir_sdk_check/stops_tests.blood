@@ -1,0 +1,37 @@
+/// The operations that stop the program, because Morphir has no correct result or Blood cannot have
+/// it.
+namespace morphir_sdk_check
+
+test "an Int outside 64 bits" {
+    provide { std.os.Libc, std.test.TrapChild } {
+        let numbers: Vec<i64> = [std.i64.MAX, 1]
+        std.test.expect_trap_kind(.IntegerOverflow) { => let _ = morphir_sdk.list.sum(numbers) }
+        std.test.expect_trap_kind(.IntegerOverflow) { => let _ = morphir_sdk.basics.multiply(std.i64.MAX, 2) }
+        std.test.expect_trap_kind(.IntegerOverflow) { => let _ = morphir_sdk.basics.power(10i64, 19) }
+        std.test.expect_trap_kind(.IntegerOverflow) { => let _ = morphir_sdk.basics.abs(std.i64.MIN) }
+        std.test.expect_trap_kind(.IntegerOverflow) { => let _ = morphir_sdk.basics.integer_divide(std.i64.MIN, -1) }
+    }
+}
+
+test "a Float that is not an Int" {
+    let zero: f64 = 0.0
+    provide { std.os.Libc, std.test.TrapChild } {
+        std.test.expect_trap_kind(.AssertionFailed) { => let _ = morphir_sdk.basics.round(9223372036854775808.0) }
+        std.test.expect_trap_kind(.AssertionFailed) { => let _ = morphir_sdk.basics.floor(-1.0 / zero) }
+        std.test.expect_trap_kind(.AssertionFailed) { => let _ = morphir_sdk.basics.truncate(zero / zero) }
+    }
+}
+
+test "no Int result" {
+    provide { std.os.Libc, std.test.TrapChild } {
+        std.test.expect_trap_kind(.AssertionFailed) { => let _ = morphir_sdk.basics.mod_by(0, 7) }
+        std.test.expect_trap_kind(.AssertionFailed) { => let _ = morphir_sdk.basics.remainder_by(0, 7) }
+        std.test.expect_trap_kind(.AssertionFailed) { => let _ = morphir_sdk.basics.power(2i64, -1) }
+    }
+}
+
+test "no case is left" {
+    provide { std.os.Libc, std.test.TrapChild } {
+        std.test.expect_trap_kind(.AssertionFailed) { => let _: i64 = morphir_sdk.basics.stop("no case is left") }
+    }
+}

@@ -1,0 +1,9 @@
+/// Tests of `morphir_sdk` that need a second process: a function that stops the program also stops
+/// the test. `morphir_sdk` is a part of each output, so it must not have a capability.
+Package {
+    name: "morphir_sdk_check"
+    src: "."
+    caps: []
+    ffi: Ffi {}
+    deps: [Dep { name: "morphir_sdk" }]
+}
