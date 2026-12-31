@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>add-blood-document-trees: design</title>
+<meta name="color-scheme" content="light dark">
+<style>
+:root { color-scheme: light dark; --bg: #fafafa; --fg: #18212f; --muted: #526071;
+  --line: #cbd5e1; --panel: #eef2f6; --link: #075caa; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #111827; --fg: #e5e7eb; --muted: #b0bdce;
+    --line: #475569; --panel: #1e293b; --link: #8cc8ff; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg);
+  font: 1rem/1.6 system-ui, sans-serif; }
+main { max-width: 70rem; margin: auto; padding: clamp(1rem, 4vw, 3rem); }
+h1, h2, h3 { line-height: 1.25; overflow-wrap: anywhere; }
+h2 { margin-top: 2rem; border-bottom: 1px solid var(--line); padding-bottom: .4rem; }
+a { color: var(--link); }
+a:focus-visible { outline: 3px solid var(--link); outline-offset: 3px; }
+.meta { color: var(--muted); }
+.toc, pre, details { background: var(--panel); border: 1px solid var(--line);
+  border-radius: .4rem; padding: 1rem; }
+code { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+pre { overflow-x: auto; } pre code { overflow-wrap: normal; }
+table { border-collapse: collapse; width: 100%; }
+th, td { border: 1px solid var(--line); padding: .6rem; text-align: left;
+  overflow-wrap: anywhere; }
+svg { max-width: 100%; height: auto; }
+@media print { main { max-width: none; padding: 0; } pre, tr { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<main>
+<h1>add-blood-document-trees: design</h1>
+<p class="meta">OpenSpec change | 2026-12-31 | TREE-1 to TREE-9 approved by Damian</p>
+
+<nav class="toc" aria-label="Contents">
+<ul>
+<li><a href="#context">Context</a></li>
+<li><a href="#goals">Goals and non-goals</a></li>
+<li><a href="#decisions">Decisions</a></li>
+<li><a href="#risks">Risks and trade-offs</a></li>
+<li><a href="#migration">Migration plan</a></li>
+</ul>
+</nav>
+
+<h2 id="context">Context</h2>
+<p>See <a href="proposal.md">proposal.md</a> for the reason. This page follows one model: the package
+<code>acme/orders</code> has the module <code>domain</code> with the type <code>order</code> and the function
+<code>total-in-USD</code>, and it depends on <code>morphir/SDK</code>. As a tree it is:</p>
+<pre><code class="language-text">manifest.json
+pkg/acme/orders/domain/module.json
+pkg/acme/orders/domain/order.type.json
+pkg/acme/orders/domain/total-in-_usd.value.json
+deps/morphir/_sdk/@/basics/module.json
+deps/morphir/_sdk/@/basics/int.type.json</code></pre>
+<p>The three kinds of files are small:</p>
+<pre><code class="language-json">{ "formatVersion": 4, "distribution": "Library", "package": "acme/orders", "pathBudget": 4000,
+  "dependencies": ["morphir/SDK"] }
+
+{ "formatVersion": 4, "path": "domain", "types": ["order"], "values": ["total-in-USD"] }
+
+{ "formatVersion": 4, "name": "order", "def": { "Public": { "TypeAliasDefinition": { … } } } }</code></pre>
+<p>A version 3 tree has the same paths. Each file declares <code>"3.1.0"</code>, and <code>def</code> holds the
+classic JSON of the type or value. The rules are in the
+<code>document-tree-files.md</code> pages for versions 3 and 4 in finos/morphir. This design was checked
+against revision <code>1364e658c</code>.</p>
+<p>The library already has readers and writers for each version 4 type and value entry. The classic code reads and
+writes entries only as a part of a list.</p>
+
+<h2 id="goals">Goals and non-goals</h2>
+<p><strong>Goals:</strong> each rule of the two pages for JSON trees; one implementation of the layout for both
+versions; one reader for a directory, memory and later sources; access to files that is visible in the types.</p>
+<p><strong>Non-goals:</strong> YAML and Ion trees; the draft trees with short names; a public function that reads one module of a
+large tree, which TREE-1 prepares; a guard against a program that changes the files during a read; text with line breaks and indentation, which is a subject for the CLI and applies to single files too.</p>
+
+<h2 id="decisions">Decisions</h2>
+<p><strong>Decided by agents and approved by Damian on 2026-12-31:</strong> TREE-1 to TREE-9.</p>
+
+<h3 id="tree-1">TREE-1. A reader states what it needs, a writer needs nothing</h3>
+<p>The other implementations already looked for the correct border between the model and the disk:</p>
+<table>
+<thead><tr><th>Implementation</th><th>Border</th><th>What it shows</th></tr></thead>
+<tbody>
+<tr><td>morphir-dotnet</td><td>The model code makes no calls to the file system. It reads a <code>VFileTree</code> or an
+<code>IFileProvider</code>, and the CLI has the disk code. A test checks that only one layer knows about files</td>
+<td>A border like an interface permits a directory, an archive or memory. Reading of single modules came later, as a second reader with a
+set of functions (<code>SnapshotSource</code>)</td></tr>
+<tr><td>morphir-moonbit</td><td><code>read_tree</code> takes a map of all texts. The host has <code>BoundedDirectory</code> for the disk</td>
+<td>The function is simple, but the host reads single modules with its own code for the same layout</td></tr>
+<tr><td>morphir-rust</td><td>A map of all texts</td><td>As MoonBit</td></tr>
+<tr><td>morphir-scala</td><td>No trees</td><td></td></tr>
+</tbody>
+</table>
+<p>Blood can put this border in the type of a function. The library declares a service with only the operations that a reader
+needs:</p>
+<pre><code class="language-blood">/// Where a reader gets the documents of one tree. It has no operation that changes something.
+pub service TreeSource {
+    fn paths() -&gt; Vec&lt;str&gt; fails { SourceError };
+    fn read(path: str) -&gt; Vec&lt;u8&gt; fails { SourceError };
+}
+
+pub fn read_tree(options: ReadOptions) -&gt; TreeResult
+    needs { TreeSource } fails { TreeRefusal, SourceError }
+
+/// For files that are in memory already. No `needs`.
+pub fn read_tree_files(files: Vec&lt;TreeFile&gt;, options: ReadOptions) -&gt; TreeResult fails { TreeRefusal }
+
+pub fn write_tree(file: File, options: TreeOptions) -&gt; Vec&lt;TreeFile&gt; fails { Refusal }</code></pre>
+<p>The signature of <code>read_tree</code> says that it gets documents and can do nothing else. In a prototype, a
+reader with a call to <code>std.sys.Fs.remove_tree</code> did not compile. The .NET project needs a test for this rule, and in Blood the
+compiler has it. <code>needs { std.sys.Fs }</code> would be too wide: that service has about 50 operations, and some of them delete files.</p>
+<p><code>read_tree_files</code> gives the service from memory and calls the same reader, so there is one reader for all sources. The
+reader opens one document at a time. In the prototype, a program read the 823 files of LCR (34 MB) with less than 7 MB
+of memory, without making a model.</p>
+<p>The writer is different on purpose. It returns the complete tree as a value. Thus a refusal cannot leave half a tree
+behind, and the function needs no permission. .NET does the same. The cost is that the texts of a tree are in memory one time.</p>
+<p>A path is relative to the root, has <code>/</code> between its parts, and has its extension:
+<code>pkg/acme/orders/domain/order.type.json</code>. With the extension, the library can see a
+<code>manifest.yaml</code> beside a <code>manifest.json</code>. The result has the path budget of the manifest, because the model has no
+place for it. The nesting limit applies to each file.</p>
+<p>Alternatives: only the map of texts, as in the first version of this plan. It is simpler, but a later function for one module of a large
+tree would need a second way in, as in .NET and MoonBit. A service for the writer too: a problem in the last module would then come after the
+first files are written.</p>
+
+<h3 id="tree-2">TREE-2. One layout, two families</h3>
+<p>A new namespace <code>morphir_ir.tree</code> has the paths, the file names, the order of the checks and the list of files that
+are not used. It is the same for both versions. Only the content of <code>def</code> and <code>spec</code> and the members of the
+manifest differ, so the classic and version 4 code each supply functions for one entry. The classic functions come from the current
+code for lists, which then calls them. No rule exists two times.</p>
+<table>
+<thead><tr><th>Distribution</th><th>Under <code>pkg/</code></th><th>Under <code>deps/</code></th></tr></thead>
+<tbody>
+<tr><td>Library</td><td><code>def</code></td><td><code>spec</code></td></tr>
+<tr><td>Specs</td><td><code>spec</code></td><td><code>spec</code></td></tr>
+<tr><td>Application (version 4)</td><td><code>def</code></td><td><code>def</code></td></tr>
+</tbody>
+</table>
+<p>The writer always makes one file for each type and value. The reader also accepts definitions in the module file, which the
+specification permits.</p>
+
+<h3 id="tree-3">TREE-3. A classic tree is always version 3.1</h3>
+<p>Version 3.1 introduced trees. Thus the version can change on the way, but a Library comes back as it was:</p>
+<table>
+<thead><tr><th>One file</th><th>Tree</th><th>One file again</th></tr></thead>
+<tbody>
+<tr><td><code>3</code>, Library</td><td><code>"3.1.0"</code></td><td><code>3</code></td></tr>
+<tr><td><code>"3.1.0"</code>, Library</td><td><code>"3.1.0"</code></td><td><code>3</code></td></tr>
+<tr><td><code>"3.1.0"</code>, Specs</td><td><code>"3.1.0"</code></td><td><code>"3.1.0"</code></td></tr>
+<tr><td><code>4</code></td><td><code>4</code></td><td><code>4</code></td></tr>
+<tr><td><code>1</code>, <code>2</code></td><td>Refused: <code>unsupported_format_version_major</code></td><td></td></tr>
+</tbody>
+</table>
+<p>The specification says that a Library tree reads back as version 3, because a Library needs nothing newer. For versions 1 and
+2 the program first calls <code>convert_to</code> for version 3. A silent conversion would break the rule that the library changes a version only
+when the caller asks.</p>
+<p>The new code <code>version_mismatch</code> is for a manifest with another 3.x version and for a file that differs from the
+manifest.</p>
+
+<h3 id="tree-4">TREE-4. The manifest can say more than one file</h3>
+<p>A version 4 manifest can have members that a single file does not have:</p>
+<pre><code class="language-json">{ "formatVersion": 4, "distribution": "Library", "package": "acme/orders", "pathBudget": 4000,
+  "version": "1.2.0", "created": "2026-01-15T12:00:00Z", "layout": "VfsMode" }</code></pre>
+<ul>
+<li><code>version</code> goes into <code>package_version</code>, which the model already has, and a tree writes it. A single
+file has no member for it, so the writer refuses with <code>unsupported_package_version</code>, as it does today. The program must
+remove the version first, and can then tell the user.</li>
+<li><code>created</code>, and a <code>layout</code> other than <code>VfsMode</code>, give a warning with the new code
+<code>manifest_member_dropped</code>.</li>
+<li><code>$meta</code> is ignored in each file without a warning, as the specification requires.</li>
+</ul>
+<p>The Rust reference implementation ignores <code>version</code>, <code>created</code> and <code>layout</code> after a check of
+their types. The .NET CLI drops <code>version</code> and <code>created</code> with a notice for each.</p>
+<p>Alternative: drop <code>version</code> with a warning, as .NET does. A tree that a program only reads and writes then loses its version. The cost of our choice is one more step for a program
+that converts such a tree to one file.</p>
+
+<h3 id="tree-5">TREE-5. Each file of the model must be listed</h3>
+<p>A function was removed from <code>module.json</code>, but its file is still there. Is the function a part of the model? The
+specification does not answer this question. The Rust reference implementation and the .NET CLI both refuse such a tree, and the
+library does the same, at the file.</p>
+<table>
+<thead><tr><th>File</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td><code>pkg/acme/orders/domain/old.value.json</code>, not listed</td><td>Refused: <code>invalid_distribution_shape</code></td></tr>
+<tr><td><code>pkg/acme/orders/domain/order.type.yaml</code> in a JSON tree</td><td>Refused: <code>invalid_distribution_shape</code></td></tr>
+<tr><td><code>manifest.yaml</code>, with or without <code>manifest.json</code></td><td>Refused: <code>invalid_distribution_shape</code>. The message says that
+the library reads JSON trees</td></tr>
+<tr><td><code>deps/…</code> of a package that the manifest does not list</td><td>Refused: <code>invalid_distribution_shape</code></td></tr>
+<tr><td><code>pkg/acme/orders/README.md</code></td><td>Ignored: another extension</td></tr>
+<tr><td><code>morphir.json</code> at the root</td><td>Ignored: not in <code>pkg/</code> or <code>deps/</code></td></tr>
+<tr><td><code>pkg/acme/orders/package.json</code></td><td>Ignored, with the new warning <code>tree_file_ignored</code>: a package description, not a part of the IR</td></tr>
+</tbody>
+</table>
+<p>The .NET CLI 0.5.0-alpha.7 accepted the last three and refused the others in a test, except that a tree with only
+<code>manifest.yaml</code> is a YAML tree for it. Its codes are different, because it names them itself
+(<code>tree.ambiguous_profile</code>).</p>
+<p>For <code>package.json</code> the implementations differ. The specification describes this file as optional and not a part of the
+IR, and the .NET CLI ignores it with a notice. The source of the Rust implementation has no exception for it, so it refuses the tree.
+We follow the specification.</p>
+<p>Alternative: ignore each file that is not listed. A file that someone forgot to list then disappears from the model without a
+message.</p>
+<p>The library makes the checks in the order of the reference: the manifest, the own package, the dependencies, then the
+files that remain. A name that is in a module two times gives <code>duplicate_name</code>. A member <code>metadata</code> in a module gives
+<code>unknown_member</code>: one example in the specification shows it, but the schema does not have it, and the .NET CLI
+refuses it too.</p>
+
+<h3 id="tree-6">TREE-6. Long names get a hash</h3>
+<p>With a budget of 64, this path is too long:</p>
+<pre><code class="language-text">pkg/my-org/my-project/domain/customer-relationship-management-record.type.json
+pkg/my-org/my-project/domain/customer-relati__44a101f8.type.json</code></pre>
+<p>The second path is the result: the start of the name that fits, <code>__</code>, and the first 8 digits of the SHA-256 of
+the full name. The module file records it in <code>fileNames</code>. The hash comes from <code>std.crypto</code> of the Blood
+standard library. A small program gave <code>44a101f8</code> for this name natively and in WebAssembly, where the module had no
+imports.</p>
+<p>On read, the library calculates the short name again and refuses an entry that is not correct. Thus a tree cannot send a
+name such as <code>../../x</code> to a program. A name made only of parts that the escape rules produce also cannot leave the directory on
+write.</p>
+<p>A tree with a path longer than the budget of its manifest is refused, as in .NET and MoonBit.</p>
+<p>The default budget is 4000, the default of the specification, so names are short only when the program asks for it.
+The portable value for Windows is 200. The longest path of LCR has about 120 characters.</p>
+
+<h3 id="tree-7">TREE-7. The kit is not sufficient evidence for JSON trees</h3>
+<p>The pinned kit has 94 checks for trees and their files that the adapter skips today. Only 20 of them use JSON; the others need
+YAML. We claim the <code>tree</code> layout and expect 708 passes instead of 688, but these 20 checks do not cover dependencies, private
+modules, Specs trees or short names. Thus we add:</p>
+<ul>
+<li>The YAML tree cases of the kit, written again as JSON fixtures, with the case number in the fixture README.</li>
+<li>The <code>acme-orders</code> trees of finos/morphir for versions 3.1 and 4 (Apache 2.0, 9 files each), with their
+single-file form.</li>
+<li>A test for each refusal in the specification of this change.</li>
+<li>A comparison with the .NET CLI, which is an independent implementation, for all samples and LCR, in both directions.
+We run it by hand and record it in the pull request. CI does not get a dependency on the .NET CLI.</li>
+</ul>
+<p>When YAML comes, the remaining checks of the kit become active, and the rewritten cases can go.</p>
+
+<h3 id="tree-8">TREE-8. The directory is a separate package</h3>
+<p>A new small package <code>morphir_ir_fs</code> connects the service to a real directory:</p>
+<pre><code class="language-blood">pub layer Directory(move root: str): morphir_ir.TreeSource needs { std.sys.Fs }
+
+pub fn write_directory(root: str, files: Vec&lt;TreeFile&gt;) needs { std.sys.Fs } fails { WriteError }
+
+// In a program:
+let tree = provide { morphir_ir_fs.Directory(root) } { morphir_ir.read_tree(ReadOptions {})? }</code></pre>
+<p><code>morphir_ir</code> keeps <code>caps: []</code>, thus Blood refuses a package that gives itself a file system there. The
+extension does not use the new package, and its module keeps the same imports. A prototype of this structure compiled, its tests ran on the
+file system in memory of Blood (<code>std.sys.MemFs</code>), and its WebAssembly module with the reader from memory had no
+imports.</p>
+<p>Two rules come from the other implementations:</p>
+<ul>
+<li>The writer accepts only a directory that does not exist or is empty. It writes to a new directory beside it and then renames it, as .NET
+does. When a write fails, the target has no part of a tree. A program that wants to replace a tree must say so, and the plan for
+the CLI decides how.</li>
+<li>The reader refuses a symbolic link under <code>pkg/</code> or <code>deps/</code>. A tree from another person then cannot bring in files from
+outside its directory. The prototype showed that this needs a check of our own: the list of files does not follow a link, but the read
+of the link does.</li>
+</ul>
+<p>Alternative: put the layer into <code>morphir_ir</code>. This also compiles. But then the library contains code that reads files, and its
+promise to have none is a matter of interpretation.</p>
+<p>Alternative: leave the directory to the CLI. The comparison in TREE-7 needs it now, and each other program would write it
+again.</p>
+
+<h3 id="tree-9">TREE-9. One read reports the problems of all files</h3>
+<p>People edit and merge trees by hand. After a merge, three files can be wrong. With one problem for each run, the user runs
+<code>validate</code> three times.</p>
+<pre><code class="language-blood">pub struct TreeRefusal { pub problems: Vec&lt;Refusal&gt; }   // never empty</code></pre>
+<p>Each file gives at most its first problem, as a single file does. The first problem in the list is the one that the reference
+order gives, so the kit sees the same answer. A problem in the manifest ends the read. A problem in a module file hides the files of
+that module from the check in TREE-5, because the list of names is not known.</p>
+<p>.NET reports all problems that it finds. The Rust and MoonBit readers stop at the first one. The cost is a reader that must go on after
+a problem, and tests for that.</p>
+
+<h2 id="risks">Risks and trade-offs</h2>
+<table>
+<thead><tr><th>Risk</th><th>Mitigation</th></tr></thead>
+<tbody>
+<tr><td>A program writes a tree into a directory that has an old tree. Old files remain, and the reader then refuses the tree</td>
+<td><code>write_directory</code> refuses a directory with files. The documentation of <code>write_tree</code> says that the
+result is the complete tree</td></tr>
+<tr><td>Modules in one file are not in sorted order, so they come back in another order, and <code>==</code> of the two files is false</td>
+<td>The specification requires the sorted order, and order has no meaning in the IR. The documentation and a test show it. Types, values and
+dependencies keep their order</td></tr>
+<tr><td>The specification of trees changes, for example with a version in <code>deps/…/@1.0.0/</code></td>
+<td>The library refuses such a directory today, as the specification requires. The kit revision is pinned</td></tr>
+<tr><td>Services and layers are a larger part of the language, and Blood changes before 1.0</td>
+<td>The service has two operations and the version of Blood is pinned. The function for memory hides the service from programs that do not need it</td></tr>
+<tr><td>A change to the classic reader breaks single files</td>
+<td>All current tests, the kit and LCR run on the changed code before the tree code uses it</td></tr>
+</tbody>
+</table>
+
+<h2 id="migration">Migration plan</h2>
+<p>The change adds functions, and the current functions keep their behavior. A program that matches on each
+<code>Code</code> must add the three new codes; the extension and the adapter do not do this. The library has no release, so there is no
+version to change. To go back, use an earlier commit.</p>
+
+</main>
+</body>
+</html>
