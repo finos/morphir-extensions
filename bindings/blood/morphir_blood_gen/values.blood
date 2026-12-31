@@ -4,7 +4,7 @@
 /// Without it a number, an empty list and `None` must have their type in the code.
 namespace morphir_blood_gen
 
-/// Blood 0.0.27 refuses an expression with more than 128 levels. It also refuses 512 steps, where a
+/// Blood 0.0.28 refuses an expression with more than 128 levels. It also refuses 512 steps, where a
 /// level has up to 5 steps, and a `let`, an `else if` or an operand of `&&` has one.
 priv const MAX_DEPTH: u64 = 90
 priv const MAX_STEPS_IN_DEPTH: u64 = 480

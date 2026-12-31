@@ -157,7 +157,7 @@ defects.</p>
 
 <h3 id="out-1">OUT-1. The output contains the SDK package</h3>
 <pre><code>out/
-  workspace.blood        # the members and Blood 0.0.27
+  workspace.blood        # the members and Blood 0.0.28
   acme_orders/
     package.blood
     pricing.blood
@@ -247,12 +247,12 @@ type for which no value can exist, a type that uses itself with larger and large
 arguments, and an alias that contains itself.</li>
 <li>One type can have 100,000 parts and 250 levels after its aliases are replaced. Aliases can
 make a small file very large, and the module must not stop because of a model. The Blood type
-can have 32 levels, the limit of Blood 0.0.27.</li>
+can have 32 levels, the limit of Blood 0.0.28.</li>
 <li>Not checked: <code>blood check</code> also refuses a chain of more than 64 custom types in
 which each one contains the next. The README will state it (task 6.3).</li>
 </ul>
 
-<p>Task group 5 added these rules. They were decided by agents and wait for the approval of Damian:</p>
+<p>Task group 5 added these rules. They were decided by agents and approved by Damian on 2026-12-31:</p>
 <ul>
 <li>Each generated type also derives <code>Ord</code>, and each type parameter needs
 <code>std.Ord</code>. Morphir can group items by each type, for example
@@ -311,7 +311,7 @@ a direct SDK call, for example <code>sum_of(items, { a =&gt; a.amount })</code><
 and refused a closure that came before its list. A function in a record, a list or a result
 that the rules do not cover is refused. A data type for each function value could support
 them, but the code would be hard to read, and the LCR example does not need it.</p>
-<p>Task group 5 added these rules. They were decided by agents and wait for the approval of Damian:</p>
+<p>Task group 5 added these rules. They were decided by agents and approved by Damian on 2026-12-31:</p>
 <ul>
 <li><strong>Closures.</strong> A lambda keeps the names of its parameters. A function with too few
 arguments becomes a closure with the names <code>arg_</code>, <code>arg_2_</code>:
@@ -335,7 +335,7 @@ in Blood. The generator writes it where it is used, and an aggregator is the lis
 <code>morphir_sdk.aggregate</code> that Morphir does not have. An aggregation that comes from a name is
 refused.</li>
 <li><strong>Refused.</strong> Three forms have the code <code>unsupported_value</code> or
-<code>unsupported_type</code>, because Blood 0.0.27 has no form for them: a function in data; a
+<code>unsupported_type</code>, because Blood 0.0.28 has no form for them: a function in data; a
 function argument that itself has a function as its parameter; and one function parameter that two
 function arguments of the same call use, for example <code>compose g g</code> in a function with the
 parameter <code>g</code>.</li>
@@ -367,7 +367,7 @@ a match with a list pattern.</li>
 <h3 id="lim-1">LIM-1. Limits for one expression</h3>
 <p>Task group 4 added these rules. They were decided by agents and approved by Damian on 2026-12-31:</p>
 <ul>
-<li>Blood 0.0.27 reads at most 128 levels in one expression, and has a second limit for long chains
+<li>Blood 0.0.28 reads at most 128 levels in one expression, and has a second limit for long chains
 of <code>let</code>, <code>else if</code> and operators in many levels. The generator refuses such a
 definition with <code>unsupported_value</code> and the text "divide the definition". It permits 90
 levels.</li>
@@ -417,7 +417,7 @@ the SDK. The generator writes them directly.</li>
 at that line gives the reason.</li>
 </ul>
 
-<p>Task group 5 added these rules. They were decided by agents and wait for the approval of Damian:</p>
+<p>Task group 5 added these rules. They were decided by agents and approved by Damian on 2026-12-31:</p>
 <ul>
 <li><code>Dict</code> is a list of entries that is sorted by key, and <code>Set</code> uses it. The
 approved specification needs sorted keys, as in <code>elm/core</code>. The implementation of
@@ -467,11 +467,12 @@ levels.</p>
 use it.</p>
 <p>Only the guest depends on
 <a href="https://github.com/Eleven19/extism-blood-pdk">extism-blood-pdk</a>, by the full commit of
-v0.3.0 (<code>a4618ee4c2717a42198a6e9523bd2ce9dbde8438</code>). The rule "never a git or path
+v0.3.1 (<code>6b8069ab056bf9a207cfe732d3a1d3462e0036e5</code>). The rule "never a git or path
 dependency on another repository" is written for the Morphir crates on crates.io. Blood has a
 registry only for its own packages, so a Git dependency is the only way. AGENTS.md gets this
 exception for Blood, with the condition of a full commit.</p>
-<p>The workspace stays at Blood 0.0.27. The kit v0.3.0 was made for it.</p>
+<p>The workspace uses Blood 0.0.28, and the kit v0.3.1 was made for it. On 2026-12-31 Damian decided
+that this repository always moves to the latest Blood release.</p>
 
 <h3 id="test-1">TEST-1. How we know that the code is right</h3>
 <table>

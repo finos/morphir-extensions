@@ -112,7 +112,7 @@ fn Generator.type_text(mut g: Generator, tpe: morphir_ir.v4.Type, scope: Scope) 
     text
 }
 
-/// Refuses a type with more levels than Blood 0.0.27 accepts.
+/// Refuses a type with more levels than Blood 0.0.28 accepts.
 fn check_nesting(text: str) fails { Unsupported } {
     let level: u64 = 0
     for i in 0..text.len() {

@@ -124,7 +124,7 @@ comes from a name.
 #### Scenario: One function in two arguments
 - **WHEN** a function with the parameter `g : Int -> Int` calls `compose g g 1`
 - **THEN** the result has the code `unsupported_value` with the names of the function and
-  of `g`, because Blood 0.0.27 lends a function to one argument at a time
+  of `g`, because Blood 0.0.28 lends a function to one argument at a time
 
 ### Requirement: SDK coverage
 `morphir_sdk` SHALL have the types and functions of the SDK modules Basics, Char, String,
