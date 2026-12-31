@@ -44,6 +44,45 @@ pub fn definitions_4(levels: u64) -> str {
     version_4(nested((levels - 13) / 4, before, unit, "}},\"in\":${unit}}}"))
 }
 
+const NAME: str = "customer-relationship-management-record"
+
+/// A tree with one value. The path of the value is too long for the budget of 64, so the file has a
+/// short name, and the module can get only it.
+priv fn tree(version: str, entry: str) -> Vec<morphir_ir.TreeFile> {
+    let dir = "pkg/p/relationship-managers"
+    let start = "{\"formatVersion\":$version,"
+    [
+        morphir_ir.TreeFile { path: "manifest.json", text: "${start}\"distribution\":\"Library\",\"package\":\"p\",\"pathBudget\":64}" },
+        morphir_ir.TreeFile { path: "$dir/module.json", text: "${start}\"path\":\"relationship-managers\",\"types\":[],\"values\":[\"$NAME\"],\"fileNames\":{\"$NAME\":\"customer-relati__44a101f8\"}}" },
+        morphir_ir.TreeFile { path: "$dir/customer-relati__44a101f8.value.json", text: "${start}\"name\":\"$NAME\",\"def\":${entry}}" },
+    ]
+}
+
+/// The file of a value with version 3 calls in calls: one level for each node, and 7 other levels.
+pub fn tree_calls(levels: u64) -> Vec<morphir_ir.TreeFile> {
+    let unit = "[\"Unit\",${UNIT}]"
+    let body = nested(levels - 7, "[\"Apply\",${UNIT},", unit, ",${unit}]")
+    tree("\"3.1.0\"", "{\"access\":\"Public\",\"value\":{\"doc\":\"\",\"value\":{\"inputTypes\":[],\"outputType\":${UNIT},\"body\":${body}}}}")
+}
+
+/// The file of a value with version 4 definitions in definitions: four levels for each node, and 6
+/// other levels.
+pub fn tree_definitions_4(levels: u64) -> Vec<morphir_ir.TreeFile> {
+    let unit = "{\"Unit\":{}}"
+    let before = "{\"LetDefinition\":{\"name\":\"x\",\"definition\":{\"ExpressionBody\":{\"inputTypes\":{},\"outputType\":${unit},\"body\":"
+    let body = nested((levels - 6) / 4, before, unit, "}},\"in\":${unit}}}")
+    tree("4", "{\"Public\":{\"ExpressionBody\":{\"inputTypes\":{},\"outputType\":${unit},\"body\":${body}}}}")
+}
+
+/// Reads the tree and writes it again. Gives `ok`, or what is wrong.
+pub fn tree_outcome(files: Vec<morphir_ir.TreeFile>) -> str {
+    let read = morphir_ir.read_tree_files(files, morphir_ir.ReadOptions {}) catch {
+        morphir_ir.TreeRefusal { problems } => { return problems[0].code.text() }
+    }
+    let written = morphir_ir.write_tree(read.file, morphir_ir.TreeOptions { path_budget: read.path_budget }) catch { r => { return r.code.text() } }
+    if written == files { "ok" } else { "the files are different" }
+}
+
 /// Reads the text and writes it again. Converts a version 3 file to version 4 and back. Gives
 /// `ok`, or what is wrong.
 pub fn outcome(text: str) -> str { through(text) catch { r => r.code.text() } }
@@ -59,16 +98,20 @@ priv fn through(text: str) -> str fails { morphir_ir.Refusal } {
     "ok"
 }
 
-/// The export for the host. `shape` is 0 for [[calls]], 1 for [[definitions]] and 2 for
-/// [[definitions_4]]. The result is 0 for `ok`, 1 for `nesting_too_deep` and 2 for all others.
+/// The export for the host. `shape` is 0 for [[calls]], 1 for [[definitions]], 2 for
+/// [[definitions_4]], 3 for [[tree_calls]] and 4 for [[tree_definitions_4]]. The result is 0 for
+/// `ok`, 1 for `nesting_too_deep` and 2 for all others.
 @export("check_depth")
 pub fn check_depth(levels: u32, shape: u32) -> u32 {
-    let text = match shape {
-        0 => calls(levels.to_u64()),
-        1 => definitions(levels.to_u64()),
-        _ => definitions_4(levels.to_u64()),
+    let n = levels.to_u64()
+    let found = match shape {
+        0 => outcome(calls(n)),
+        1 => outcome(definitions(n)),
+        2 => outcome(definitions_4(n)),
+        3 => tree_outcome(tree_calls(n)),
+        _ => tree_outcome(tree_definitions_4(n)),
     }
-    match outcome(text) {
+    match found {
         "ok" => 0,
         "nesting_too_deep" => 1,
         _ => 2,
@@ -82,4 +125,8 @@ test "the depth limit in a native program" {
     assert outcome(definitions(1002)) == "nesting_too_deep"
     assert outcome(definitions_4(1000)) == "ok"
     assert outcome(definitions_4(1004)) == "nesting_too_deep"
+    assert tree_outcome(tree_calls(1000)) == "ok"
+    assert tree_outcome(tree_calls(1001)) == "nesting_too_deep"
+    assert tree_outcome(tree_definitions_4(998)) == "ok"
+    assert tree_outcome(tree_definitions_4(1002)) == "nesting_too_deep"
 }

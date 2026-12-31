@@ -35,8 +35,17 @@ priv fn missing(logical: str, message: str) -> morphir_ir.Refusal {
     morphir_ir.Refusal { code: .MissingMember, path: logical.clone(), message: message.clone() }
 }
 
+/// The content of a tree.
+pub struct Content {
+    /// The version of the file that is equal to the tree.
+    pub version: morphir_ir.FormatVersion
+    pub distribution: morphir_ir.Distribution
+    pub path_budget: u64
+    pub warnings: Vec<morphir_ir.Warning>
+}
+
 /// Reads the tree. `morphir_ir.read_tree` is the function for programs.
-pub fn read_all(options: morphir_ir.ReadOptions) -> morphir_ir.TreeResult needs { morphir_ir.TreeSource } fails { morphir_ir.TreeRefusal, morphir_ir.SourceError } {
+pub fn read_all(options: morphir_ir.ReadOptions) -> Content needs { morphir_ir.TreeSource } fails { morphir_ir.TreeRefusal, morphir_ir.SourceError } {
     let documents: Vec<str> = []
     let yaml: Vec<str> = []
     let twice: Vec<morphir_ir.Refusal> = []
@@ -76,10 +85,12 @@ pub fn read_all(options: morphir_ir.ReadOptions) -> morphir_ir.TreeResult needs 
     let manifest = open_manifest(mut t)?
     t.version = manifest.version
     t.path_budget = manifest.path_budget
-    let file = if manifest.version.major == 3 { classic_file(mut t, manifest)? } else { v4_file(mut t, manifest)? }
+    // A Library needs nothing of version 3.1, so its file has version 3.
+    let version = if manifest.version.major == 3 && manifest.kind == Kind.Library { morphir_ir.FormatVersion { major: 3 } } else { manifest.version }
+    let distribution: morphir_ir.Distribution = if manifest.version.major == 3 { .Classic { body: classic_body(mut t, manifest)? } } else { .V4 { body: v4_body(mut t, manifest)? } }
     find_unused(mut t, manifest, yaml)
     if t.problems.len() > 0 { fail morphir_ir.TreeRefusal { problems: t.problems.clone() } }
-    morphir_ir.TreeResult { file, warnings: t.warnings.clone(), path_budget: manifest.path_budget }
+    Content { version, distribution, path_budget: manifest.path_budget, warnings: t.warnings.clone() }
 }
 
 priv fn open_manifest(mut t: Reading) -> Manifest needs { morphir_ir.TreeSource } fails { morphir_ir.TreeRefusal, morphir_ir.SourceError } {
@@ -101,16 +112,15 @@ priv fn manifest_of(mut r: morphir_ir.codec.Reader, text: [u8], options: morphir
 
 // The two families ----------------------------------------------------------------------------
 
-/// A Library needs nothing of version 3.1, so its file has version 3.
-priv fn classic_file(mut t: Reading, m: Manifest) -> morphir_ir.File needs { morphir_ir.TreeSource } fails { morphir_ir.SourceError } {
+priv fn classic_body(mut t: Reading, m: Manifest) -> morphir_ir.classic.Distribution needs { morphir_ir.TreeSource } fails { morphir_ir.SourceError } {
     if m.kind == Kind.Library {
         let modules = classic_definitions(mut t, m.package)?
         let dependencies = classic_dependencies(mut t, m)?
-        return morphir_ir.File.classic(.V30, .Library { package: m.package.clone(), dependencies, modules })
+        return .Library { package: m.package.clone(), dependencies, modules }
     }
     let modules = classic_specifications(mut t, .Package, m.package)?
     let dependencies = classic_dependencies(mut t, m)?
-    morphir_ir.File.classic(.V31, .Specs { package: m.package.clone(), dependencies, modules })
+    .Specs { package: m.package.clone(), dependencies, modules }
 }
 
 priv fn classic_dependencies(mut t: Reading, m: Manifest) -> Vec<morphir_ir.classic.Dependency> needs { morphir_ir.TreeSource } fails { morphir_ir.SourceError } {
@@ -139,7 +149,7 @@ priv fn classic_specifications(mut t: Reading, root: Root, package: morphir_ir.P
     out
 }
 
-priv fn v4_file(mut t: Reading, m: Manifest) -> morphir_ir.File needs { morphir_ir.TreeSource } fails { morphir_ir.SourceError } {
+priv fn v4_body(mut t: Reading, m: Manifest) -> morphir_ir.v4.Distribution needs { morphir_ir.TreeSource } fails { morphir_ir.SourceError } {
     let contents: morphir_ir.v4.Contents = match m.kind {
         .Library => {
             let modules = v4_definitions(mut t, .Package, m.package)?
@@ -158,7 +168,7 @@ priv fn v4_file(mut t: Reading, m: Manifest) -> morphir_ir.File needs { morphir_
             .Application { dependencies, modules, entry_points: m.entry_points.clone() }
         }
     }
-    morphir_ir.File.v4(morphir_ir.v4.Distribution { package: m.package.clone(), package_version: m.package_version.clone(), contents })
+    morphir_ir.v4.Distribution { package: m.package.clone(), package_version: m.package_version.clone(), contents }
 }
 
 priv fn v4_dependencies(mut t: Reading, m: Manifest) -> Vec<morphir_ir.v4.Dependency> needs { morphir_ir.TreeSource } fails { morphir_ir.SourceError } {

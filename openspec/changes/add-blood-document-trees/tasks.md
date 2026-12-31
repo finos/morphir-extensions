@@ -23,12 +23,11 @@ Bead `morphir-mcis` (label `repo:morphir-extensions`). The four groups can be on
 
 ## 3. Write a tree
 
-- [ ] 3.1 Add `write_tree` (TREE-1, TREE-3, TREE-6); verify that the fixtures come back with the same paths and
+- [x] 3.1 Add `write_tree` (TREE-1, TREE-3, TREE-6); verify that the fixtures come back with the same paths and
   content, that a second write is byte-identical, and that versions 1 and 2 and module annotations are refused.
-- [ ] 3.2 Add a tree at the nesting limit and a shortened name to `morphir_wasm_check`; verify with `blood:wasm` that
+- [x] 3.2 Add a tree at the nesting limit and a shortened name to `morphir_wasm_check`; verify with `blood:wasm` that
   the module has no imports and the self-test passes.
-
-- [ ] 3.3 Add the package `morphir_ir_fs` with the layer `Directory` and `write_directory` (TREE-8); verify with tests on
+- [x] 3.3 Add the package `morphir_ir_fs` with the layer `Directory` and `write_directory` (TREE-8); verify with tests on
   the file system in memory for a symbolic link, a target with files and a write that fails, and with one test on a real
   temporary directory.
 

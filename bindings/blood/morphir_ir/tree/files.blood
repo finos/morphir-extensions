@@ -91,17 +91,22 @@ priv fn check_version(mut r: morphir_ir.codec.Reader, root: std.json.DocNode, ex
     r.unique_members(root)?
 }
 
-/// The names in the files are canonical text in both versions.
-priv fn name_of(r: morphir_ir.codec.Reader, n: std.json.DocNode) -> morphir_ir.Name fails { morphir_ir.Refusal } {
-    parse_name(r, r.text(n)?)?
+/// The names in the files are canonical text in both versions. A tree of version 3 cannot have a
+/// name such as `S3`: its words `s`, `3` are a different name in the content of the files.
+priv fn name_of(r: morphir_ir.codec.Reader, n: std.json.DocNode, is_classic: bool) -> morphir_ir.Name fails { morphir_ir.Refusal } {
+    parse_name(r, r.text(n)?, is_classic)?
 }
 
-priv fn parse_name(r: morphir_ir.codec.Reader, text: str) -> morphir_ir.Name fails { morphir_ir.Refusal } {
-    morphir_ir.Name.parse(text) catch { morphir_ir.Refusal { code, message, .. } => { fail r.refuse(code, message) } }
+priv fn parse_name(r: morphir_ir.codec.Reader, text: str, is_classic: bool) -> morphir_ir.Name fails { morphir_ir.Refusal } {
+    let name = morphir_ir.Name.parse(text) catch { morphir_ir.Refusal { code, message, .. } => { fail r.refuse(code, message) } }
+    if is_classic && !name.has_classic_form() { fail r.refuse(.InvalidName, "the name $text has no classic form") }
+    name
 }
 
-priv fn path_of(r: morphir_ir.codec.Reader, n: std.json.DocNode) -> morphir_ir.Path fails { morphir_ir.Refusal } {
-    morphir_ir.Path.parse(r.text(n)?) catch { morphir_ir.Refusal { code, message, .. } => { fail r.refuse(code, message) } }
+priv fn path_of(r: morphir_ir.codec.Reader, n: std.json.DocNode, is_classic: bool) -> morphir_ir.Path fails { morphir_ir.Refusal } {
+    let path = morphir_ir.Path.parse(r.text(n)?) catch { morphir_ir.Refusal { code, message, .. } => { fail r.refuse(code, message) } }
+    if is_classic && !path.has_classic_form() { fail r.refuse(.InvalidName, "the path ${path.text()} has no classic form") }
+    path
 }
 
 // The manifest --------------------------------------------------------------------------------
@@ -125,11 +130,10 @@ pub fn read_manifest(mut r: morphir_ir.codec.Reader, root: std.json.DocNode, sup
     }
     r.members(root, ["formatVersion", "distribution", "package", "pathBudget"], optional)?
     let kind = r.at(root, "distribution") { c, n => read_kind(c, n, is_classic)? }?
-    let package = r.at(root, "package") { c, n => path_of(c, n)? }?
+    let package = r.at(root, "package") { c, n => path_of(c, n, is_classic)? }?
     let path_budget = r.at(root, "pathBudget") { c, n => read_path_budget(c, n)? }?
-    let own: Option<morphir_ir.Path> = if is_classic { .Some(package.clone()) } else { .None }
     let dependencies: Vec<morphir_ir.Path> = if root.get("dependencies") is .None { [] } else {
-        r.at(root, "dependencies") { c, n => read_dependency_names(mut c, n, own)? }?
+        r.at(root, "dependencies") { c, n => read_dependency_names(mut c, n, package, is_classic)? }?
     }
     let entry_points: Vec<morphir_ir.v4.EntryPoint> = []
     if kind == Kind.Application {
@@ -169,12 +173,12 @@ priv fn read_path_budget(r: morphir_ir.codec.Reader, n: std.json.DocNode) -> u64
     budget
 }
 
-/// `own` is the package of the tree when it cannot be a dependency: version 3 does not permit it.
-priv fn read_dependency_names(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, own: Option<morphir_ir.Path>) -> Vec<morphir_ir.Path> fails { morphir_ir.Refusal } {
+/// In version 3, the package of the tree cannot be a dependency.
+priv fn read_dependency_names(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, own: morphir_ir.Path, is_classic: bool) -> Vec<morphir_ir.Path> fails { morphir_ir.Refusal } {
     let seen: Set<str> = Set.new()
     r.items(n) { c, v =>
-        let name = path_of(c, v)?
-        if own is .Some(o) && o == name { fail c.refuse(.InvalidDistributionShape, "a package cannot be its own dependency") }
+        let name = path_of(c, v, is_classic)?
+        if is_classic && own == name { fail c.refuse(.InvalidDistributionShape, "a package cannot be its own dependency") }
         if !seen.insert(name.text()) { fail c.refuse(.DuplicateMember, "the dependency ${name.text()} is there two times") }
         name
     }?
@@ -209,16 +213,16 @@ pub fn read_module_file<T: Entry, V: Entry>(
     if root.get("path") is .Some(_) && root.get("module") is .Some(_) {
         fail r.refuse_member("module", .UnknownMember, "\"module\" is another spelling of \"path\"; use only one of them")
     }
-    let path = r.at(root, if root.get("module") is .Some(_) { "module" } else { "path" }) { c, n => path_of(c, n)? }?
+    let path = r.at(root, if root.get("module") is .Some(_) { "module" } else { "path" }) { c, n => path_of(c, n, is_classic)? }?
     let access: morphir_ir.Access = if root.get("access") is .None { .Public } else {
         r.at(root, "access") { c, n => if is_classic { classic_access(c, n)? } else { morphir_ir.v4.read_access(c, n)? } }?
     }
     let doc = read_doc(mut r, root)?
     let listed: Set<str> = Set.new()
-    let types = read_listing(mut r, root, "types", role, mut listed)?
-    let values = read_listing(mut r, root, "values", role, mut listed)?
+    let types = read_listing(mut r, root, "types", role, is_classic, mut listed)?
+    let values = read_listing(mut r, root, "values", role, is_classic, mut listed)?
     let short: Vec<ShortName> = if root.get("fileNames") is .None { [] } else {
-        r.at(root, "fileNames") { c, n => read_short_names(mut c, n, listed)? }?
+        r.at(root, "fileNames") { c, n => read_short_names(mut c, n, listed, is_classic)? }?
     }
     ModuleFile { path, access, doc, types, values, short }
 }
@@ -246,6 +250,7 @@ priv fn read_listing<T: Entry>(
     root: std.json.DocNode,
     key: str,
     role: Role,
+    is_classic: bool,
     mut listed: Set<str>,
 ) -> Listing<T> fails { morphir_ir.Refusal } {
     let .Some(n) = root.get(key) else { return .Names { names: [] } }
@@ -257,7 +262,7 @@ priv fn read_listing<T: Entry>(
         let it = n.elems()
         while it.next(n) is .Some(v) {
             let item = r.enter_item(index)
-            let name = name_of(r, v)?
+            let name = name_of(r, v, is_classic)?
             first_time(r, mut seen, name)?
             listed.insert(name.text())
             names.push(name)
@@ -274,7 +279,7 @@ priv fn read_listing<T: Entry>(
     let it = n.fields()
     while it.next(n) is .Some(f) {
         let member = r.enter(f.key_str())
-        let name = parse_name(r, f.key_str())?
+        let name = parse_name(r, f.key_str(), is_classic)?
         first_time(r, mut seen, name)?
         listed.insert(name.text())
         if role == Role.Specification { check_specification(r, f.value)? }
@@ -301,14 +306,14 @@ priv fn check_specification(r: morphir_ir.codec.Reader, n: std.json.DocNode) fai
 
 /// Reads `fileNames`. It accepts only the short form of a name, so that no text of the file can
 /// lead a program to another directory.
-priv fn read_short_names(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, listed: Set<str>) -> Vec<ShortName> fails { morphir_ir.Refusal } {
+priv fn read_short_names(mut r: morphir_ir.codec.Reader, n: std.json.DocNode, listed: Set<str>, is_classic: bool) -> Vec<ShortName> fails { morphir_ir.Refusal } {
     r.object(n)?
     let out: Vec<ShortName> = []
     let seen: Set<str> = Set.new()
     let it = n.fields()
     while it.next(n) is .Some(f) {
         let mark = r.enter(f.key_str())
-        let name = parse_name(r, f.key_str())?
+        let name = parse_name(r, f.key_str(), is_classic)?
         first_time(r, mut seen, name)?
         if !listed.contains(name.text()) {
             fail r.refuse(.InvalidDistributionShape, "the name ${name.text()} is not in \"types\" or \"values\"")
@@ -335,7 +340,7 @@ pub fn read_entry_file<T: Entry>(
 ) -> T fails { morphir_ir.Refusal } {
     check_version(mut r, root, version)?
     r.members(root, ["formatVersion", "name"], ["def", "spec", "$$meta"])?
-    let found = r.at(root, "name") { c, n => name_of(c, n)? }?
+    let found = r.at(root, "name") { c, n => name_of(c, n, version.major == 3)? }?
     let key: str = if root.get("def") is .Some(_) { "def" } else { "spec" }
     if (root.get("def") is .Some(_)) == (root.get("spec") is .Some(_)) {
         fail r.refuse(.InvalidDistributionShape, "expected exactly one of the members \"def\" and \"spec\"")

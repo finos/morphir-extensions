@@ -1,8 +1,8 @@
-/// Reads document trees: a distribution as a directory with one file for each type and value.
+/// Reads and writes document trees: a distribution as a directory with one file for each type and value.
 ///
 /// ```
 /// let result = morphir_ir.read_tree_files(files, morphir_ir.ReadOptions {})?
-/// let text = morphir_ir.write(result.file)?
+/// let again = morphir_ir.write_tree(result.file, morphir_ir.TreeOptions {})?
 /// ```
 namespace morphir_ir
 
@@ -54,7 +54,12 @@ pub struct TreeRefusal {
 /// The modules are in the sorted order of their directories, because a directory has no order. A
 /// Library tree of version 3.1 gives a file of version 3. `options.max_depth` applies to each file.
 pub fn read_tree(options: ReadOptions) -> TreeResult needs { TreeSource } fails { TreeRefusal, SourceError } {
-    morphir_ir.tree.read_all(options)?
+    let content = morphir_ir.tree.read_all(options)?
+    TreeResult {
+        file: File { version: content.version, distribution: content.distribution }
+        warnings: content.warnings
+        path_budget: content.path_budget
+    }
 }
 
 /// Reads a JSON tree from memory. See [[read_tree]].
@@ -81,4 +86,21 @@ priv layer TreeSource.Memory(files: view Vec<TreeFile>, index: view Map<str, u64
         let bytes: [u8] = files[i].text
         bytes.to_vec()
     }
+}
+
+/// How to write a tree.
+@derive(Copy, Eq, Show)
+pub struct TreeOptions {
+    /// The maximum number of characters in a path, with its extension. A longer name gets a short
+    /// file name. The IR specification gives 200 for a tree that must also work on Windows.
+    pub path_budget: u64 = 4000
+}
+
+/// Writes a file as a JSON tree: the manifest first, then the modules in the order of the file.
+///
+/// The result is the complete tree. Write it to an empty directory: a reader refuses the files that
+/// remain from an older tree. A version 3 file gives a tree of version 3.1, and versions 1 and 2
+/// have no trees. A refusal has the path of a file when the problem is in one file.
+pub fn write_tree(file: File, options: TreeOptions) -> Vec<TreeFile> fails { Refusal } {
+    morphir_ir.tree.write_all(file.version, file.distribution, options.path_budget)?
 }

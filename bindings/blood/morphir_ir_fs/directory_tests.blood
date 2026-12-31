@@ -1,0 +1,170 @@
+namespace morphir_ir_fs
+
+/// A small tree with one type.
+priv fn tree() -> Vec<morphir_ir.TreeFile> {
+    [
+        morphir_ir.TreeFile { path: "manifest.json", text: r#"{"formatVersion":4,"distribution":"Library","package":"p","pathBudget":4000}"# },
+        morphir_ir.TreeFile { path: "pkg/p/m/module.json", text: r#"{"formatVersion":4,"path":"m","types":["t"],"values":[]}"# },
+        morphir_ir.TreeFile { path: "pkg/p/m/t.type.json", text: r#"{"formatVersion":4,"name":"t","def":{"Public":{"TypeAliasDefinition":{"typeParams":[],"typeExp":{"Unit":{}}}}}}"# },
+    ]
+}
+
+priv fn plus(files: Vec<morphir_ir.TreeFile>, file: morphir_ir.TreeFile) -> Vec<morphir_ir.TreeFile> {
+    let out = files.clone()
+    out.push(file.clone())
+    out
+}
+
+priv fn listed(problems: Vec<morphir_ir.Refusal>) -> str {
+    let out: Vec<str> = problems.map { p => "${p.code.text()} at ${p.path}" }
+    std.text.join(out, "; ")
+}
+
+/// The outcome of a read, as text.
+priv fn outcome() -> str needs { morphir_ir.TreeSource } {
+    let result = morphir_ir.read_tree(morphir_ir.ReadOptions {}) catch {
+        morphir_ir.SourceError { path, message } => { return "$path: $message" }
+        morphir_ir.TreeRefusal { problems } => { return listed(problems) }
+    }
+    let warnings: str = ""
+    for w in result.warnings { warnings.push(" ${w.code.text()} at ${w.path}") }
+    let text = morphir_ir.write(result.file) catch { r => r.code.text() }
+    "ok${warnings}: $text"
+}
+
+priv fn from_memory(files: Vec<morphir_ir.TreeFile>) -> str {
+    let result = morphir_ir.read_tree_files(files, morphir_ir.ReadOptions {}) catch {
+        morphir_ir.TreeRefusal { problems } => { return listed(problems) }
+    }
+    let warnings: str = ""
+    for w in result.warnings { warnings.push(" ${w.code.text()} at ${w.path}") }
+    let text = morphir_ir.write(result.file) catch { r => r.code.text() }
+    "ok${warnings}: $text"
+}
+
+priv fn write_problem(root: str, files: Vec<morphir_ir.TreeFile>) -> str needs { std.sys.Fs } {
+    write_directory(root, files) catch { e => { return "${e.problem} ${e.path}: ${e.message}" } }
+    "ok"
+}
+
+/// The files directly in a directory.
+priv fn names(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = std.sys.Fs.list(dir)?.map { e => e.name.clone() }
+    out.sort()
+    std.text.join(out, " ")
+}
+
+test "a directory gives the same result as memory" {
+    provide { std.sys.MemFs } {
+        let extra = morphir_ir.TreeFile { path: "pkg/p/package.json", text: "{}" }
+        let unlisted = morphir_ir.TreeFile { path: "pkg/p/m/x.type.json", text: "{}" }
+        let notes = morphir_ir.TreeFile { path: "docs/manifest.json", text: "{" }
+        let trees = [tree(), plus(plus(tree(), extra), notes), plus(tree(), unlisted), tree().filter { f => f.path != "pkg/p/m/t.type.json" }, []]
+        for i in 0..trees.len() {
+            write_directory("/work/t$i", trees[i])?
+            std.r#test.assert_eq("tree $i", provide { Directory("/work/t$i") } { outcome() }, from_memory(trees[i]))
+        }
+        assert provide { Directory("/work/t0") } { outcome() }.starts_with("ok: {")
+        assert provide { Directory("/work/t1") } { outcome() }.starts_with("ok tree_file_ignored at pkg/p/package#: {")
+        assert provide { Directory("/work/t2") } { outcome() } == "invalid_distribution_shape at pkg/p/m/x.type#"
+        assert provide { Directory("/work/none") } { outcome() } == "/work/none: ${std.sys.IoKind.NotFound.message()}"
+        assert names("/work")? == "t0 t1 t2 t3 t4"
+    }
+}
+
+test "a symbolic link in a tree" {
+    provide { std.sys.MemFs } {
+        write_directory("/out", tree())?
+        write_directory("/t", tree())?
+        // Outside `pkg` and `deps` a link has no effect.
+        std.sys.Fs.symlink("/out", "/t/notes")?
+        assert provide { Directory("/t") } { outcome() }.starts_with("ok: {")
+        std.sys.Fs.symlink("/out/manifest.json", "/t/pkg/p/m/README.md")?
+        assert provide { Directory("/t") } { outcome() } == "pkg/p/m/README.md: a tree cannot have symbolic links"
+        std.sys.Fs.symlink("/out/pkg", "/t/deps")?
+        assert provide { Directory("/t") } { outcome() } == "deps: a tree cannot have symbolic links"
+    }
+}
+
+test "the target of a tree" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/w/empty")?
+        std.sys.Fs.make_dir_all("/w/used")?
+        std.sys.Fs.write("/w/used/notes.txt", b"mine".to_vec())?
+        std.sys.Fs.symlink("/w/empty", "/w/link")?
+        assert write_problem("/w/used", tree()) == "WriteProblem.TargetInUse /w/used: the directory is not empty"
+        assert write_problem("/w/used/notes.txt", tree()) == "WriteProblem.TargetInUse /w/used/notes.txt: this is not a directory"
+        assert write_problem("/w/link", tree()) == "WriteProblem.TargetInUse /w/link: this is not a directory"
+        assert names("/w")? == "empty link used" && names("/w/used")? == "notes.txt" && names("/w/empty")? == ""
+        assert write_problem("/w/empty/", tree()) == "ok"
+        assert names("/w/empty")? == "manifest.json pkg"
+        assert write_problem("/w/new/a/b", tree()) == "ok"
+        assert write_problem("/w/empty", tree()) == "WriteProblem.TargetInUse /w/empty: the directory is not empty"
+        for root in ["", "/", ".", "..", "/w/.."] { assert write_problem(root, tree()).starts_with("WriteProblem.BadPath") }
+    }
+}
+
+test "paths that are not in the tree" {
+    provide { std.sys.MemFs } {
+        for path in ["", "/etc/x", "../x", "a/../x", "a//x", "./x", "a\\x", "c:x", "a/", "Manifest.json"] {
+            let files = plus(tree(), morphir_ir.TreeFile { path: path.clone(), text: "" })
+            assert write_problem("/t", files).starts_with("WriteProblem.BadPath $path: ")
+        }
+        assert !std.sys.Fs.exists("/t")?
+    }
+}
+
+const NO_FAULTS: std.sim.SimFsFaults = std.sim.SimFsFaults { eio_at: 0, space: 1000000 }
+
+test "a write that fails gives no part of the tree" {
+    let faults: Vec<std.sim.SimFsFaults> = []
+    for i in 1..40 {
+        faults.push(std.sim.SimFsFaults { eio_at: i, ..NO_FAULTS })
+        faults.push(std.sim.SimFsFaults { meta_eio_at: i, ..NO_FAULTS })
+    }
+    for space in [1u64, 100, 200] { faults.push(std.sim.SimFsFaults { space, ..NO_FAULTS }) }
+    for is_present in [false, true] {
+        let failed: u64 = 0
+        for f in faults {
+            provide { std.sim.SimDisk(), std.sys.SimFs } {
+                std.sys.Fs.make_dir_all(if is_present { "/w/t" } else { "/w" })?
+                std.sim.Disk.faults(f)
+                let found = write_problem("/w/t", tree())
+                std.sim.Disk.faults(NO_FAULTS)
+                if found == "ok" {
+                    assert names("/w")? == "t"
+                    assert provide { Directory("/w/t") } { outcome() } == from_memory(tree())
+                } else {
+                    failed += 1
+                    assert found.starts_with("WriteProblem.Io /w") && !found.contains(".tmp")
+                    assert names("/w")? == if is_present { "t" } else { "" }
+                    if is_present { assert names("/w/t")? == "" } else { assert !std.sys.Fs.exists("/w/t")? }
+                }
+            }
+        }
+        // The check of the target, each new directory, each file, the rename, and a full disk.
+        assert failed >= 12
+    }
+}
+
+test "a real directory" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("morphir-ir-fs")?
+        let base = temp.path().clone()
+        // The directory must go away also after an error.
+        let found = try {
+            let root = std.path.join(base, "a/tree")
+            assert write_problem(root, tree()) == "ok"
+            assert provide { Directory(root.clone()) } { outcome() } == from_memory(tree())
+            assert write_problem(root, tree()).starts_with("WriteProblem.TargetInUse ")
+            let empty = std.path.join(base, "empty")
+            std.sys.Fs.make_dir_all(empty)?
+            assert write_problem(empty, tree()) == "ok"
+            assert names(base)? == "a empty"
+            std.sys.Fs.symlink("manifest.json", std.path.join(root, "pkg/link"))?
+            provide { Directory(root.clone()) } { outcome() }
+        } catch { e => "$e" }
+        temp.close()?
+        assert found == "pkg/link: a tree cannot have symbolic links"
+    }
+}

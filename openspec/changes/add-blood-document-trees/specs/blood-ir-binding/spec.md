@@ -93,6 +93,10 @@ target MUST NOT have a part of the tree.
 - **WHEN** the disk gives an error after some files are written
 - **THEN** the target does not exist or is still empty, and the program gets the error
 
+#### Scenario: Path outside the directory
+- **WHEN** a program gives a file with the path `../x`, or two files with the same path
+- **THEN** the binding refuses to write and changes nothing
+
 ### Requirement: One read reports the problems of all files
 The binding SHALL report the first problem of each file of a tree, not only the first problem of the tree. A
 problem in the manifest MUST end the read. The first problem in the list MUST be the one that comes first in
@@ -169,6 +173,14 @@ tree cannot hold, and then give no files.
 #### Scenario: Annotations of a module
 - **WHEN** a version 4 module specification has annotations
 - **THEN** the binding refuses to write the tree with `invalid_distribution_shape`
+
+#### Scenario: Patch version
+- **WHEN** a program writes a version `"4.0.1"` file as a tree and reads the tree
+- **THEN** the files of the tree and the file that comes back declare `"4.0.1"`
+
+#### Scenario: Name without a classic form
+- **WHEN** a version 3.1 tree, or a version 3 model for a tree, has a type with the name `S3`
+- **THEN** the binding refuses it with `invalid_name`, because the content of the files has the name as words
 
 ### Requirement: File paths stay in the path budget
 The binding SHALL NOT write a path that is longer than the path budget, counted in characters from the root

@@ -157,6 +157,12 @@ specification permits.</p>
 <p>The specification says that a Library tree reads back as version 3, because a Library needs nothing newer. For versions 1 and
 2 the program first calls <code>convert_to</code> for version 3. A silent conversion would break the rule that the library changes a version only
 when the caller asks.</p>
+<p>A version 4 file with a patch, such as <code>"4.0.1"</code>, keeps it in both directions.</p>
+<p>A tree of version 3.1 has the names of packages, modules, types and values as text, but the content of its files has names as lists of words.
+<code>S3</code> in the text and <code>["s","3"]</code> in the content are different names (<code>S3</code> and <code>s-3</code>).
+Thus the library refuses a name without a classic form in the files of such a tree, with <code>invalid_name</code>, when it reads and when it
+writes. <code>convert_to</code> already refuses these names. The .NET CLI 0.5.0-alpha.7 reads the name as <code>s-3</code>, does not find
+its file, and refuses the tree too.</p>
 <p>The new code <code>version_mismatch</code> is for a manifest with another 3.x version and for a file that differs from the
 manifest.</p>
 
@@ -264,6 +270,16 @@ let tree = provide { morphir_ir_fs.Directory(root) } { morphir_ir.read_tree(Read
 extension does not use the new package, and its module keeps the same imports. A prototype of this structure compiled, its tests ran on the
 file system in memory of Blood (<code>std.sys.MemFs</code>), and its WebAssembly module with the reader from memory had no
 imports.</p>
+<p>A <code>WriteError</code> has a kind (<code>TargetInUse</code>, <code>BadPath</code> or <code>Io</code>), the path and a message. These cases are
+errors too:</p>
+<ul>
+<li>The target is a file or a symbolic link, also a link to an empty directory: the rename would replace the link.</li>
+<li>The target is <code>.</code> or <code>..</code>: the rename would replace the working directory of a program.</li>
+<li>A path in the list is not relative, has an empty part, <code>.</code>, <code>..</code>, <code>\</code> or <code>:</code>, or is the
+same as another path when the case of letters does not count. <code>write_tree</code> does not make such paths, but a program can.</li>
+</ul>
+<p>When the removal of the new directory also fails, the message gives its name. The function does not make the write safe against a loss of
+power: it does not call <code>fsync</code>.</p>
 <p>Two rules come from the other implementations:</p>
 <ul>
 <li>The writer accepts only a directory that does not exist or is empty. It writes to a new directory beside it and then renames it, as .NET

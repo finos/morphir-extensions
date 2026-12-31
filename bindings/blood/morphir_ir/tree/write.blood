@@ -1,0 +1,263 @@
+/// Writes all files of a tree. The order of the files is: the manifest, then for each module its
+/// own file, its types and its values. The modules of the package come before the dependencies.
+namespace morphir_ir.tree
+
+/// A write in progress. `version` is the version of each file.
+priv struct Writing {
+    version: morphir_ir.FormatVersion
+    path_budget: u64
+    files: Vec<morphir_ir.TreeFile>
+}
+
+/// Adds the path of a file to a refusal of its content.
+priv fn in_file(logical: str, r: morphir_ir.Refusal) -> morphir_ir.Refusal {
+    morphir_ir.Refusal { code: r.code, path: "${logical}#${r.path}", message: r.message.clone(), position: r.position }
+}
+
+priv fn cannot_write(code: morphir_ir.Code, path: str, message: str) -> morphir_ir.Refusal {
+    morphir_ir.Refusal { code, path: path.clone(), message: message.clone() }
+}
+
+/// Writes the tree. `morphir_ir.write_tree` is the function for programs.
+pub fn write_all(version: morphir_ir.FormatVersion, distribution: morphir_ir.Distribution, path_budget: u64) -> Vec<morphir_ir.TreeFile> fails { morphir_ir.Refusal } {
+    check_path_budget(path_budget)?
+    if version.major < 3 {
+        fail cannot_write(.UnsupportedFormatVersionMajor, "", "version ${version.major} has no document trees; convert the file to version 3 first")
+    }
+    let w = Writing { version: if version.major == 3 { CLASSIC } else { version }, path_budget, files: [] }
+    match distribution {
+        .Classic { body } => w.classic(body)?,
+        .V4 { body } => w.v4(body)?,
+    }
+    w.files
+}
+
+// The two families ----------------------------------------------------------------------------
+
+priv fn Writing.classic(mut w: Writing, d: morphir_ir.classic.Distribution) fails { morphir_ir.Refusal } {
+    match d {
+        .Library { package, dependencies, modules } => {
+            w.classic_manifest(.Library, package, dependencies)?
+            morphir_ir.codec.distinct(modules) { m => m.name.text() }?
+            for m in modules { w.module(module_dir(.Package, package, m.name), .Definition, m.name, m.access, m.doc, m.types, m.values)? }
+            w.classic_dependencies(dependencies)?
+        }
+        .Specs { package, dependencies, modules } => {
+            w.classic_manifest(.Specs, package, dependencies)?
+            w.classic_specifications(.Package, package, modules)?
+            w.classic_dependencies(dependencies)?
+        }
+    }
+}
+
+priv fn Writing.classic_manifest(mut w: Writing, kind: Kind, package: morphir_ir.Path, dependencies: Vec<morphir_ir.classic.Dependency>) fails { morphir_ir.Refusal } {
+    w.manifest(Manifest {
+        version: w.version, kind, package: package.clone(), path_budget: w.path_budget
+        dependencies: dependencies.map { d => d.name.clone() }
+    })?
+}
+
+priv fn Writing.classic_dependencies(mut w: Writing, dependencies: Vec<morphir_ir.classic.Dependency>) fails { morphir_ir.Refusal } {
+    for d in dependencies { w.classic_specifications(.Dependencies, d.name, d.modules)? }
+}
+
+priv fn Writing.classic_specifications(mut w: Writing, root: Root, package: morphir_ir.Path, modules: Vec<morphir_ir.classic.ModuleSpecification>) fails { morphir_ir.Refusal } {
+    morphir_ir.codec.distinct(modules) { m => m.name.text() }?
+    for m in modules { w.module(module_dir(root, package, m.name), .Specification, m.name, .Public, m.doc, m.types, m.values)? }
+}
+
+priv fn Writing.v4(mut w: Writing, d: morphir_ir.v4.Distribution) fails { morphir_ir.Refusal } {
+    let m = Manifest {
+        version: w.version, kind: .Library, package: d.package.clone(), package_version: d.package_version.clone(), path_budget: w.path_budget
+    }
+    match d.contents {
+        .Library { dependencies, modules } => {
+            m.dependencies = dependencies.map { p => p.name.clone() }
+            w.manifest(m)?
+            w.v4_definitions(.Package, d.package, modules)?
+            for p in dependencies { w.v4_specifications(.Dependencies, p.name, p.modules)? }
+        }
+        .Specs { dependencies, modules } => {
+            m.kind = .Specs
+            m.dependencies = dependencies.map { p => p.name.clone() }
+            w.manifest(m)?
+            w.v4_specifications(.Package, d.package, modules)?
+            for p in dependencies { w.v4_specifications(.Dependencies, p.name, p.modules)? }
+        }
+        .Application { dependencies, modules, entry_points } => {
+            m.kind = .Application
+            m.dependencies = dependencies.map { p => p.name.clone() }
+            m.entry_points = entry_points.clone()
+            w.manifest(m)?
+            w.v4_definitions(.Package, d.package, modules)?
+            for p in dependencies { w.v4_definitions(.Dependencies, p.name, p.modules)? }
+        }
+    }
+}
+
+priv fn Writing.v4_definitions(mut w: Writing, root: Root, package: morphir_ir.Path, modules: Vec<morphir_ir.v4.ModuleDefinition>) fails { morphir_ir.Refusal } {
+    morphir_ir.codec.distinct(modules) { m => m.name.text() }?
+    for m in modules { w.module(module_dir(root, package, m.name), .Definition, m.name, m.access, m.doc, m.types, m.values)? }
+}
+
+priv fn Writing.v4_specifications(mut w: Writing, root: Root, package: morphir_ir.Path, modules: Vec<morphir_ir.v4.ModuleSpecification>) fails { morphir_ir.Refusal } {
+    morphir_ir.codec.distinct(modules) { m => m.name.text() }?
+    for m in modules {
+        let dir = module_dir(root, package, m.name)
+        if !m.annotations.is_empty() {
+            fail cannot_write(.InvalidDistributionShape, "${module_path(dir)}#", "the file of a module has no place for the annotations of the module")
+        }
+        w.module(dir, .Specification, m.name, .Public, m.doc, m.types, m.values)?
+    }
+}
+
+// The files -----------------------------------------------------------------------------------
+
+priv fn Writing.add(mut w: Writing, logical: str, text: str) {
+    w.files.push(morphir_ir.TreeFile { path: "${logical}${JSON}", text: text.clone() })
+}
+
+priv fn Writing.manifest(mut w: Writing, m: Manifest) fails { morphir_ir.Refusal } {
+    let o = morphir_ir.codec.Out.new()
+    write_manifest(mut o, m) catch { r => { fail in_file(MANIFEST, r) } }
+    w.add(MANIFEST, o.finish())
+}
+
+priv fn Writing.module<T: Entry, V: Entry>(mut w: Writing, dir: str, role: Role, name: morphir_ir.Path, access: morphir_ir.Access, doc: Option<str>, types: Vec<T>, values: Vec<V>) fails { morphir_ir.Refusal } {
+    let logical = module_path(dir)
+    let type_names: Vec<morphir_ir.Name> = []
+    for e in types { type_names.push(T.name(e)) }
+    let value_names: Vec<morphir_ir.Name> = []
+    for e in values { value_names.push(V.name(e)) }
+    morphir_ir.codec.distinct(type_names) { n => n.text() } catch { r => { fail in_file(logical, r) } }
+    morphir_ir.codec.distinct(value_names) { n => n.text() } catch { r => { fail in_file(logical, r) } }
+    let stems = module_stems(dir, type_names, value_names, w.path_budget)?
+    let file: ModuleFile<T, V> = ModuleFile {
+        path: name.clone(), access, doc: doc.clone()
+        types: .Names { names: type_names }, values: .Names { names: value_names }, short: stems.short.clone()
+    }
+    let o = morphir_ir.codec.Out.new()
+    write_module_file(mut o, w.version, file) catch { r => { fail in_file(logical, r) } }
+    w.add(logical, o.finish())
+    for i in 0..types.len() { w.entry(entry_path(dir, stems.types[i], .Type), role, types[i])? }
+    for i in 0..values.len() { w.entry(entry_path(dir, stems.values[i], .Value), role, values[i])? }
+}
+
+priv fn Writing.entry<T: Entry>(mut w: Writing, logical: str, role: Role, e: T) fails { morphir_ir.Refusal } {
+    let o = morphir_ir.codec.Out.new()
+    write_entry_file(mut o, w.version, role, e) catch { r => { fail in_file(logical, r) } }
+    w.add(logical, o.finish())
+}
+
+priv fn write_version(mut o: morphir_ir.codec.Out, version: morphir_ir.FormatVersion) {
+    o.open_object()
+    o.key("formatVersion")
+    o.raw(version.to_json())
+}
+
+/// Refuses a name that would be a different name in the content of a classic file. See
+/// [[morphir_ir.Name.has_classic_form]].
+priv fn check_form(version: morphir_ir.FormatVersion, name: str, has_classic_form: bool) fails { morphir_ir.Refusal } {
+    if version.major == 3 && !has_classic_form { fail cannot_write(.InvalidName, "", "the name $name has no classic form") }
+}
+
+/// Writes the file `manifest`.
+pub fn write_manifest(mut o: morphir_ir.codec.Out, m: Manifest) fails { morphir_ir.Refusal } {
+    check_form(m.version, m.package.text(), m.package.has_classic_form())?
+    morphir_ir.codec.distinct(m.dependencies) { p => p.text() }?
+    write_version(mut o, m.version)
+    o.key("distribution")
+    o.str(m.kind.text())
+    o.key("package")
+    o.str(m.package.text())
+    o.key("pathBudget")
+    o.raw("${m.path_budget}")
+    if m.package_version is .Some(version) {
+        o.key("version")
+        o.str(version)
+    }
+    if m.dependencies.len() > 0 {
+        o.key("dependencies")
+        o.open_array()
+        for i in 0..m.dependencies.len() {
+            let p = m.dependencies[i]
+            check_form(m.version, p.text(), p.has_classic_form())?
+            if m.version.major == 3 && p == m.package { 
+                fail cannot_write(.InvalidDistributionShape, "/dependencies/$i", "a package cannot be its own dependency")
+            }
+            o.str(p.text())
+        }
+        o.close_array()
+    }
+    if m.kind == Kind.Application {
+        o.key("entryPoints")
+        morphir_ir.v4.write_entry_points(mut o, m.entry_points)?
+    }
+    o.close_object()
+}
+
+/// Writes the file `module`. An entry in the file gets the same content as in its own file.
+pub fn write_module_file<T: Entry, V: Entry>(mut o: morphir_ir.codec.Out, version: morphir_ir.FormatVersion, m: ModuleFile<T, V>) fails { morphir_ir.Refusal } {
+    check_form(version, m.path.text(), m.path.has_classic_form())?
+    write_version(mut o, version)
+    o.key("path")
+    o.str(m.path.text())
+    if m.access == morphir_ir.Access.Private {
+        o.key("access")
+        o.str("Private")
+    }
+    if m.doc is .Some(doc) {
+        o.key("doc")
+        o.str(doc)
+    }
+    o.key("types")
+    write_listing(mut o, version, m.types)?
+    o.key("values")
+    write_listing(mut o, version, m.values)?
+    if m.short.len() > 0 {
+        o.key("fileNames")
+        o.open_object()
+        for s in m.short {
+            o.key(s.name.text())
+            o.str(s.stem)
+        }
+        o.close_object()
+    }
+    o.close_object()
+}
+
+priv fn write_listing<T: Entry>(mut o: morphir_ir.codec.Out, version: morphir_ir.FormatVersion, listing: Listing<T>) fails { morphir_ir.Refusal } {
+    match listing {
+        .Names { names } => {
+            o.open_array()
+            for n in names {
+                check_form(version, n.text(), n.has_classic_form())?
+                o.str(n.text())
+            }
+            o.close_array()
+        }
+        .Entries { entries } => {
+            o.open_object()
+            for e in entries {
+                let name = T.name(e)
+                check_form(version, name.text(), name.has_classic_form())?
+                o.key(name.text())
+                T.write(e, mut o)?
+            }
+            o.close_object()
+        }
+    }
+}
+
+/// Writes the file of a type or a value.
+pub fn write_entry_file<T: Entry>(mut o: morphir_ir.codec.Out, version: morphir_ir.FormatVersion, role: Role, e: T) fails { morphir_ir.Refusal } {
+    write_version(mut o, version)
+    o.key("name")
+    o.str(T.name(e).text())
+    o.key(match role {
+        .Definition => "def",
+        .Specification => "spec",
+    })
+    T.write(e, mut o)?
+    o.close_object()
+}
