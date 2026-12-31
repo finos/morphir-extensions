@@ -116,6 +116,16 @@ distributions other than a Library.
 - **WHEN** a value has the integer literal `9223372036854775808`
 - **THEN** the result has the code `number_out_of_range`
 
+### Requirement: Functions that Blood cannot pass are refused
+The extension SHALL refuse a function argument that has a function as its own parameter, one
+function parameter that two function arguments of the same call use, and an aggregation that
+comes from a name.
+
+#### Scenario: One function in two arguments
+- **WHEN** a function with the parameter `g : Int -> Int` calls `compose g g 1`
+- **THEN** the result has the code `unsupported_value` with the names of the function and
+  of `g`, because Blood 0.0.27 lends a function to one argument at a time
+
 ### Requirement: SDK coverage
 `morphir_sdk` SHALL have the types and functions of the SDK modules Basics, Char, String,
 List, Maybe, Result, Tuple, Dict, Set, Int, Decimal, Key and Aggregate. The documentation

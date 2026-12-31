@@ -1,52 +1,52 @@
 namespace morphir_blood_gen
 
-// The JSON of values and patterns.
-priv fn int(n: str) -> str { "{\"Literal\":{\"literal\":{\"IntegerLiteral\":$n}}}" }
-priv fn text_json(text: str) -> str { "{\"Literal\":{\"literal\":{\"StringLiteral\":\"$text\"}}}" }
-priv fn named(name: str) -> str { "{\"Variable\":{\"name\":\"$name\"}}" }
-priv fn apply(function: str, args: [str]) -> str {
+// The JSON of values and patterns, also for other tests.
+fn int(n: str) -> str { "{\"Literal\":{\"literal\":{\"IntegerLiteral\":$n}}}" }
+fn text_json(text: str) -> str { "{\"Literal\":{\"literal\":{\"StringLiteral\":\"$text\"}}}" }
+fn named(name: str) -> str { "{\"Variable\":{\"name\":\"$name\"}}" }
+fn apply(function: str, args: [str]) -> str {
     let out: str = function.clone()
     for arg in args { out = "{\"Apply\":{\"function\":$out,\"argument\":$arg}}" }
     out
 }
-priv fn call(name: str, args: [str]) -> str { apply("{\"Reference\":{\"fqname\":\"$name\"}}", args) }
-priv fn basics(name: str, args: [str]) -> str { call("morphir/SDK:basics#$name", args) }
-priv fn construct(name: str, args: [str]) -> str { apply("{\"Constructor\":{\"fqname\":\"$name\"}}", args) }
-priv fn list_json(items: str) -> str { "{\"List\":{\"items\":[$items]}}" }
-priv fn field(target: str, name: str) -> str { "{\"Field\":{\"target\":$target,\"name\":\"$name\"}}" }
-priv fn if_json(condition: str, first: str, second: str) -> str { "{\"IfThenElse\":{\"condition\":$condition,\"then\":$first,\"else\":$second}}" }
-priv fn let_json(name: str, value: str, body: str) -> str {
+fn call(name: str, args: [str]) -> str { apply("{\"Reference\":{\"fqname\":\"$name\"}}", args) }
+fn basics(name: str, args: [str]) -> str { call("morphir/SDK:basics#$name", args) }
+fn construct(name: str, args: [str]) -> str { apply("{\"Constructor\":{\"fqname\":\"$name\"}}", args) }
+fn list_json(items: str) -> str { "{\"List\":{\"items\":[$items]}}" }
+fn field(target: str, name: str) -> str { "{\"Field\":{\"target\":$target,\"name\":\"$name\"}}" }
+fn if_json(condition: str, first: str, second: str) -> str { "{\"IfThenElse\":{\"condition\":$condition,\"then\":$first,\"else\":$second}}" }
+fn let_json(name: str, value: str, body: str) -> str {
     "{\"LetDefinition\":{\"name\":\"$name\",\"definition\":{\"ExpressionBody\":{\"inputTypes\":{},\"outputType\":$INT,\"body\":$value}},\"in\":$body}}"
 }
-priv fn match_json(value: str, cases: [(str, str)]) -> str {
+fn match_json(value: str, cases: [(str, str)]) -> str {
     let out: Vec<str> = []
     for case in cases { out.push("{\"pattern\":${case.0},\"body\":${case.1}}") }
     "{\"PatternMatch\":{\"value\":$value,\"cases\":[${std.text.join(out, ",")}]}}"
 }
 const ANY: str = "{\"WildcardPattern\":{}}"
 const EMPTY: str = "{\"EmptyListPattern\":{}}"
-priv fn name_pattern(name: str) -> str { "{\"AsPattern\":{\"pattern\":$ANY,\"name\":\"$name\"}}" }
-priv fn head_tail(head: str, tail: str) -> str { "{\"HeadTailPattern\":{\"head\":$head,\"tail\":$tail}}" }
-priv fn literal_pattern(literal: str) -> str { "{\"LiteralPattern\":{\"literal\":{$literal}}}" }
-priv fn constructor_pattern(name: str, args: str) -> str { "{\"ConstructorPattern\":{\"fqname\":\"$name\",\"patterns\":[$args]}}" }
+fn name_pattern(name: str) -> str { "{\"AsPattern\":{\"pattern\":$ANY,\"name\":\"$name\"}}" }
+fn head_tail(head: str, tail: str) -> str { "{\"HeadTailPattern\":{\"head\":$head,\"tail\":$tail}}" }
+fn literal_pattern(literal: str) -> str { "{\"LiteralPattern\":{\"literal\":{$literal}}}" }
+fn constructor_pattern(name: str, args: str) -> str { "{\"ConstructorPattern\":{\"fqname\":\"$name\",\"patterns\":[$args]}}" }
 
 const FLOAT: str = "\"morphir/SDK:basics#float\""
 const BOOL: str = "\"morphir/SDK:basics#bool\""
 const STRING: str = "\"morphir/SDK:string#string\""
 
 /// A module `m` with some types and the values in `values`.
-priv fn generate_values(values: str) -> Outcome {
+fn generate_values(values: str) -> Outcome {
     let point = alias_json("point", "", record_json("\"x\":$INT,\"y\":$FLOAT"))
     let shape = custom_json("shape", "", "\"dot\":[],\"pair\":[[\"both\",{\"Tuple\":{\"elements\":[\"acme/orders:m#shape\",$INT]}}]]")
     generate_modules("\"m\":{\"Public\":{\"types\":{$point,$shape},\"values\":{$values}}}")
 }
 
-priv fn value_json(name: str, inputs: str, output: str, body: str) -> str {
+fn value_json(name: str, inputs: str, output: str, body: str) -> str {
     "\"$name\":{\"Public\":{\"ExpressionBody\":{\"inputTypes\":{$inputs},\"outputType\":$output,\"body\":$body}}}"
 }
 
 /// The code of the function `f`, or its problems.
-priv fn value_code(inputs: str, output: str, body: str) -> str {
+fn value_code(inputs: str, output: str, body: str) -> str {
     let outcome = generate_values(value_json("f", inputs, output, body))
     if !outcome.succeeded() { return problems(outcome) }
     for file in outcome.files {
@@ -186,7 +186,7 @@ test "each value that cannot become Blood code is refused" {
         (named("x"), "unsupported_value: m#f uses the name `x`, which has no definition")
         ("{\"Literal\":{\"literal\":{\"DecimalLiteral\":\"1.5\"}}}", "unsupported_value: m#f has a decimal literal; `morphir_sdk` does not have decimal numbers yet")
         ("{\"Literal\":{\"literal\":{\"DocumentLiteral\":{}}}}", "unsupported_value: m#f has a document literal, which has no Blood type")
-        (basics("negate", []), "unsupported_value: m#f uses `morphir/SDK:basics#negate` with 0 of 1 arguments as a function value; this version supports only calls with all arguments")
+        (basics("negate", []), "unsupported_value: m#f uses `morphir/SDK:basics#negate` with 0 of 1 arguments as a value; in Blood a function can only be an argument of a call")
     ]
     for case in cases { assert value_code("", INT, case.0) == case.1 }
     assert value_code("", INT, int("9223372036854775807")).contains("    9223372036854775807\n")

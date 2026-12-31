@@ -1,7 +1,8 @@
 /// What a value can use: the functions and constructors of the Library and of the Morphir SDK.
 namespace morphir_blood_gen
 
-/// A function. The types have no aliases.
+/// A function. The types have no aliases, and `output` is not a function: a definition that gives a
+/// function has more `inputs`.
 struct Callee {
     /// The full Blood name.
     path: str
@@ -83,11 +84,13 @@ fn Generator.add_callees(mut g: Generator, modules: Vec<morphir_ir.v4.ModuleDefi
     }
 }
 
-priv fn callee(path: str, home: str, inputs: Vec<morphir_ir.v4.Type>, output: morphir_ir.v4.Type) -> Callee {
+fn callee(path: str, home: str, inputs: Vec<morphir_ir.v4.Type>, output: morphir_ir.v4.Type) -> Callee {
     let type_params: Vec<morphir_ir.Name> = []
+    let all = inputs.clone()
+    let result = split_function(output, mut all)
     for input in inputs { add_variables(input, mut type_params) }
     add_variables(output, mut type_params)
-    Callee { path: path.clone(), home: home.clone(), type_params, inputs: inputs.clone(), output: output.clone() }
+    Callee { path: path.clone(), home: home.clone(), type_params, inputs: all, output: result }
 }
 
 priv fn Generator.add_constructors(mut g: Generator, module: morphir_ir.v4.ModuleDefinition, entry: morphir_ir.v4.DefinitionEntry<morphir_ir.v4.TypeDefinition>) {
@@ -137,6 +140,7 @@ priv fn Generator.add_constructor(mut g: Generator, module: morphir_ir.v4.Module
 priv fn Generator.add_sdk(mut g: Generator) {
     // A test reads the list, so it is always correct.
     let list = morphir_ir.read(sdk_spec_text()) catch { morphir_ir.Refusal { .. } => return }
+    g.add_group_values()
     let available: Set<str> = Set.new()
     for source in sdk_sources() { let _ = available.insert(source.path.clone()) }
     if list.file.distribution() is .V4 { body } && body.contents is .Specs { modules, .. } {
@@ -161,7 +165,8 @@ priv fn Generator.add_sdk(mut g: Generator) {
             for entry in module.values {
                 let inputs: Vec<morphir_ir.v4.Type> = []
                 for input in entry.value.inputs { inputs.push(input.tpe.clone()) }
-                g.callees.functions.insert("$SDK:$name#${entry.name.text()}", callee("morphir_sdk.$name.${value_name(entry.name)}", "", inputs, entry.value.output))
+                let function = morphir_ir.FQName { package: body.package.clone(), module: module.name.clone(), local: entry.name.clone() }
+                g.add_sdk_function(function, "morphir_sdk.$name.${value_name(entry.name)}", inputs, entry.value.output)
             }
         }
     }

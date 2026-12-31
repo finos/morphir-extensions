@@ -26,25 +26,44 @@ fn Generator.value_definition(mut g: Generator, entry: morphir_ir.v4.DefinitionE
     let callee = g.callees.functions.get_cloned(origin.definition) ?? return .None
     let scope = g.with_params(callee.type_params, origin)
     let b = Body.new(root_name(g.package), callee.type_params)
-    for i in 0..callee.inputs.len() {
-        let name = entry.value.inputs[i].name.clone()
-        for other in 0..i {
-            if entry.value.inputs[other].name == name { b.problem("name_collision", "has two parameters with the name `${name.text()}`") }
-        }
-        let tpe = b.terms.add_type(callee.inputs[i], Map.new())
-        let _ = b.bind(name, tpe)
+    let types: Vec<u64> = []
+    for input in callee.inputs { types.push(b.terms.add_type(input, Map.new())) }
+    let params: Vec<u64> = []
+    for input in entry.value.inputs {
+        for other in params { if b.locals[other].name == .Some(input.name.clone()) { b.problem("name_collision", "has two parameters with the name `${input.name.text()}`") } }
+        params.push(b.bind(input.name, types[params.len()]))
     }
-    let result = g.lower(mut b, value)
+    let result = g.lower_parameters(mut b, value, types, mut params)
     let output = b.terms.add_type(callee.output, Map.new())
     b.expect(b.expressions[result].tpe, output, "its result")
     b.finish()
+    if b.problems.is_empty() { b.check_functions() }
     b.check_numbers()
+    let used: Vec<u64> = []
+    if b.problems.is_empty() {
+        used = b.used_functions(result)
+        b.find_captures(used)
+        b.check_shared_functions(result, used)
+    }
     for problem in b.problems { g.problem(problem.code, origin.definition, problem.message) }
     if !b.problems.is_empty() { return .None }
-    let after = g.function_text(mut b, callee, result, origin, scope) catch { e => {
+    for index in used { b.functions[index].path = g.local_path(origin, entry.name, b.functions[index].name) }
+    let after = g.function_text(mut b, FunctionCode { path: origin.path.clone(), type_params: callee.type_params.clone(), params, output, body: result }, scope) catch { e => {
         g.unsupported(origin.definition, "its code", e)
         return .None
     } }
+    for index in used {
+        let f = b.functions[index].clone()
+        // The function gets the content of a `Box`.
+        for local in f.captures { b.locals[local].is_boxed = false }
+        let all = f.captures.clone()
+        all.append_cloned(f.params)
+        let text = g.function_text(mut b, FunctionCode { path: f.path.clone(), type_params: f.type_params.clone(), params: all, output: f.output, body: f.body }, scope) catch { e => {
+            g.unsupported(origin.definition, "the local function `${f.name.text()}`", e)
+            return .None
+        } }
+        after.push("\n// The local function `${f.name.text()}` of `${last_part(origin.path)}`.\npriv $text")
+    }
     .Some(ItemCode { path: origin.path.clone(), is_private: origin.is_private, before: doc_text(entry.doc), derive: "", after })
 }
 
@@ -70,20 +89,63 @@ priv fn Body.check_numbers(mut b: Body) {
     }
 }
 
-priv fn Generator.function_text(mut g: Generator, mut b: Body, callee: Callee, result: u64, origin: Origin, scope: Scope) -> str fails { Unsupported } {
-    let params: Vec<str> = []
-    for i in 0..callee.inputs.len() {
-        let tpe = g.full_type_text(callee.inputs[i], scope) catch { e => {
-            fail Unsupported { code: e.code.clone(), reason: "the parameter `${b.locals[i].name.text()}`: ${e.reason}" }
-        } }
-        check_nesting(tpe)?
-        params.push("${b.locals[i].text}: $tpe")
+/// The name for a local function outside its definition.
+priv fn Generator.local_path(mut g: Generator, origin: Origin, definition: morphir_ir.Name, name: morphir_ir.Name) -> str {
+    let count: u64 = 1
+    while true {
+        let path = "${origin.scope.namespace_name}.${extra_name("${definition.text()}-${name.text()}", count)}"
+        if g.local_paths.insert(path.clone()) { return path }
+        count += 1
     }
-    let output = g.full_type_text(callee.output, scope) catch { e => fail Unsupported { code: e.code.clone(), reason: "its result: ${e.reason}" } }
-    check_nesting(output)?
-    let lines = g.lines(mut b, result, true, scope)?
-    let name = "${last_part(origin.path)}${bounds_text(callee.type_params)}"
+    ""
+}
+
+/// The parts of a function. The numbers are indexes in `Body`.
+struct FunctionCode {
+    path: str
+    type_params: Vec<morphir_ir.Name>
+    params: Vec<u64>
+    output: u64
+    body: u64
+}
+
+priv fn Generator.function_text(mut g: Generator, mut b: Body, f: FunctionCode, scope: Scope) -> str fails { Unsupported } {
+    b.parts = 0
+    b.depth = 0
+    b.chain = 0
+    let params: Vec<str> = []
+    for local in f.params {
+        let tpe = g.parameter_text(mut b, b.locals[local].tpe, scope) catch { e => {
+            fail Unsupported { code: e.code.clone(), reason: "the parameter `${b.locals[local].text}`: ${e.reason}" }
+        } }
+        params.push("${b.locals[local].text}: $tpe")
+    }
+    let output = g.term_text(mut b, f.output, scope) catch { e => fail Unsupported { code: e.code.clone(), reason: "its result: ${e.reason}" } }
+    let lines = g.lines(mut b, f.body, true, scope)?
+    let name = "${last_part(f.path)}${bounds_text(f.type_params)}"
     "fn ${bracketed("$name(", params, ") -> $output {")}\n    ${indented(lines.text)}\n}\n"
+}
+
+/// The Blood type of a parameter, which can be a function.
+priv fn Generator.parameter_text(mut g: Generator, mut b: Body, term: u64, scope: Scope) -> str fails { Unsupported } {
+    let inputs: Vec<u64> = []
+    let at = term
+    while b.terms.get(at) is .Function { parameter, result } {
+        inputs.push(parameter)
+        at = result
+    }
+    let output = g.term_text(mut b, at, scope)?
+    if inputs.is_empty() { return output }
+    let items: Vec<str> = []
+    for input in inputs {
+        if b.terms.is_function(input) { fail unsupported("in Blood the parameter of an argument cannot be a function") }
+        items.push(g.term_text(mut b, input, scope)?)
+    }
+    // `(A, B) -> C` has two parameters, so a tuple needs its own brackets.
+    let is_simple = items.len() == 1 && !items[0].starts_with("(")
+    let text = if is_simple { "${items[0]} -> $output" } else { "(${std.text.join(items, ", ")}) -> $output" }
+    check_nesting(text)?
+    text
 }
 
 /// The type parameters of a function with the traits that generated code can need.
@@ -92,9 +154,8 @@ priv fn bounds_text(params: Vec<morphir_ir.Name>) -> str {
     let out: Vec<str> = []
     for param in params {
         let class = class_of(param)
-        let text = "${type_name(param)}: std.Eq + std.Clone + std.Storable"
+        let text = "${type_name(param)}: std.Eq + std.Ord + std.Clone + std.Storable"
         if class.is_number { text.push(" + morphir_sdk.basics.Number") }
-        if class.is_number || class.is_comparable { text.push(" + std.Ord") }
         if class.is_appendable { text.push(" + morphir_sdk.basics.Appendable") }
         out.push(text)
     }
@@ -233,6 +294,14 @@ priv fn Generator.code(mut g: Generator, mut b: Body, expression: u64, is_known:
                 g.match_code(mut b, value, cases, tpe, is_known, scope)?
             }
         }
+        .Closure { params, body } => {
+            let known: Vec<bool> = []
+            for _ in params { known.push(true) }
+            g.closure_code(mut b, params, body, known, true, scope)?
+        }
+        .Function { key } => g.function_name(key, scope)
+        .Invoke { local, args } => atom(bracketed("${b.locals[local].text}(", g.argument_texts(mut b, args, scope)?, ")"))
+        .CallLocal { function, args } => g.local_call_code(mut b, function, args, scope)?
         .Unit => atom("()")
         // The generator does not write a definition with a problem.
         .Missing => atom("()")
@@ -434,7 +503,11 @@ priv fn Generator.call_code(mut g: Generator, mut b: Body, call: CallParts, is_k
     if callee.home != "" { g.use_type(callee.path, callee.home, scope) }
     let items: Vec<str> = []
     let named: Vec<morphir_ir.Name> = []
-    for i in 0..call.args.len() {
+    for i in callee.order() {
+        if is_function(callee.inputs[i]) {
+            items.push(g.function_argument(mut b, call.args[i], callee.inputs[i], mut named, scope)?.item())
+            continue
+        }
         let before = named.len()
         add_variables(callee.inputs[i], mut named)
         let has_variables = !is_closed_type(callee.inputs[i])
@@ -445,6 +518,94 @@ priv fn Generator.call_code(mut g: Generator, mut b: Body, call: CallParts, is_k
     if !is_known && named.len() < callee.type_params.len() { for term in call.types { types.push(g.term_text(mut b, term, scope)?) } }
     let path = if types.is_empty() { callee.path.clone() } else { "${callee.path}<${std.text.join(types, ", ")}>" }
     atom(bracketed("$path(", items, ")"))
+}
+
+/// The order of the arguments in Blood. The functions of `morphir_sdk` have their functions last.
+priv fn Callee.order(c: Callee) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let functions: Vec<u64> = []
+    for i in 0..c.inputs.len() { if c.home == "" && is_function(c.inputs[i]) { functions.push(i) } else { out.push(i) } }
+    out.append_move(functions)
+    out
+}
+
+/// The code for an argument with the function type `declared`. `named` has the type variables that the
+/// arguments before it show.
+@inline(never)
+priv fn Generator.function_argument(mut g: Generator, mut b: Body, arg: u64, declared: morphir_ir.v4.Type, mut named: Vec<morphir_ir.Name>, scope: Scope) -> Code fails { Unsupported } {
+    let inputs: Vec<morphir_ir.v4.Type> = []
+    let output = split_function(declared, mut inputs)
+    let known: Vec<bool> = []
+    for input in inputs {
+        let before = named.len()
+        add_variables(input, mut named)
+        known.push(named.len() == before)
+    }
+    let before = named.len()
+    add_variables(output, mut named)
+    match b.expressions[arg].node.clone() {
+        .Closure { params, body } => g.closure_code(mut b, params, body, known, named.len() == before, scope)?
+        _ => g.code(mut b, arg, false, scope)?
+    }
+}
+
+/// `known` says for each parameter that Blood finds its type.
+@inline(never)
+priv fn Generator.closure_code(mut g: Generator, mut b: Body, params: Vec<u64>, body: u64, known: Vec<bool>, is_result_known: bool, scope: Scope) -> Code fails { Unsupported } {
+    b.enter()?
+    let names: Vec<str> = []
+    for i in 0..params.len() {
+        let local = b.locals[params[i]].clone()
+        if !known[i] {
+            names.push("${local.text}: ${g.term_text(mut b, local.tpe, scope)?}")
+        } else {
+            names.push(if local.name is .None && !local.is_used { "_" } else { local.text })
+        }
+    }
+    let lines = g.lines(mut b, body, is_result_known, scope)?
+    b.depth -= 1
+    let head = std.text.join(names, ", ")
+    let line = "{ $head => ${lines.text} }"
+    atom(if lines.is_single && fits(line) { line } else { "{ $head =>\n    ${indented(lines.text)}\n}" })
+}
+
+/// The full name of a function.
+priv fn Generator.function_name(mut g: Generator, key: str, scope: Scope) -> Code {
+    let callee = g.callees.functions.get_cloned(key) ?? return atom("()")
+    if callee.home != "" { g.use_type(callee.path, callee.home, scope) }
+    atom(callee.path)
+}
+
+/// The code for arguments whose types Blood knows.
+priv fn Generator.argument_texts(mut g: Generator, mut b: Body, args: Vec<u64>, scope: Scope) -> Vec<str> fails { Unsupported } {
+    let out: Vec<str> = []
+    for arg in args { out.push(g.borrowed(mut b, arg, true, scope)?.item()) }
+    out
+}
+
+/// The call of a local function, which gets the locals that it uses before its arguments.
+@inline(never)
+priv fn Generator.local_call_code(mut g: Generator, mut b: Body, index: u64, args: Vec<u64>, scope: Scope) -> Code fails { Unsupported } {
+    let f = b.functions[index].clone()
+    let items: Vec<str> = []
+    for local in f.captures {
+        let code = Code { text: b.locals[local].text.clone(), level: ATOM, is_place: true, is_boxed: b.locals[local].is_boxed }
+        items.push(code.read())
+    }
+    items.append_move(g.argument_texts(mut b, args, scope)?)
+    let types: Vec<str> = []
+    for param in f.type_params { types.push(type_name(param)) }
+    let path = if types.is_empty() { f.path.clone() } else { "${f.path}<${std.text.join(types, ", ")}>" }
+    atom(bracketed("$path(", items, ")"))
+}
+
+/// True for an SDK function that the output writes in its own form, for example as an operator.
+fn has_own_code(key: str) -> bool {
+    match key {
+        "morphir/SDK:basics#not" | "morphir/SDK:basics#negate" | "morphir/SDK:basics#to-float" => true
+        "morphir/SDK:basics#compose-left" | "morphir/SDK:basics#compose-right" => true
+        _ => operator(key) is .Some(_)
+    }
 }
 
 /// True for a type without variables.

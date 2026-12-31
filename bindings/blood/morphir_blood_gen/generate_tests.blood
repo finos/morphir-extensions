@@ -18,7 +18,7 @@ Package {
 priv const MODULE_FILE: str = r#"// Generated from the Morphir module `examples/customer:domain`. Do not edit.
 namespace examples_customer.domain
 
-@derive(Eq, Show)
+@derive(Eq, Ord, Show)
 pub struct Customer {
     pub name: str
     pub age: i64

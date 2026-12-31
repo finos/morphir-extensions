@@ -70,15 +70,15 @@ test "a package cannot have the name of a package that the output needs" {
 test "an alias of another type is replaced by its target" {
     let types = "${alias_json("rate", "", "\"morphir/SDK:basics#float\"")},${alias_json("rates", "\"a\"", "{\"Tuple\":{\"elements\":[\"a\",\"acme/orders:m#rate\"]}}")}"
     let holder = alias_json("holder", "", record_json("\"x\":{\"Reference\":{\"fqname\":\"acme/orders:m#rates\",\"args\":[$INT]}}"))
-    assert code("$types,$holder") == "@derive(Eq, Show)\npub struct Holder {\n    pub x: (i64, f64)\n}\n"
+    assert code("$types,$holder") == "@derive(Eq, Ord, Show)\npub struct Holder {\n    pub x: (i64, f64)\n}\n"
 }
 
 test "records with the same fields use one struct" {
     let point = alias_json("point", "", record_json("\"x\":$INT,\"y\":$INT_LIST"))
     let position = alias_json("position", "", record_json("\"y\":$INT_LIST,\"x\":$INT"))
     let holder = alias_json("holder", "", record_json("\"a\":\"acme/orders:m#point\",\"b\":\"acme/orders:m#position\",\"c\":${record_json("\"y\":$INT_LIST,\"x\":$INT")}"))
-    let struct_code = "@derive(Eq, Show)\npub struct Point {\n    pub x: i64\n    pub y: Vec<i64>\n}\n"
-    let holder_code = "@derive(Eq, Show)\npub struct Holder {\n    pub a: acme_orders.m.Point\n    pub b: acme_orders.m.Point\n    pub c: acme_orders.m.Point\n}\n"
+    let struct_code = "@derive(Eq, Ord, Show)\npub struct Point {\n    pub x: i64\n    pub y: Vec<i64>\n}\n"
+    let holder_code = "@derive(Eq, Ord, Show)\npub struct Holder {\n    pub a: acme_orders.m.Point\n    pub b: acme_orders.m.Point\n    pub c: acme_orders.m.Point\n}\n"
     assert code("$point,$position,$holder") == "$struct_code\n// `Position` has the same fields as `acme_orders.m.Point` and uses that struct.\n\n$holder_code"
 }
 
@@ -94,14 +94,14 @@ test "a generic record comes before a record with fixed types" {
 
 test "a private type is priv until another module uses it" {
     let secret = alias_json("secret", "", record_json("\"key\":$INT")).replace("Public", "Private")
-    assert code(secret).starts_with("@derive(Eq, Show)\npriv struct Secret {")
+    assert code(secret).starts_with("@derive(Eq, Ord, Show)\npriv struct Secret {")
     // A public alias with the same fields needs the struct.
     assert code("$secret,${alias_json("open", "", record_json("\"key\":$INT"))}").contains("\npub struct Secret {")
 }
 
 test "a recursive argument in a tuple or a generic type has a box" {
     let tree = custom_json("tree", "\"a\"", "\"leaf\":[],\"node\":[[\"both\",{\"Tuple\":{\"elements\":[{\"Reference\":{\"fqname\":\"acme/orders:m#tree\",\"args\":[\"a\"]}},\"a\"]}}],[\"next\",{\"Reference\":{\"fqname\":\"acme/orders:m#tree\",\"args\":[\"a\"]}}]]")
-    assert code(tree) == "@derive(Eq, Show)\npub enum Tree<A> {\n    Leaf\n    Node(Box<(acme_orders.m.Tree<A>, A)>, acme_orders.m.Tree<A>)\n}\n"
+    assert code(tree) == "@derive(Eq, Ord, Show)\npub enum Tree<A> {\n    Leaf\n    Node(Box<(acme_orders.m.Tree<A>, A)>, acme_orders.m.Tree<A>)\n}\n"
 }
 
 test "a type without values" {

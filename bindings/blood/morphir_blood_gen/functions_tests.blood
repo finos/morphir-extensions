@@ -1,0 +1,143 @@
+namespace morphir_blood_gen
+
+priv fn lambda(name: str, body: str) -> str { "{\"Lambda\":{\"pattern\":${name_pattern(name)},\"body\":$body}}" }
+priv fn sdk(name: str, args: [str]) -> str { call("morphir/SDK:$name", args) }
+priv fn add(a: str, b: str) -> str { basics("add", [a.clone(), b.clone()]) }
+priv fn field_function(name: str) -> str { "{\"FieldFunction\":{\"name\":\"$name\"}}" }
+priv fn function_type_json(parameter: str, result: str) -> str { "{\"Function\":{\"parameterType\":$parameter,\"returnType\":$result}}" }
+priv fn definition_json(inputs: str, output: str, body: str) -> str { "{\"ExpressionBody\":{\"inputTypes\":{$inputs},\"outputType\":$output,\"body\":$body}}" }
+priv fn let_function(name: str, inputs: str, body: str, rest: str) -> str { "{\"LetDefinition\":{\"name\":\"$name\",\"definition\":${definition_json(inputs, INT, body)},\"in\":$rest}}" }
+priv const XS: str = "\"xs\":{\"Reference\":{\"fqname\":\"morphir/SDK:list#list\",\"args\":[\"morphir/SDK:basics#int\"]}}"
+
+/// The code of a function with the parameter `xs` that gives `List.map function xs`.
+priv fn mapped(function: str) -> str {
+    let code = value_code("$XS,\"n\":$INT", INT_LIST, sdk("list#map", [function.clone(), named("xs")]))
+    let start = "pub fn f(xs: Vec<i64>, n: i64) -> Vec<i64> {\n    "
+    if code.starts_with(start) { code[start.len()..code.find("\n}\n") ?? 0].clone() } else { code }
+}
+
+test "a function argument is a closure or a name" {
+    assert mapped(lambda("x", add(named("x"), named("n")))) == "morphir_sdk.list.map(xs, { x => x + n })"
+    assert mapped(lambda("x", int("1"))) == "morphir_sdk.list.map(xs, { x => 1i64 })"
+    assert mapped(basics("abs", [])) == "morphir_sdk.list.map(xs, morphir_sdk.basics.abs)"
+    // Blood has an operator here, and not a function.
+    assert mapped(basics("negate", [])) == "morphir_sdk.list.map(xs, { arg_ => -arg_ })"
+    assert mapped(basics("max", [named("n")])) == "morphir_sdk.list.map(xs, { arg_ => morphir_sdk.basics.max(n, arg_) })"
+    assert mapped(basics("compose-right", [basics("abs", []), basics("add", [int("1")])])) == "morphir_sdk.list.map(xs, { arg_ => 1 + morphir_sdk.basics.abs(arg_) })"
+    assert mapped(basics("compose-left", [basics("abs", []), basics("add", [int("1")])])) == "morphir_sdk.list.map(xs, { arg_ => morphir_sdk.basics.abs(1 + arg_) })"
+}
+
+test "a closure in a closure uses the parameters of both" {
+    let inner = sdk("list#sum", [sdk("list#map", [lambda("y", add(add(named("x"), named("y")), named("n"))), named("xs")])])
+    assert mapped(lambda("x", inner)) == "morphir_sdk.list.map(\n        xs,\n        { x => morphir_sdk.list.sum(morphir_sdk.list.map(xs, { y => x + y + n })) },\n    )"
+}
+
+test "a parameter that is a function" {
+    let types = "\"value\":\"a\",\"function\":${function_type_json("\"a\"", "\"b\"")}"
+    let apply_to = value_json("apply-to", types, "\"b\"", apply(named("function"), [named("value")]))
+    let use = value_json("f", "\"p\":\"acme/orders:m#point\"", INT, call("acme/orders:m#apply-to", [named("p"), field_function("x")]))
+    let outcome = generate_values("$apply_to,$use")
+    assert problems(outcome) == ""
+    let text: str = ""
+    for file in outcome.files { if file.path == "acme_orders/m.blood" { text = file.text.clone() } }
+    assert text.contains("    value: A,\n    function: A -> B,\n) -> B {\n    function(value)\n}\n")
+    assert text.contains("pub fn f(p: acme_orders.m.Point) -> i64 {\n    acme_orders.m.apply_to(p, { arg_ => arg_.x })\n}\n")
+}
+
+test "a definition that gives a function has more parameters" {
+    let output = function_type_json(INT, INT)
+    assert value_code("\"n\":$INT", output, lambda("x", add(named("n"), named("x")))) == "pub fn f(n: i64, x: i64) -> i64 {\n    n + x\n}\n"
+    assert value_code("\"n\":$INT", output, basics("max", [named("n")])) == "pub fn f(n: i64, arg_: i64) -> i64 {\n    morphir_sdk.basics.max(n, arg_)\n}\n"
+    let branches = if_json(basics("equal", [named("n"), int("0")]), basics("abs", []), lambda("x", named("n")))
+    assert value_code("\"n\":$INT", output, branches) == "pub fn f(n: i64, arg_: i64) -> i64 {\n    if n == 0 {\n        morphir_sdk.basics.abs(arg_)\n    } else {\n        let _: i64 = arg_\n        n\n    }\n}\n"
+}
+
+test "a second name for a parameter that is a function" {
+    let output = function_type_json(FUNCTION, INT)
+    let last = lambda("g", let_json("k", int("2"), apply(named("g"), [named("k")])))
+    let text = value_code("\"n\":$INT", output, let_json("m", int("1"), last))
+    assert text == "pub fn f(n: i64, arg_: i64 -> i64) -> i64 {\n    let m: i64 = 1\n    let k: i64 = 2\n    arg_(k)\n}\n"
+}
+
+test "a local function moves out" {
+    let body = add(add(named("x"), named("n")), named("k"))
+    let uses = add(apply(named("g"), [int("1")]), apply(named("g"), [int("2")]))
+    let text = value_code("\"n\":$INT", INT, let_json("k", int("5"), let_function("g", "\"x\":$INT", body, uses)))
+    assert text == "pub fn f(n: i64) -> i64 {\n    let k: i64 = 5\n    acme_orders.m.f_g_(n, k, 1) + acme_orders.m.f_g_(n, k, 2)\n}\n\n// The local function `g` of `f`.\npriv fn f_g_(n: i64, k: i64, x: i64) -> i64 {\n    x + n + k\n}\n"
+    // A local function without a use is not in the output.
+    assert value_code("\"n\":$INT", INT, let_function("g", "\"x\":$INT", body.replace("\"k\"", "\"n\""), named("n"))) == "pub fn f(n: i64) -> i64 {\n    n\n}\n"
+}
+
+/// `if x == 0 then last else other (x - 1)`
+priv fn step(other: str, last: str) -> str {
+    if_json(basics("equal", [named("x"), int("0")]), last, apply(named(other), [basics("subtract", [named("x"), int("1")])]))
+}
+
+test "local functions that call each other" {
+    let definitions = "\"g\":${definition_json("\"x\":$INT", INT, step("h", named("n")))},\"h\":${definition_json("\"x\":$INT", INT, step("g", int("0")))}"
+    let body = "{\"LetRecursion\":{\"definitions\":{$definitions},\"in\":${apply(named("g"), [int("3")])}}}"
+    let text = value_code("\"n\":$INT", INT, body)
+    assert text.contains("    acme_orders.m.f_g_(n, 3)\n")
+    // `h` uses `n` only through `g`.
+    assert text.contains("priv fn f_h_(n: i64, x: i64) -> i64 {\n    if x == 0 { 0 } else { acme_orders.m.f_g_(n, x - 1) }\n}\n")
+}
+
+test "a function in data is refused" {
+    let point = "\"p\":\"acme/orders:m#point\""
+    assert generate_modules("\"m\":{\"Public\":{\"types\":{${alias_json("job", "", record_json("\"run\":$FUNCTION"))}},\"values\":{}}}").diagnostics[0].message == "acme/orders:m#job has a problem in the field `run`: a function cannot be a part of data"
+    let message = "as a value; in Blood a function can only be an argument of a call"
+    let functions = "{\"Reference\":{\"fqname\":\"morphir/SDK:list#list\",\"args\":[$FUNCTION]}}"
+    assert value_code(point, INT, sdk("list#length", [list_json(basics("abs", []))])) == "unsupported_value: m#f uses `morphir/SDK:basics#abs` with 0 of 1 arguments $message"
+    assert value_code(point, INT, sdk("list#length", [list_json(lambda("x", named("x")))])) == "unsupported_value: m#f uses a lambda $message"
+    assert value_code(point, INT, sdk("list#length", [list_json(field_function("x"))])) == "unsupported_value: m#f uses the field function `.x` $message"
+    assert value_code("\"g\":$FUNCTION", INT, sdk("list#length", [list_json(named("g"))])) == "unsupported_value: m#f uses a function in data $message"
+    assert value_code("", functions, list_json("")) == "unsupported_type: m#f has a problem in its code: its result: a function cannot be a part of data"
+    assert value_code("\"g\":${function_type_json(FUNCTION, INT)}", INT, int("1")) == "unsupported_type: m#f has a problem in its code: the parameter `g`: in Blood the parameter of an argument cannot be a function"
+    let local = let_function("g", "\"x\":$INT", named("x"), sdk("list#length", [list_json(named("g"))]))
+    assert value_code("", INT, local) == "unsupported_value: m#f uses the local function `g` with 0 of 1 arguments $message"
+}
+
+test "a function in two arguments of one call is refused" {
+    let g = "\"g\":$FUNCTION,$XS"
+    let message = "unsupported_value: m#f uses the function `g` in two arguments of one call, which Blood does not permit"
+    let types = "\"h\":$FUNCTION,\"k\":$FUNCTION"
+    let both = value_json("both", types, INT, apply(named("h"), [apply(named("k"), [int("1")])]))
+    let first = value_json("f", g, INT, call("acme/orders:m#both", [named("g"), named("g")]))
+    let second = value_json("f", g, INT, call("acme/orders:m#both", [lambda("x", apply(named("g"), [named("x")])), basics("compose-left", [named("g"), named("g")])]))
+    assert problems(generate_values("$both,$first")) == message && problems(generate_values("$both,$second")) == message
+    // One argument after the other is possible, also for a local function that uses `g` itself.
+    let local = let_function("h", "\"x\":$INT", apply(named("g"), [named("x")]), apply(named("h"), [apply(named("g"), [int("1")])]))
+    assert value_code(g, INT, local).contains("acme_orders.m.f_h_(g, g(1))")
+    let map = sdk("list#map", [named("g"), sdk("list#map", [named("g"), named("xs")])])
+    assert value_code(g, INT_LIST, map) == "pub fn f(g: i64 -> i64, xs: Vec<i64>) -> Vec<i64> {\n    morphir_sdk.list.map(morphir_sdk.list.map(xs, g), g)\n}\n"
+}
+
+test "aggregations" {
+    let points = "\"ps\":{\"Reference\":{\"fqname\":\"morphir/SDK:list#list\",\"args\":[\"acme/orders:m#point\"]}}"
+    let floats = "{\"Reference\":{\"fqname\":\"morphir/SDK:list#list\",\"args\":[$FLOAT]}}"
+    let sum = sdk("aggregate#sum-of", [field_function("y")])
+    let total = sdk("aggregate#aggregate", [lambda("key", lambda("inputs", apply(named("inputs"), [sum.clone()]))), sdk("aggregate#group-by", [field_function("x"), named("ps")])])
+    assert value_code(points, floats, total) == "pub fn f(ps: Vec<acme_orders.m.Point>) -> Vec<f64> {\n    morphir_sdk.aggregate.aggregate(\n        morphir_sdk.aggregate.group_by(ps, { arg_ => arg_.x }),\n        { key, inputs => morphir_sdk.aggregate.sum_of(inputs, { arg_ => arg_.y }) },\n    )\n}\n"
+    let named_sum = "{\"LetDefinition\":{\"name\":\"s\",\"definition\":${definition_json("", "{\"Reference\":{\"fqname\":\"morphir/SDK:aggregate#aggregation\",\"args\":[\"acme/orders:m#point\",$INT]}}", sum)},\"in\":${sdk("aggregate#aggregate-map", [named("s"), lambda("t", lambda("p", named("t"))), named("ps")])}}}"
+    assert value_code(points, floats, named_sum).contains("uses an aggregation from a name; write it directly in the call that uses it")
+}
+
+test "an alias in the attribute of an input in version 3 gives no warning" {
+    let int_type = "[\"Reference\",{},[[[\"morphir\"],[\"s\",\"d\",\"k\"]],[[\"basics\"]],[\"int\"]],[]]"
+    let age_type = "[\"Reference\",{},[[[\"acme\"],[\"orders\"]],[[\"m\"]],[\"age\"]],[]]"
+    let function = "{\"inputTypes\":[[[\"x\"],$age_type,$int_type]],\"outputType\":$int_type,\"body\":[\"Variable\",$int_type,[\"x\"]]}"
+    let use = "[\"Apply\",$int_type,[\"Variable\",[\"Function\",{},$int_type,$int_type],[\"g\"]],[\"Literal\",$int_type,[\"WholeNumberLiteral\",1]]]"
+    let value = "{\"inputTypes\":[],\"outputType\":$int_type,\"body\":[\"LetDefinition\",$int_type,[\"g\"],$function,$use]}"
+    let age = "[[\"age\"],{\"access\":\"Public\",\"value\":{\"doc\":\"\",\"value\":[\"TypeAliasDefinition\",[],$int_type]}}]"
+    let module = "[[[\"m\"]],{\"access\":\"Public\",\"value\":{\"types\":[$age],\"values\":[[[\"f\"],{\"access\":\"Public\",\"value\":{\"doc\":\"\",\"value\":$value}}]]}}]"
+    let outcome = from_json("{\"formatVersion\":3,\"distribution\":[\"Library\",[[\"acme\"],[\"orders\"]],[],{\"modules\":[$module]}]}")
+    assert problems(outcome) == "" && !outcome.files.is_empty()
+}
+
+test "the sample with functions has no type attributes" {
+    provide { std.sys.Host } {
+        // The tests in `samples/functions/tests` call the generated code.
+        let model = std.sys.Fs.read_text("samples/functions/model.json")?
+        assert !model.contains("inferredType") && problems(from_json(model)) == ""
+    }
+}

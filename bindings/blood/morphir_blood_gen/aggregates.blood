@@ -1,0 +1,168 @@
+/// Calls of `Morphir.SDK.Aggregate`. An `Aggregation` holds functions, so it cannot be data in Blood.
+/// The generator therefore writes each one where it is used, as a function of the items of a group.
+namespace morphir_blood_gen
+
+priv const AGGREGATIONS: [str; 8] = ["count", "sum-of", "average-of", "minimum-of", "maximum-of", "weighted-average-of", "by-key", "with-filter"]
+
+/// The function at the start of a call.
+priv fn head_name(value: morphir_ir.v4.Value) -> Option<morphir_ir.FQName> {
+    match value.node {
+        .Apply { function, .. } => head_name(function.view())
+        .Reference { name } => .Some(name.clone())
+        _ => .None
+    }
+}
+
+/// The name of an aggregation function, without the module.
+priv fn aggregation_name(value: morphir_ir.v4.Value) -> Option<str> {
+    let name = head_name(value) ?? return .None
+    for other in AGGREGATIONS { if is_sdk(name, "aggregate#$other") { return .Some(other.clone()) } }
+    .None
+}
+
+/// The number of aggregations that an `aggregateMap` function has.
+priv fn aggregate_map_count(name: morphir_ir.FQName) -> u64 {
+    if is_sdk(name, "aggregate#aggregate-map") { return 1 }
+    for count in [2u64, 3, 4] { if is_sdk(name, "aggregate#aggregate-map-$count") { return count } }
+    0
+}
+
+/// True for an SDK function whose calls need `lower_aggregate`.
+fn is_aggregate_call(name: morphir_ir.FQName) -> bool {
+    aggregate_map_count(name) > 0 || is_sdk(name, "aggregate#by-key") || is_sdk(name, "aggregate#with-filter")
+}
+
+/// The expression for a call that has aggregations. Another call gives `None`.
+fn Generator.lower_aggregate(mut g: Generator, mut b: Body, value: morphir_ir.v4.Value, args: Vec<u64>) -> Option<u64> {
+    let .Apply { function, argument } = value.node else { return .None }
+    if head_name(value) is .Some(name) {
+        let count = aggregate_map_count(name)
+        if count > 0 { return .Some(g.lower_aggregate_map(mut b, value, args, count)) }
+        if aggregation_name(value) is .Some(_) { return .None }
+    }
+    if !args.is_empty() || aggregation_name(argument.view()) is .None { return .None }
+    // `function` is an aggregator, which is the list of the items here.
+    let found = g.lower(mut b, function.view())
+    let item = b.terms.open()
+    let aggregator = b.terms.sdk(sdk_name("$SDK:$AGGREGATOR"), [item])
+    b.expect(b.expressions[found].tpe, aggregator, "an aggregator")
+    let list = b.list_of(item)
+    let items = b.add(list, b.expressions[found].node.clone())
+    .Some(g.lower_aggregation(mut b, argument.view(), items, false))
+}
+
+/// The value of an aggregation for `items`. The outer filter replaces an inner one, as in Morphir.
+@inline(never)
+priv fn Generator.lower_aggregation(mut g: Generator, mut b: Body, value: morphir_ir.v4.Value, items: u64, is_filtered: bool) -> u64 {
+    if aggregation_name(value) is .None { return b.not_in_place() }
+    if value.node is .Apply { function, argument } && function.view().node is .Apply { function: head, argument: first } && head.view().node is .Reference { name } {
+        if is_sdk(name, "aggregate#by-key") { return g.lower_aggregation(mut b, argument.view(), items, is_filtered) }
+        if is_sdk(name, "aggregate#with-filter") {
+            if is_filtered { return g.lower_aggregation(mut b, argument.view(), items, true) }
+            let filter = g.lower_function(mut b, first.view(), 1)
+            let rest = g.lower_call(mut b, sdk_name("$SDK:list#filter"), [items, filter])
+            return g.lower_aggregation(mut b, argument.view(), rest, true)
+        }
+    }
+    g.lower_with(mut b, value, [items])
+}
+
+priv fn Body.not_in_place(mut b: Body) -> u64 {
+    b.problem("unsupported_value", "uses an aggregation from a name; write it directly in the call that uses it")
+    b.missing()
+}
+
+/// The function that `byKey` gives to an aggregation.
+priv fn aggregation_key(value: morphir_ir.v4.Value) -> Option<morphir_ir.v4.Value> {
+    if value.node is .Apply { function, argument } && function.view().node is .Apply { function: head, argument: first } && head.view().node is .Reference { name } {
+        if is_sdk(name, "aggregate#by-key") { return .Some(first.get()) }
+        if is_sdk(name, "aggregate#with-filter") { return aggregation_key(argument.view()) }
+    }
+    .None
+}
+
+priv fn add_arguments(value: morphir_ir.v4.Value, mut out: Vec<morphir_ir.v4.Value>) {
+    if value.node is .Apply { function, argument } {
+        add_arguments(function.view(), mut out)
+        out.push(argument.get())
+    }
+}
+
+/// `aggregateMap2 x y f list` is `List.map3 f xs ys list`, where `xs` has the value of the group for
+/// each item of the list.
+@inline(never)
+priv fn Generator.lower_aggregate_map(mut g: Generator, mut b: Body, value: morphir_ir.v4.Value, args: Vec<u64>, count: u64) -> u64 {
+    let values: Vec<morphir_ir.v4.Value> = []
+    add_arguments(value, mut values)
+    let found = values.len() + args.len()
+    if values.len() < count + 1 || found != count + 2 { return b.function_value("`aggregateMap` with $found of ${count + 2} arguments") }
+    let source = if values.len() == count + 2 { g.lower(mut b, values[count + 1]) } else { args[0] }
+    let item = b.terms.open()
+    let list = b.list_of(item)
+    b.expect(b.expressions[source].tpe, list, "the list of `aggregateMap`")
+    let depth = b.active.len()
+    let local = b.hidden(list)
+    let call: Vec<u64> = [g.lower_function(mut b, values[count], count + 1)]
+    for i in 0..count {
+        let key = g.lower_key(mut b, values[i], item)
+        let around = b.active.len()
+        let items = b.hidden(list)
+        let source_items = b.use_local(items)
+        let body = g.lower_aggregation(mut b, values[i], source_items, false)
+        b.active.truncate(around)
+        let tpe = b.terms.function([list], b.expressions[body].tpe)
+        let get_value = b.add(tpe, .Closure { params: [items], body })
+        let all = b.use_local(local)
+        call.push(g.lower_call(mut b, sdk_name("$SDK:aggregate#group-values"), [all, get_value, key]))
+    }
+    call.push(b.use_local(local))
+    b.active.truncate(depth)
+    let out = g.lower_call(mut b, sdk_name("$SDK:list#map-${count + 1}"), reversed(call))
+    let tpe = b.expressions[out].tpe
+    b.add(tpe, .Let { local, value: source, body: out })
+}
+
+/// The function that gives the key of an item. Without `byKey` all items have the same key.
+priv fn Generator.lower_key(mut g: Generator, mut b: Body, value: morphir_ir.v4.Value, item: u64) -> u64 {
+    if aggregation_key(value) is .Some(key) { return g.lower_function(mut b, key, 1) }
+    let zero = b.add(b.sdk("$SDK:basics#int"), .Literal { literal: .Integer { value: morphir_ir.Integer.from_i64(0) } })
+    let depth = b.active.len()
+    let local = b.hidden(item)
+    b.active.truncate(depth)
+    let tpe = b.terms.function([item], b.expressions[zero].tpe)
+    b.add(tpe, .Closure { params: [local], body: zero })
+}
+
+/// The type of an SDK function in Blood. An aggregation function gets the items as its last argument,
+/// and there is no function for a call that has aggregations.
+fn Generator.add_sdk_function(mut g: Generator, name: morphir_ir.FQName, path: str, inputs: Vec<morphir_ir.v4.Type>, output: morphir_ir.v4.Type) {
+    if is_aggregate_call(name) { return }
+    let all: Vec<morphir_ir.v4.Type> = []
+    for input in inputs { all.push(g.expander.expand(input) catch { Unsupported { .. } => return }) }
+    let result = g.expander.expand(output) catch { Unsupported { .. } => return }
+    if output.node is .Reference { name: found, args } && is_sdk(found, "aggregate#aggregation") {
+        all.push(list_type(args[0]))
+        result = sdk_type("$SDK:basics#float")
+    }
+    g.callees.functions.insert(name.text(), callee(path, "", all, result))
+}
+
+fn list_type(item: morphir_ir.v4.Type) -> morphir_ir.v4.Type {
+    morphir_ir.v4.Type { node: .Reference { name: sdk_name("$SDK:list#list"), args: [item.clone()] } }
+}
+
+/// Adds `group_values`, which is not a function of Morphir.
+fn Generator.add_group_values(mut g: Generator) {
+    let item = variable_type("a")
+    let float = sdk_type("$SDK:basics#float")
+    let get_key = function_type(item, variable_type("key"))
+    let get_value = function_type(list_type(item), float)
+    let name = sdk_name("$SDK:aggregate#group-values")
+    g.add_sdk_function(name, "morphir_sdk.aggregate.group_values", [get_key, get_value, list_type(item)], list_type(float))
+}
+
+priv fn variable_type(name: str) -> morphir_ir.v4.Type { morphir_ir.v4.Type { node: .Variable { name: sdk_name("$SDK:basics#$name").local.clone() } } }
+
+priv fn function_type(parameter: morphir_ir.v4.Type, result: morphir_ir.v4.Type) -> morphir_ir.v4.Type {
+    morphir_ir.v4.Type { node: .Function { parameter: Box.new(parameter.clone()), result: Box.new(result.clone()) } }
+}

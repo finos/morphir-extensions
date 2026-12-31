@@ -58,16 +58,16 @@ Bead `morphir-k4gf` (label `repo:morphir-extensions`).
 
 ## 5. Functions as arguments
 
-- [ ] 5.1 Generate lambdas, function names, field functions and partial applications as
+- [x] 5.1 Generate lambdas, function names, field functions and partial applications as
   arguments (FUN-1); verify with nested closures that use parameters.
-- [ ] 5.2 Add parameters to a definition that returns a function; verify with the `applyTo`
+- [x] 5.2 Add parameters to a definition that returns a function; verify with the `applyTo`
   scenario.
-- [ ] 5.3 Move local functions out, also recursive ones, with the local values as parameters;
+- [x] 5.3 Move local functions out, also recursive ones, with the local values as parameters;
   verify with tests that call them.
-- [ ] 5.4 Refuse functions in data; verify with a record field and a list.
-- [ ] 5.5 Add Dict, Set, Key and Aggregate, and the rule for `Aggregate.aggregate`; verify with
+- [x] 5.4 Refuse functions in data; verify with a record field and a list.
+- [x] 5.5 Add Dict, Set, Key and Aggregate, and the rule for `Aggregate.aggregate`; verify with
   unit tests for the order of keys and the examples in the Aggregate documentation.
-- [ ] 5.6 Generate the LCR example with a manual task, `blood:lcr`, from finos/morphir at a fixed
+- [x] 5.6 Generate the LCR example with a manual task, `blood:lcr`, from finos/morphir at a fixed
   commit; verify that there is no diagnostic and that `blood check` succeeds. Stop and
   change the design if a rule fails here.
 

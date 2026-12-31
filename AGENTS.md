@@ -96,9 +96,8 @@ A guest may import only `extism:host/env`. `rust:wasm` fails on any other import
 | `morphir_sdk` | The Morphir SDK functions that generated code calls; a part of each output |
 | `morphir_sdk_check` | Tests of `morphir_sdk` that stop a program; they need a C capability |
 
-The extension is in development and has no release. It generates the types of a Library
-and refuses values and the types of the SDK modules `Dict`, `Set`, `Decimal`, `Key` and
-`Aggregate`.
+The extension is in development and has no release. It generates the types and functions of
+a Library, and refuses functions in data and the SDK module `Decimal`.
 
 Blood tools are in `.config/mise/config.blood.toml`; select them with
 `MISE_ENV=blood`.
@@ -109,6 +108,7 @@ MISE_ENV=blood mise run blood:test
 MISE_ENV=blood mise run blood:mck     # Morphir Compatibility Kit
 MISE_ENV=blood mise run blood:wasm    # needs clang and wasm-ld of one LLVM version
 MISE_ENV=blood mise run blood:extension     # build, import check, Node session; needs the same tools
+MISE_ENV=blood mise run blood:lcr           # the LCR example, after a generator change; uses the network
 MISE_ENV=blood mise run blood:sdk-sources   # after a change in morphir_sdk
 MISE_ENV=blood mise run blood:sdk-spec      # after a change of the morphir-elm commit; uses the network
 ```

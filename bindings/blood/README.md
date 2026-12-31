@@ -14,7 +14,7 @@ in WebAssembly.
 | `morphir_blood_gen/` | The generator of the extension |
 | [`morphir_sdk/`](morphir_sdk/README.md) | The Morphir SDK functions for generated code |
 | `morphir_sdk_check/` | Tests of the SDK functions that stop the program. For tests only |
-| `samples/` | Morphir models for the tests of the generator. `values` also has its Elm source and tests that call the generated code |
+| `samples/` | Morphir models for the tests of the generator. `values` and `functions` also have their Elm source and tests that call the generated code |
 
 ## Development
 
@@ -28,9 +28,10 @@ MISE_ENV=blood mise run blood:test    # unit tests
 MISE_ENV=blood mise run blood:mck     # Morphir Compatibility Kit
 MISE_ENV=blood mise run blood:wasm    # WebAssembly build, import check and depth limit
 MISE_ENV=blood mise run blood:extension   # build and run the extension, and check its output
+MISE_ENV=blood mise run blood:lcr     # generate and check a large example; needs the network
 ```
 
-`blood:wasm` and `blood:extension` also need `clang` and `wasm-ld` of the same LLVM version, 18 or later:
+`blood:wasm`, `blood:extension` and `blood:lcr` also need `clang` and `wasm-ld` of the same LLVM version, 18 or later:
 `brew install llvm@22 lld@22` on macOS, or `apt-get install clang-18 lld-18` on Ubuntu. For
 another location, set `BLOOD_CC` and `BLOOD_WASM_LD`.
 

@@ -118,7 +118,8 @@ fn check_nesting(text: str) fails { Unsupported } {
     for i in 0..text.len() {
         let b = text.byte(i)
         if b == '<' || b == '(' { level += 1 }
-        if b == '>' || b == ')' { level -= 1 }
+        let is_arrow = b == '>' && text.byte(i - 1) == '-'
+        if b == ')' || (b == '>' && !is_arrow) { level -= 1 }
         if level > MAX_NESTING { fail unsupported("the Blood type has more than $MAX_NESTING levels") }
     }
 }
@@ -185,6 +186,10 @@ priv fn Generator.reference_text(mut g: Generator, name: morphir_ir.FQName, args
         "char#char" => g.sdk_type(key, "morphir_sdk.char.Char", args, 0, scope)?,
         "list#list" => g.sdk_type(key, scope.blood_type("Vec"), args, 1, scope)?,
         "maybe#maybe" => g.sdk_type(key, scope.blood_type("Option"), args, 1, scope)?,
+        "dict#dict" => g.sdk_type(key, "morphir_sdk.dict.Dict", args, 2, scope)?,
+        "set#set" => g.sdk_type(key, "morphir_sdk.set.Set", args, 1, scope)?,
+        // The items of the group that it aggregates.
+        "aggregate#aggregator" => g.sdk_type(key, scope.blood_type("Vec"), args, 1, scope)?,
         "result#result" => {
             check_arguments(key, count, 2)?
             // Morphir has the error first, and Blood has it last.
@@ -266,7 +271,8 @@ priv fn params_text(params: Vec<morphir_ir.Name>) -> str {
     "<${std.text.join(names, ", ")}>"
 }
 
-priv fn derive_text(scope: Scope) -> str { "@derive(${scope.blood_type("Eq")}, ${scope.blood_type("Show")})\n" }
+/// Each type has an order, so it can be the key of a `Dict`: `Aggregate.groupBy` permits each type.
+priv fn derive_text(scope: Scope) -> str { "@derive(${scope.blood_type("Eq")}, ${scope.blood_type("Ord")}, ${scope.blood_type("Show")})\n" }
 
 fn doc_text(doc: Option<str>) -> str {
     let out: str = ""

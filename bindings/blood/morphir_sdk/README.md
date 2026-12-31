@@ -23,16 +23,23 @@ Generated code writes these functions directly:
 | `basics#greater-than`, `basics#greater-than-or-equal` | `a > b`, `a >= b` |
 | `basics#not`, `basics#and`, `basics#or`, `basics#xor` | `!a`, `a && b`, `a \|\| b`, `a != b` |
 | `basics#compose-left`, `basics#compose-right` | `{ a => g(f(a)) }` |
+| `aggregate#by-key`, `aggregate#with-filter` | The key goes to `group_values`, the filter becomes `morphir_sdk.list.filter` |
+| `aggregate#aggregate-map`, `aggregate#aggregate-map-2`, `aggregate#aggregate-map-3`, `aggregate#aggregate-map-4` | `morphir_sdk.list.map_2(morphir_sdk.aggregate.group_values(list, key, value), list, f)` |
 
-These modules are not available yet:
+This module is not available yet:
 
 | Module |
 | --- |
-| `dict` |
-| `set` |
 | `decimal` |
-| `key` |
-| `aggregate` |
+
+## Aggregations
+
+An `Aggregation` of Morphir has functions in it, and Blood has no functions in data. Thus an
+aggregation is a function of the items of a group here: `sumOf .value` is
+`morphir_sdk.aggregate.sum_of(items, { a => a.value })`. An `Aggregator` is the list of the items.
+
+`morphir_sdk.aggregate.group_values` is not a function of Morphir. For each item of a list, it gives
+the value of the group of that item.
 
 ## Differences from Morphir
 
@@ -50,6 +57,11 @@ The reference is morphir-elm, which uses the numbers and texts of JavaScript.
 | `toUpper`, `toLower` | A character can become two: `ß` gives `SS` | One character for one character: `ß` stays |
 | `toLocaleUpper`, `toLocaleLower` | The locale of the computer | The same as `toUpper` and `toLower` |
 | A text position between the two halves of an emoji | Half a character | `U+FFFD` for the half |
+| The order of the entries of a `Dict` | The last new key first | By key, as in `elm/core`. Two dictionaries with the same entries are equal |
+| The groups of `groupBy` and `aggregate` | The last new group first | By key |
+| The items in a group | The last item first | The order of the list, as in the documentation of Morphir |
+| The types of a key of a `Dict` or a `Set` | A type that `elm/core` can compare | All types |
+| A change of a `Dict` or a `Set` | Time in proportion to the logarithm of the size | A copy, thus time in proportion to the size |
 | The order of texts | By UTF-16 units | By characters. Only characters above `U+FFFF` have a different place |
 | `sin`, `ln`, `power` and other functions of `Float` | | The last digit can be different |
 

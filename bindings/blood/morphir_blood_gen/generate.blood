@@ -17,6 +17,8 @@ struct Generator {
     callees: Callees
     /// The Blood names of the types and functions that a different namespace uses.
     used_outside: Set<str>
+    /// The names of local functions outside their definitions.
+    local_paths: Set<str>
 }
 
 fn Generator.new(package: morphir_ir.Path) -> Generator {
@@ -29,6 +31,7 @@ fn Generator.new(package: morphir_ir.Path) -> Generator {
         shapes: Shapes.new()
         callees: Callees.new()
         used_outside: Set.new()
+        local_paths: Set.new()
     }
 }
 
@@ -72,10 +75,12 @@ priv fn refused(r: morphir_ir.Refusal) -> Outcome {
     Outcome { files: [], diagnostics: [Diagnostic { severity: .Error, code: r.code.text(), message: r.message.clone(), place }] }
 }
 
-/// Puts the warnings of the library before the diagnostics of `outcome`.
+/// Puts the warnings of the library before the diagnostics of `outcome`. The attributes of an input
+/// are not necessary for Blood code, because an input also has a type.
 priv fn with_warnings(warnings: Vec<morphir_ir.Warning>, outcome: Outcome) -> Outcome {
     let diagnostics: Vec<Diagnostic> = []
     for w in warnings {
+        if w.code is .InputAttributesDropped { continue }
         let place: Place = .Input { pointer: w.path.clone() }
         diagnostics.push(Diagnostic { severity: .Warning, code: w.code.text(), message: w.message.clone(), place })
     }
