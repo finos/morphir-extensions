@@ -4,12 +4,12 @@ Bead `morphir-mcis` (label `repo:morphir-extensions`). The four groups can be on
 
 ## 1. The layout
 
-- [ ] 1.1 Add the file names of the specification to `morphir_ir`: the escape of a name, the paths of the
+- [x] 1.1 Add the file names of the specification to `morphir_ir`: the escape of a name, the paths of the
   manifest, modules, types and values, and the way back from a path (TREE-2); verify with unit tests for
   initialisms, reserved device names, a package `a` beside a package `a/b`, and the naming fixture.
-- [ ] 1.2 Add the shortened file names (TREE-6); verify with unit tests for the example of the
+- [x] 1.2 Add the shortened file names (TREE-6); verify with unit tests for the example of the
   specification, the limits 63 and 64, a directory that is too long, and two equal short names.
-- [ ] 1.3 Make functions for one classic type or value entry from the code for lists (TREE-2); verify that
+- [x] 1.3 Make functions for one classic type or value entry from the code for lists (TREE-2); verify that
   `blood:test`, `blood:mck` and `blood:lcr` give the same results as before.
 
 ## 2. Read a tree

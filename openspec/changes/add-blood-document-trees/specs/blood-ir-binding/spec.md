@@ -172,6 +172,10 @@ that is too long, record it in the module file, and refuse a tree that cannot fi
   `customer-relationship-management-record`, without its extensions
 - **THEN** the name is `customer-relati__44a101f8`, and `fileNames` in the module file has an entry for it
 
+#### Scenario: A type and a value of the same name
+- **WHEN** a module has a type and a value of the same name, and only the path of the value is too long
+- **THEN** both files get the same shortened name, and `fileNames` has one entry for it
+
 #### Scenario: Directory is too long
 - **WHEN** the directory of a module is longer than the budget
 - **THEN** the binding refuses with `invalid_distribution_shape` and names the path and the budget

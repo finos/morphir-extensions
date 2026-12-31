@@ -1,0 +1,180 @@
+namespace morphir_ir.tree
+
+/// The logical path of the file that describes a tree.
+pub const MANIFEST: str = "manifest"
+
+/// The extension of the files of a JSON tree.
+pub const JSON: str = ".json"
+
+/// The smallest path budget that the IR specification permits.
+pub const MIN_PATH_BUDGET: u64 = 64
+
+/// Refuses a path budget that is too small for a reader. Fails with `invalid_type`, the code of the
+/// IR specification for a manifest with such a budget.
+pub fn check_path_budget(budget: u64) fails { morphir_ir.Refusal } {
+    if budget < MIN_PATH_BUDGET {
+        fail morphir_ir.Refusal { code: .InvalidType, path: "", message: "the path budget must be at least ${MIN_PATH_BUDGET}, found ${budget}" }
+    }
+}
+
+/// The two directories of a tree.
+@derive(Copy, Eq, Show)
+pub enum Root {
+    /// `pkg/`: the package of the distribution.
+    Package
+    /// `deps/`: the packages that it uses.
+    Dependencies
+}
+
+@derive(Copy, Eq, Show)
+pub enum EntryKind { Type, Value }
+
+/// What a logical path holds. A `dir` starts with `pkg/` or `deps/`.
+@derive(Eq, Show)
+pub enum Place {
+    Manifest
+    Module { root: Root, dir: str }
+    Entry { root: Root, dir: str, stem: str, kind: EntryKind }
+    /// A file in `pkg/` or `deps/` that has no meaning in a tree.
+    Unknown
+    /// A file that is not in the tree.
+    Outside
+}
+
+/// How the text of a file is written.
+@derive(Copy, Eq, Show)
+pub enum Format { Json, Yaml }
+
+/// A path without its extension.
+@derive(Eq, Show)
+pub struct Document {
+    pub logical: str
+    pub format: Format
+}
+
+/// The document of a file path. `.None` for a file with another extension, which is not a part of
+/// a tree.
+pub fn document(path: str) -> Option<Document> {
+    if path.ends_with(".json") { return .Some(Document { logical: path[0..path.len() - 5].clone(), format: .Json }) }
+    if path.ends_with(".yaml") { return .Some(Document { logical: path[0..path.len() - 5].clone(), format: .Yaml }) }
+    if path.ends_with(".yml") { return .Some(Document { logical: path[0..path.len() - 4].clone(), format: .Yaml }) }
+    .None
+}
+
+/// Finds what a logical path holds. It does not check the names in the path.
+pub fn place(logical: str) -> Place {
+    if logical == MANIFEST { return .Manifest }
+    let root: Root = if logical.starts_with("pkg/") { .Package } else if logical.starts_with("deps/") { .Dependencies } else { return .Outside }
+    let end = logical.len()
+    while logical.byte(end - 1) != '/' { end -= 1 }
+    let dir: str = logical[0..end - 1].clone()
+    let leaf: str = logical[end..].clone()
+    if leaf == "module" { return .Module { root, dir } }
+    if leaf.len() > 5 && leaf.ends_with(".type") { return .Entry { root, dir, stem: leaf[0..leaf.len() - 5].clone(), kind: .Type } }
+    if leaf.len() > 6 && leaf.ends_with(".value") { return .Entry { root, dir, stem: leaf[0..leaf.len() - 6].clone(), kind: .Value } }
+    .Unknown
+}
+
+/// The directory of a package. In `deps/`, a segment `@` ends it, so that the package `a` with the
+/// module `b/c` and the package `a/b` with the module `c` have different directories.
+pub fn package_dir(root: Root, package: morphir_ir.Path) -> str {
+    match root {
+        .Package => "pkg/${escape_path(package)}",
+        .Dependencies => "deps/${escape_path(package)}/@",
+    }
+}
+
+/// The directory of a module.
+pub fn module_dir(root: Root, package: morphir_ir.Path, module: morphir_ir.Path) -> str {
+    "${package_dir(root, package)}/${escape_path(module)}"
+}
+
+/// The logical path of the file that describes a module.
+pub fn module_path(dir: str) -> str { "${dir}/module" }
+
+/// The logical path of a type or a value.
+pub fn entry_path(dir: str, stem: str, kind: EntryKind) -> str {
+    match kind {
+        .Type => "${dir}/${stem}.type",
+        .Value => "${dir}/${stem}.value",
+    }
+}
+
+/// A name with its short file name.
+@derive(Eq, Show)
+pub struct ShortName {
+    pub name: morphir_ir.Name
+    pub stem: str
+}
+
+/// The file names of a module, in the order of its types and values.
+@derive(Eq, Show)
+pub struct ModuleStems {
+    pub types: Vec<str>
+    pub values: Vec<str>
+    /// The names that are too long, one time each, for `fileNames` in the file of the module.
+    pub short: Vec<ShortName>
+}
+
+/// Selects the file name of each type and value of a module, so that no path with its extension is
+/// longer than `budget`. Fails with `invalid_distribution_shape`.
+///
+/// `fileNames` has one entry for a name. Thus a type and a value of the same name get the same short
+/// file name, with space for the longer extension, when one of the two paths is too long.
+pub fn module_stems(dir: str, types: Vec<morphir_ir.Name>, values: Vec<morphir_ir.Name>, budget: u64) -> ModuleStems fails { morphir_ir.Refusal } {
+    let module = module_path(dir)
+    if module.len() + JSON.len() > budget { fail over_budget(module, budget) }
+    let with_value: Set<str> = Set.new()
+    for name in values { with_value.insert(name.text()) }
+    let short: Vec<ShortName> = []
+    let type_stems: Vec<str> = []
+    for name in types {
+        let kind: EntryKind = if with_value.contains(name.text()) { .Value } else { .Type }
+        type_stems.push(stem(dir, name, kind, budget, mut short)?)
+    }
+    let value_stems: Vec<str> = []
+    let known: Map<str, str> = Map.new()
+    for s in short { known.insert(s.name.text(), s.stem.clone()) }
+    for name in values {
+        match known.get_cloned(name.text()) {
+            .Some(shared) => value_stems.push(shared.clone()),
+            .None => value_stems.push(stem(dir, name, .Value, budget, mut short)?),
+        }
+    }
+    all_different(dir, type_stems, .Type)?
+    all_different(dir, value_stems, .Value)?
+    ModuleStems { types: type_stems, values: value_stems, short }
+}
+
+priv fn stem(dir: str, name: morphir_ir.Name, kind: EntryKind, budget: u64, mut short: Vec<ShortName>) -> str fails { morphir_ir.Refusal } {
+    let escaped = escape(name)
+    let path = entry_path(dir, escaped, kind)
+    let length = path.len() + JSON.len()
+    if length <= budget { return escaped }
+    let others = length - escaped.len()
+    if others >= budget { fail over_budget(path, budget) }
+    let .Some(stem) = shorten(escaped, budget - others) else { fail over_budget(path, budget) }
+    short.push(ShortName { name: name.clone(), stem: stem.clone() })
+    stem
+}
+
+priv fn all_different(dir: str, stems: Vec<str>, kind: EntryKind) fails { morphir_ir.Refusal } {
+    let seen: Set<str> = Set.new()
+    for stem in stems {
+        if !seen.insert(stem.clone()) {
+            fail morphir_ir.Refusal {
+                code: .InvalidDistributionShape
+                path: entry_path(dir, stem, kind)
+                message: "two names of the module have this short file name"
+            }
+        }
+    }
+}
+
+priv fn over_budget(path: str, budget: u64) -> morphir_ir.Refusal {
+    morphir_ir.Refusal {
+        code: .InvalidDistributionShape
+        path: path.clone()
+        message: "the path with its extension has no space in the path budget of ${budget} characters"
+    }
+}

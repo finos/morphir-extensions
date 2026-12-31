@@ -1,0 +1,172 @@
+namespace morphir_ir.tree
+
+priv fn name(text: str) -> morphir_ir.Name fails { morphir_ir.Refusal } { morphir_ir.Name.parse(text)? }
+priv fn path(text: str) -> morphir_ir.Path fails { morphir_ir.Refusal } { morphir_ir.Path.parse(text)? }
+
+const LONG: str = "customer-relationship-management-record"
+
+test "the file name of a name" {
+    for (text, expected) in [
+        ("user-account", "user-account"), ("user-ID", "user-_id"), ("IO-error", "_io-error"),
+        ("usd", "usd"), ("USD", "_usd"), ("2052", "2052"),
+        ("aux", "aux_"), ("com1", "com1_"), ("lpt9", "lpt9_"), ("CON", "_con"), ("nul-pointer", "nul-pointer"),
+    ] {
+        assert escape(name(text)?) == expected
+    }
+    assert escape_path(path("my-org/SDK/aux")?) == "my-org/_sdk/aux_"
+}
+
+test "the file names of the naming cases of the IR specification" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("morphir_ir/fixtures/naming-conformance.json")?
+        let doc = std.json.Doc.parse(text)?
+        let root = doc.root()
+        let count: u64 = 0
+        let names = root.get("roundTripCases").get()?
+        let it = names.elems()
+        while it.next(names) is .Some(c) {
+            let canonical = c.get("canonical").get()?.get("uppercase").get()?.as_str().get()?.clone()
+            assert escape(name(canonical)?) == c.get("escapedStem").get()?.as_str().get()?
+            count += 1
+        }
+        let paths = root.get("pathCases").get()?
+        let inputs = paths.elems()
+        while inputs.next(paths) is .Some(c) {
+            let canonical = c.get("canonical").get()?.get("uppercase").get()?.as_str().get()?.clone()
+            assert escape_path(path(canonical)?) == c.get("escapedPath").get()?.as_str().get()?
+            count += 1
+        }
+        let cuts = root.get("truncationCases").get()?
+        let cases = cuts.elems()
+        while cases.next(cuts) is .Some(c) {
+            let escaped = c.get("escapedStem").get()?.as_str().get()?.clone()
+            let available = c.get("available").get()?.as_u64().get()?
+            let expected = c.get("truncatedStem").get()?.as_str().get()?.clone()
+            assert shorten(escaped, available) == Option<str>.Some(expected.clone())
+            assert is_short_form(expected, escaped)
+            count += 1
+        }
+        assert count == 23
+    }
+}
+
+test "a short form needs space for one character of the name" {
+    assert shorten(LONG, 11) == Option<str>.Some("c__44a101f8")
+    assert shorten(LONG, 10) == Option<str>.None
+    assert shorten(LONG, 0) == Option<str>.None
+    // The only character that has space is the mark of an initialism.
+    assert shorten("_usd-per-unit", 11) == Option<str>.None
+}
+
+test "what is not a short form of a name" {
+    for stem in ["", "__44a101f8", "customer-__44a101f8", "custom__00000000", "other__44a101f8", LONG, "../../x__44a101f8"] {
+        assert !is_short_form(stem, LONG)
+    }
+    assert is_short_form("customer__44a101f8", LONG)
+}
+
+test "a path and back" {
+    let sdk = path("morphir/SDK")?
+    let dir = module_dir(.Dependencies, sdk, path("basics")?)
+    assert dir == "deps/morphir/_sdk/@/basics"
+    assert place(module_path(dir)) == Place.Module { root: .Dependencies, dir: dir.clone() }
+    let own = module_dir(.Package, path("acme/orders")?, path("domain")?)
+    assert entry_path(own, "order", .Type) == "pkg/acme/orders/domain/order.type"
+    assert place("pkg/acme/orders/domain/order.type") == Place.Entry { root: .Package, dir: own.clone(), stem: "order", kind: .Type }
+    assert place("pkg/acme/orders/domain/total-in-_usd.value") == Place.Entry { root: .Package, dir: own, stem: "total-in-_usd", kind: .Value }
+    assert place("manifest") == Place.Manifest
+}
+
+test "paths that hold no part of a distribution" {
+    for logical in ["morphir", "docs/module", "pkg", "deps", "pkgs/a/module", ""] { assert place(logical) == Place.Outside }
+    for logical in ["pkg/a/package", "pkg/a/.type", "pkg/a/.value", "deps/a/@/b/x", "pkg/"] { assert place(logical) == Place.Unknown }
+    assert place("pkg/a/manifest") == Place.Unknown
+}
+
+test "a package a beside a package a/b" {
+    let short = module_dir(.Dependencies, path("a")?, path("b/c")?)
+    let long = module_dir(.Dependencies, path("a/b")?, path("c")?)
+    assert short == "deps/a/@/b/c"
+    assert long == "deps/a/b/@/c"
+}
+
+test "the extension of a file" {
+    assert document("manifest.json") == Option<Document>.Some(Document { logical: "manifest", format: .Json })
+    assert document("pkg/a/x.type.yaml") == Option<Document>.Some(Document { logical: "pkg/a/x.type", format: .Yaml })
+    assert document("pkg/a/x.type.yml") == Option<Document>.Some(Document { logical: "pkg/a/x.type", format: .Yaml })
+    for file in ["README.md", "manifest", "pkg/a/x.type", "json", "manifest.json5"] { assert document(file) == Option<Document>.None }
+}
+
+test "names that have space keep their file names" {
+    let dir = "pkg/my-org/my-project/domain"
+    let stems = module_stems(dir, [name("user-ID")?], [name("user-ID")?, name("total")?], 4000)?
+    assert stems == ModuleStems { types: ["user-_id"], values: ["user-_id", "total"], short: [] }
+}
+
+test "the example of the IR specification with a budget of 64" {
+    let dir = "pkg/my-org/my-project/domain"
+    let stems = module_stems(dir, [name(LONG)?], [], MIN_PATH_BUDGET)?
+    assert stems.types[0] == "customer-relati__44a101f8"
+    assert entry_path(dir, stems.types[0], .Type).len() + JSON.len() == 64
+    assert stems.short == [ShortName { name: name(LONG)?, stem: "customer-relati__44a101f8" }]
+}
+
+test "the budget counts the complete path and includes its last character" {
+    let dir = "pkg/a/b"
+    let length = entry_path(dir, LONG, .Type).len() + JSON.len()
+    assert module_stems(dir, [name(LONG)?], [], length)?.short.is_empty()
+    assert module_stems(dir, [name(LONG)?], [], length - 1)?.short.len() == 1
+}
+
+test "a type and a value of one name have one short file name" {
+    let dir = "pkg/a/b"
+    // The path of the type has space, but the path of the value is one character too long.
+    let budget = entry_path(dir, LONG, .Type).len() + JSON.len()
+    let stems = module_stems(dir, [name(LONG)?], [name(LONG)?], budget)?
+    assert stems.types == stems.values
+    assert stems.short.len() == 1
+    assert entry_path(dir, stems.values[0], .Value).len() + JSON.len() <= budget
+}
+
+test "a directory or a name without space" {
+    let deep = "pkg/my-org/my-project/a-module-with-a-long-name/and-a-second-part"
+    let e = module_stems(deep, [], [], 64) catch { r => {
+        assert r.code == morphir_ir.Code.InvalidDistributionShape
+        assert r.path == "${deep}/module"
+        assert r.message.contains("64")
+        return
+    } }
+    assert e.short.len() == 99
+}
+
+test "a name without space" {
+    // The file of the module has space, but not the shortest form of the name.
+    let dir = "pkg/my-org/my-project/a-long-module-name-12345"
+    let e = module_stems(dir, [name(LONG)?], [], 64) catch { r => {
+        assert r.path == "${dir}/${LONG}.type"
+        return
+    } }
+    assert e.short.len() == 99
+}
+
+test "two names with the same short file name" {
+    // A search found these names. Their hashes have the same first 8 digits.
+    let first = name("${LONG}-22584")?
+    let second = name("${LONG}-54272")?
+    let e = module_stems("pkg/my-org/my-project/domain", [], [first, second], 64) catch { r => {
+        assert r.code == morphir_ir.Code.InvalidDistributionShape
+        assert r.path.ends_with("__462e7ebe.value")
+        return
+    } }
+    assert e.short.len() == 99
+}
+
+test "the smallest path budget" {
+    check_path_budget(64)?
+    check_path_budget(63) catch { r => {
+        assert r.code == morphir_ir.Code.InvalidType
+        assert r.message.contains("63")
+        return
+    } }
+    assert false
+}

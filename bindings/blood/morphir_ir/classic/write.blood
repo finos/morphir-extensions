@@ -511,32 +511,56 @@ priv fn write_module_doc(s: Spelling, mut o: morphir_ir.codec.Out, doc: Option<s
     }
 }
 
+/// Writes what is beside the name of a type in a module specification.
+pub fn write_type_specification_entry(s: Spelling, mut o: morphir_ir.codec.Out, e: SpecificationEntry<TypeSpecification>) fails { morphir_ir.Refusal } {
+    open_doc(s, mut o, e.doc)
+    write_type_specification(s, mut o, e.value)?
+    close_doc(s, mut o)
+}
+
+/// Writes what is beside the name of a value in a module specification.
+pub fn write_value_specification_entry(s: Spelling, mut o: morphir_ir.codec.Out, e: SpecificationEntry<ValueSpecification>) fails { morphir_ir.Refusal } {
+    open_doc(s, mut o, e.doc)
+    write_value_specification(s, mut o, e.value)?
+    close_doc(s, mut o)
+}
+
+/// Writes what is beside the name of a type in a module definition.
+pub fn write_type_definition_entry(s: Spelling, mut o: morphir_ir.codec.Out, e: DefinitionEntry<TypeDefinition>) fails { morphir_ir.Refusal } {
+    open_access(s, mut o, e.access)
+    open_doc(s, mut o, e.doc)
+    write_type_definition(s, mut o, e.value)?
+    close_doc(s, mut o)
+    close_access(s, mut o)
+}
+
+/// Writes what is beside the name of a value in a module definition.
+pub fn write_value_definition_entry(s: Spelling, mut o: morphir_ir.codec.Out, e: DefinitionEntry<ValueDefinition>) fails { morphir_ir.Refusal } {
+    open_access(s, mut o, e.access)
+    open_doc(s, mut o, e.doc)
+    write_value_definition(s, mut o, e.value)?
+    close_doc(s, mut o)
+    close_access(s, mut o)
+}
+
 pub fn write_module_specification(s: Spelling, mut o: morphir_ir.codec.Out, m: ModuleSpecification) fails { morphir_ir.Refusal } {
     morphir_ir.codec.distinct(m.types) { e => e.name.text() }?
     morphir_ir.codec.distinct(m.values) { e => e.name.text() }?
     o.open_object()
     o.key("types")
-    o.open_array()
-    for e in m.types {
-        o.open_array()
-        write_name(mut o, e.name)
-        open_doc(s, mut o, e.doc)
-        write_type_specification(s, mut o, e.value)?
-        close_doc(s, mut o)
-        o.close_array()
-    }
-    o.close_array()
+    list(mut o, m.types) { c, e =>
+        c.open_array()
+        write_name(mut c, e.name)
+        write_type_specification_entry(s, mut c, e)?
+        c.close_array()
+    }?
     o.key("values")
-    o.open_array()
-    for e in m.values {
-        o.open_array()
-        write_name(mut o, e.name)
-        open_doc(s, mut o, e.doc)
-        write_value_specification(s, mut o, e.value)?
-        close_doc(s, mut o)
-        o.close_array()
-    }
-    o.close_array()
+    list(mut o, m.values) { c, e =>
+        c.open_array()
+        write_name(mut c, e.name)
+        write_value_specification_entry(s, mut c, e)?
+        c.close_array()
+    }?
     write_module_doc(s, mut o, m.doc)
     o.close_object()
 }
@@ -546,27 +570,17 @@ pub fn write_module_definition(s: Spelling, mut o: morphir_ir.codec.Out, m: Modu
     morphir_ir.codec.distinct(m.values) { e => e.name.text() }?
     o.open_object()
     o.key("types")
-    o.open_array()
-    for e in m.types {
-        o.open_array()
-        write_name(mut o, e.name)
-        open_access(s, mut o, e.access)
-        open_doc(s, mut o, e.doc)
-        write_type_definition(s, mut o, e.value)?
-        close_doc(s, mut o)
-        close_access(s, mut o)
-        o.close_array()
-    }
-    o.close_array()
+    list(mut o, m.types) { c, e =>
+        c.open_array()
+        write_name(mut c, e.name)
+        write_type_definition_entry(s, mut c, e)?
+        c.close_array()
+    }?
     o.key("values")
     list(mut o, m.values) { c, e =>
         c.open_array()
         write_name(mut c, e.name)
-        open_access(s, mut c, e.access)
-        open_doc(s, mut c, e.doc)
-        write_value_definition(s, mut c, e.value)?
-        close_doc(s, mut c)
-        close_access(s, mut c)
+        write_value_definition_entry(s, mut c, e)?
         c.close_array()
     }?
     write_module_doc(s, mut o, m.doc)
