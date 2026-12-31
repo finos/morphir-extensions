@@ -4,26 +4,28 @@ Bead `morphir-k4gf` (label `repo:morphir-extensions`).
 
 ## 1. Smallest complete path
 
-- [ ] 1.1 Add the packages `morphir_sdk`, `morphir_blood_gen` and
+- [x] 1.1 Add the packages `morphir_sdk`, `morphir_blood_gen` and
   `morphir_blood_extension` to the workspace (PKG-1), with the plug-in kit at its full
   commit; verify with `blood:check` and that `morphir_ir` has no new dependency.
-- [ ] 1.2 Generate the workspace, the package files and one record type from an IR version
+- [x] 1.2 Generate the workspace, the package files and one record type from an IR version
   3 and a version 4 file (FLOW-1, OUT-1); verify that both give equal files and that
   `blood pkg lock` and `blood check` accept them.
-- [ ] 1.3 Add the task that writes the SDK sources into a Blood source file, and a test
+- [x] 1.3 Add the task that writes the SDK sources into a Blood source file, and a test
   that fails when the file is old; verify by changing one SDK line.
-- [ ] 1.4 Answer describe, initialize and generate on MEP `0.1` in the guest, with an
+- [x] 1.4 Answer describe, initialize and generate on MEP `0.1` in the guest, with an
   import check in the build (MEP-1); verify with a Node test that has a small Extism
   kernel.
-- [ ] 1.5 Update AGENTS.md: the packages, the commands, the location rule and the Git
+- [x] 1.5 Update AGENTS.md: the packages, the commands, the location rule and the Git
   dependency rule for Blood; verify that each documented command runs.
 - [ ] 1.6 Plan the CI step through the build-master skill and add it to the `Blood binding`
   job (CI-1); verify with `actionlint` and the job time on the pull request.
 
 ## 2. Names and types
 
-- [ ] 2.1 Map names, keywords and visibility, and refuse collisions (NAME-1); verify with
-  unit tests for each rule and the code `name_collision`.
+- [ ] 2.1 Map names, keywords and visibility, and refuse collisions (NAME-1), also with the
+  files of the output: a package that becomes `morphir_sdk`, and a module that becomes
+  `package.blood` or a test file (`*_tests.blood`); verify with unit tests for each rule and
+  the code `name_collision`.
 - [ ] 2.2 Generate structs, enums, type parameters and recursive types, and replace aliases
   (TYP-1); verify with a sample that has each form and passes `blood check`.
 - [ ] 2.3 Use one struct for aliases with the same fields; verify with the `Point` and

@@ -1,0 +1,17 @@
+/// `morphir_blood_extension`: the Morphir extension `morphir-blood`, an Extism guest that generates
+/// Blood source code. Only this package uses the plug-in kit, which contains C code.
+Package {
+    name: "morphir_blood_extension"
+    version: "0.1.0"
+    src: "."
+    caps: []
+    ffi: Ffi { symbols: ["handle"] }
+    // The tests read `package.blood`.
+    test_caps: [.Fs]
+    deps: [
+        Dep { name: "morphir_ir" }
+        Dep { name: "morphir_blood_gen" }
+        // v0.3.0. Always a full commit, never a tag or a branch.
+        Dep { name: "extism_pdk", source: .Git { url: "https://github.com/Eleven19/extism-blood-pdk.git", rev: "a4618ee4c2717a42198a6e9523bd2ce9dbde8438" }, allow_ffi: true }
+    ]
+}

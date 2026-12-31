@@ -34,7 +34,7 @@ extension SHALL refuse two Morphir names that give the same Blood name in one sc
 - **THEN** the field in Blood is `r#type`
 
 #### Scenario: Collision
-- **WHEN** one module has the values `["a", "1"]` and `["a1"]` and both give `a1`
+- **WHEN** one module has the values `in-USD` and `in-usd`, which both give `in_usd`
 - **THEN** the result has the code `name_collision` and names both values
 
 ### Requirement: Types keep their structure

@@ -1,0 +1,122 @@
+namespace morphir_blood_gen
+
+priv const WORKSPACE_FILE: str = r#"Workspace {
+    members: ["examples_customer", "morphir_sdk"]
+    toolchain: "0.0.27"
+}
+"#
+
+priv const PACKAGE_FILE: str = r#"/// Generated from the Morphir package `examples/customer`. Do not edit.
+Package {
+    name: "examples_customer"
+    src: "."
+    caps: []
+    deps: [Dep { name: "morphir_sdk" }]
+}
+"#
+
+priv const MODULE_FILE: str = r#"// Generated from the Morphir module `examples/customer:domain`. Do not edit.
+namespace examples_customer.domain
+
+@derive(Eq, Show)
+pub struct Customer {
+    pub name: str
+    pub age: i64
+}
+"#
+
+priv fn customer() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text("samples/customer/model.json")?
+}
+
+/// The text of one file of the output.
+priv fn text_of(outcome: Outcome, path: str) -> str {
+    for file in outcome.files {
+        if file.path == path { return file.text.clone() }
+    }
+    "no file $path"
+}
+
+/// The code and the message of each diagnostic.
+priv fn report(outcome: Outcome) -> str {
+    let lines: Vec<str> = []
+    for d in outcome.diagnostics { lines.push("${d.code}: ${d.message}") }
+    std.text.join(lines, "\n")
+}
+
+test "a record becomes a struct" {
+    provide { std.sys.Host } {
+        let outcome = from_json(customer()?)
+        assert report(outcome) == ""
+        assert outcome.succeeded()
+        assert text_of(outcome, "examples_customer/domain.blood") == MODULE_FILE
+    }
+}
+
+test "the output is a workspace with the SDK" {
+    provide { std.sys.Host } {
+        let outcome = from_json(customer()?)
+        assert text_of(outcome, "workspace.blood") == WORKSPACE_FILE
+        assert text_of(outcome, "examples_customer/package.blood") == PACKAGE_FILE
+        let sources = sdk_sources()
+        assert outcome.files.len() == 3 + sources.len()
+        for source in sources { assert text_of(outcome, source.path) == source.text }
+    }
+}
+
+test "the output names the Blood version of this workspace" {
+    provide { std.sys.Host } {
+        assert std.sys.Fs.read_text("workspace.blood")?.contains("toolchain: \"$TOOLCHAIN\"")
+    }
+}
+
+test "a version 3 file and a version 4 file give equal files" {
+    provide { std.sys.Host } {
+        // Version 3 needs documentation for each type.
+        let version_4 = customer()?.replace("\"TypeAliasDefinition\"", "\"doc\": \"A customer.\", \"TypeAliasDefinition\"")
+        let version_3 = morphir_ir.write(morphir_ir.convert_to(morphir_ir.read(version_4)?.file, morphir_ir.FormatVersion { major: 3 })?.file)?
+        assert version_3.starts_with("{\"formatVersion\":3,")
+        let outcome = from_json(version_3)
+        assert outcome == from_json(version_4)
+        assert text_of(outcome, "examples_customer/domain.blood") == MODULE_FILE.replace("@derive", "/// A customer.\n@derive")
+    }
+}
+
+test "all problems are reported, and there are no files" {
+    provide { std.sys.Host } {
+        let bad = customer()?.replace("morphir/SDK:string#string", "morphir/SDK:list#list").replace("morphir/SDK:basics#int", "acme/other:a#b")
+        let outcome = from_json(bad)
+        assert !outcome.succeeded()
+        assert outcome.files.is_empty()
+        let definition = "examples/customer:domain#customer"
+        assert report(outcome) == "unsupported_type: $definition has the field `name` with a type that cannot become Blood code\nunsupported_type: $definition has the field `age` with a type that cannot become Blood code"
+        assert outcome.diagnostics[0].place == Place.Definition { name: definition.clone() }
+    }
+}
+
+test "a file that the library refuses gives its code and location" {
+    let outcome = from_json("{\"formatVersion\":2,\"distribution\":[]}")
+    assert outcome.files.is_empty()
+    assert outcome.diagnostics.len() == 1
+    assert outcome.diagnostics[0].code == "unsupported_format_version_major"
+    assert outcome.diagnostics[0].place == Place.Input { pointer: "/formatVersion" }
+}
+
+test "only a Library becomes Blood code" {
+    let specs = morphir_ir.read("{\"formatVersion\":\"3.1.0\",\"distribution\":[\"Specs\",[[\"example\"]],[],{\"modules\":[]}]}")?.file
+    let outcome = from_file(specs)
+    assert outcome.files.is_empty()
+    assert report(outcome) == "unsupported_distribution: a Specs distribution cannot become Blood code; use a Library"
+}
+
+test "documentation becomes comments" {
+    let out: str = ""
+    push_doc(mut out, " First line.\n\nLast line. \n", "    ")
+    assert out == "    /// First line.\n    ///\n    /// Last line.\n"
+}
+
+test "names" {
+    assert snake("value-in-USD") == "value_in_usd"
+    assert snake("acme/due-date") == "acme_due_date"
+    assert camel("value-in-USD") == "ValueInUsd"
+}

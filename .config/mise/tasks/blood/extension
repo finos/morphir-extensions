@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+#MISE description="Build the Blood extension, check its imports, run it in Node and check its output"
+. "$(dirname "$0")/_env.sh"
+. "$(dirname "$0")/_wasm.sh"
+blood build morphir_blood_extension --target wasm32-unknown-unknown --emit cdylib \
+    --wasm-stack-size "$stack" -o "$out/morphir-blood-extension.wasm"
+rm -rf "$out/generated"
+node morphir_blood_extension/session.mjs "$out/morphir-blood-extension.wasm" "$out/generated"
+# The output must be correct as it is: the lock step and the check must not change a file.
+for workspace in "$out"/generated/*; do
+    rm -rf "$workspace.before"
+    cp -R "$workspace" "$workspace.before"
+    (cd "$workspace" && blood pkg lock && blood check)
+    diff -r -x package.lock -x .blood "$workspace.before" "$workspace"
+done

@@ -1,0 +1,81 @@
+/// What the extension says about itself.
+namespace morphir_blood_extension
+
+/// The version in `package.blood`; a test compares them.
+const VERSION: str = "0.1.0"
+const PROTOCOL_VERSION: str = "0.1"
+const TARGET: str = "blood"
+
+/// The member `extension` of the claims.
+fn extension_info() -> str {
+    let out = morphir_ir.codec.Out.new()
+    out.open_object()
+    text_member(mut out, "id", "morphir-blood")
+    text_member(mut out, "name", "Morphir Blood")
+    text_member(mut out, "version", VERSION)
+    text_member(mut out, "description", "Generates Blood source code from a Morphir Library")
+    text_member(mut out, "author", "FINOS")
+    text_member(mut out, "homepage", "https://github.com/finos/morphir-extensions")
+    text_member(mut out, "license", "Apache-2.0")
+    text_list(mut out, "types", ["backend"])
+    out.close_object()
+    out.finish()
+}
+
+/// The member `capabilities` of the claims.
+fn capabilities() -> str {
+    let out = morphir_ir.codec.Out.new()
+    out.open_object()
+    out.key("backend")
+    out.open_object()
+    text_list(mut out, "targets", [TARGET])
+    text_list(mut out, "irVersions", ["3", "4"])
+    out.key("generate")
+    out.bool(true)
+    out.close_object()
+    for name in ["cancellation", "incremental", "progress", "streaming"] {
+        out.key(name)
+        out.bool(false)
+    }
+    out.close_object()
+    out.finish()
+}
+
+/// The result of `morphir.extension.describe`.
+fn claims() -> str {
+    let out = morphir_ir.codec.Out.new()
+    out.open_object()
+    text_member(mut out, "claimsVersion", "0.1.0-draft.2")
+    text_list(mut out, "protocolVersions", [PROTOCOL_VERSION])
+    out.key("extension")
+    out.raw(extension_info())
+    out.key("capabilities")
+    out.raw(capabilities())
+    out.close_object()
+    out.finish()
+}
+
+/// The result of `morphir.initialize`.
+fn initialized() -> str {
+    let out = morphir_ir.codec.Out.new()
+    out.open_object()
+    text_member(mut out, "protocolVersion", PROTOCOL_VERSION)
+    out.key("extension")
+    out.raw(extension_info())
+    out.key("capabilities")
+    out.raw(capabilities())
+    out.close_object()
+    out.finish()
+}
+
+fn text_member(mut out: morphir_ir.codec.Out, name: str, value: str) {
+    out.key(name)
+    out.str(value)
+}
+
+fn text_list(mut out: morphir_ir.codec.Out, name: str, items: [str]) {
+    out.key(name)
+    out.open_array()
+    for item in items { out.str(item) }
+    out.close_array()
+}

@@ -1,0 +1,7 @@
+/// `morphir_sdk`: the functions of the Morphir SDK that generated Blood code calls. The Blood
+/// extension writes a copy of this package beside each generated package.
+Package {
+    name: "morphir_sdk"
+    src: "."
+    caps: []
+}

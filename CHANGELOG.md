@@ -15,6 +15,10 @@ Each extension has its own version and release tag `extension/<short-id>/v<versi
   3.0, 3.1 and 4.0, JSON). YAML and document trees are not supported yet. There is no
   release; use a Git dependency with a full commit (OpenSpec change
   `add-blood-ir-binding`).
+- `bindings/blood/morphir_blood_extension`, the start of an extension `morphir-blood` that
+  generates Blood code from a Morphir Library of IR version 3 or 4. It speaks MEP `0.1` and
+  generates record types with basic fields; all other content gives a diagnostic. There is
+  no release (OpenSpec change `add-blood-extension`).
 
 ### Changed
 

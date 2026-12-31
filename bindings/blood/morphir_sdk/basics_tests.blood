@@ -1,0 +1,10 @@
+namespace morphir_sdk.basics
+
+test "integer division drops the fraction" {
+    assert morphir_sdk.basics.integer_divide(7, 2) == 3
+    assert morphir_sdk.basics.integer_divide(-7, 2) == -3
+}
+
+test "integer division by zero gives zero" {
+    assert morphir_sdk.basics.integer_divide(7, 0) == 0
+}

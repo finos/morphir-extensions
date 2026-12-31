@@ -1,0 +1,33 @@
+#!/usr/bin/env node
+//MISE description="Write the sources of morphir_sdk into the Blood generator"
+// Blood cannot include a text file in a program, so the generator has the sources of `morphir_sdk`
+// as text. Run this task after each change in `bindings/blood/morphir_sdk`; a test fails when the
+// file is old.
+const { execFileSync } = require("node:child_process");
+const { readFileSync, readdirSync, writeFileSync } = require("node:fs");
+const { join } = require("node:path");
+
+const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
+const blood = join(root, "bindings", "blood");
+const sdk = join(blood, "morphir_sdk");
+
+// The same rule as in `morphir_blood_gen/sdk_sources_tests.blood`.
+const names = readdirSync(sdk).filter((n) => n.endsWith(".blood") && !n.endsWith("_tests.blood")).sort();
+const items = names.map((name) => {
+  const text = readFileSync(join(sdk, name), "utf8");
+  if (text.includes('"#')) throw new Error(`${name}: a raw text in Blood cannot contain "#`);
+  return `        SourceFile { path: "morphir_sdk/${name}", text: r#"${text}"# }\n`;
+});
+writeFileSync(
+  join(blood, "morphir_blood_gen", "sdk_sources.blood"),
+  `// Written by \`mise run blood:sdk-sources\`. Do not edit.
+/// The sources of \`morphir_sdk\`, which are a part of each output.
+namespace morphir_blood_gen
+
+fn sdk_sources() -> Vec<SourceFile> {
+    [
+${items.join("")}    ]
+}
+`,
+);
+console.log(`morphir_blood_gen/sdk_sources.blood: ${names.length} files`);

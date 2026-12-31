@@ -1,0 +1,22 @@
+/// Blood names for Morphir names.
+namespace morphir_blood_gen
+
+/// The name of a value, a field, a module or a package: `value-in-USD` gives `value_in_usd`.
+fn snake(name: str) -> str { name.lower().replace("-", "_").replace("/", "_") }
+
+/// The name of a type or a constructor: `value-in-USD` gives `ValueInUsd`.
+fn camel(name: str) -> str {
+    let out: str = ""
+    for word in name.lower().split("-") {
+        out.push(word[..1].upper())
+        out.push(word[1..])
+    }
+    out
+}
+
+/// The names of a module path: `rules/due-date` gives `rules` and `due_date`.
+fn segments(module: morphir_ir.Path) -> Vec<str> {
+    let out: Vec<str> = []
+    for name in module.names() { out.push(snake(name.text())) }
+    out
+}

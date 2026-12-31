@@ -1,0 +1,10 @@
+/// `morphir_blood_gen`: generates Blood source code from a Morphir Library. Pure Blood: no
+/// capabilities and no C code.
+Package {
+    name: "morphir_blood_gen"
+    src: "."
+    caps: []
+    // Only the tests read files: the samples and the sources of `morphir_sdk`.
+    test_caps: [.Fs]
+    deps: [ Dep { name: "morphir_ir" } ]
+}

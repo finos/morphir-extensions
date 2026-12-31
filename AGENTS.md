@@ -18,8 +18,9 @@ released from here as an attested bundle that a Morphir CLI can verify and insta
 - The protocol and IR specifications are in
   [finos/morphir](https://github.com/finos/morphir) (`spec/mep`, `spec/ir`).
 - An extension that belongs to one language (for example Gleam, Elm or Python)
-  lives in that language's repository, not here. The language bindings in
-  `bindings/` are the exception: Blood has no Morphir repository of its own.
+  lives in that language's repository, not here. Blood is the exception, because it
+  has no Morphir repository of its own: its library and its extension are in
+  `bindings/blood/`.
 
 ## Repository structure
 
@@ -30,7 +31,7 @@ morphir-extensions/
 │   ├── config.toml      # Repository tools (OpenSpec, mission-control tools CLI, bun, actionlint)
 │   └── tasks/           # mise tasks
 ├── rust/                # Rust extensions (one Cargo workspace)
-├── bindings/blood/      # Blood library for the Morphir IR (one Blood workspace)
+├── bindings/blood/      # Blood library and extension (one Blood workspace)
 ├── .github/             # Workflows, skills and agent profiles
 ├── .beads/              # Configuration for the shared beads tracker
 ├── docs/, website/      # FINOS project website
@@ -83,13 +84,19 @@ A guest may import only `extism:host/env`. `rust:wasm` fails on any other import
 ### Blood binding
 
 `bindings/blood/` is one [Blood](https://github.com/anomalyco/blood) workspace
-(OpenSpec change `add-blood-ir-binding`):
+(OpenSpec changes `add-blood-ir-binding` and `add-blood-extension`):
 
 | Package | Purpose |
 | --- | --- |
 | `morphir_ir` | The library: reads, writes and converts IR versions 1 to 4 |
 | `morphir_mck_adapter` | Adapter for the Morphir Compatibility Kit |
 | `morphir_wasm_check` | WebAssembly self-test at the depth limit |
+| `morphir_blood_extension` | The extension `morphir-blood`, target `blood`: an Extism guest on MEP `0.1` |
+| `morphir_blood_gen` | The generator: a Morphir Library to Blood source files or diagnostics |
+| `morphir_sdk` | The Morphir SDK functions that generated code calls; a part of each output |
+
+The extension is in development and has no release. It generates record types with
+`Bool`, `Int`, `Float` and `String` fields, and refuses all other content.
 
 Blood tools are in `.config/mise/config.blood.toml`; select them with
 `MISE_ENV=blood`.
@@ -99,9 +106,17 @@ MISE_ENV=blood mise run blood:check   # types, ownership and lint
 MISE_ENV=blood mise run blood:test
 MISE_ENV=blood mise run blood:mck     # Morphir Compatibility Kit
 MISE_ENV=blood mise run blood:wasm    # needs clang and wasm-ld of one LLVM version
+MISE_ENV=blood mise run blood:extension     # build, import check, Node session; needs the same tools
+MISE_ENV=blood mise run blood:sdk-sources   # after a change in morphir_sdk
 ```
 
-- `morphir_ir` stays pure: no permissions, no C code and no WebAssembly imports.
+- `morphir_ir` stays pure: no permissions, no C code and no WebAssembly imports. The
+  same is true for `morphir_blood_gen` and `morphir_sdk`.
+- Only `morphir_blood_extension` uses the plug-in kit `extism_pdk`, which has C code.
+  Its module may import only `extism:host/env`; `blood:extension` fails on any other
+  import.
+- `morphir_blood_gen/sdk_sources.blood` holds a copy of the `morphir_sdk` sources.
+  `blood:sdk-sources` writes it, and a test fails when it is old.
 - `morphir_mck_adapter/allowed-failing.json` stays empty. Fix the library instead.
 - Give each new node kind with children its own `@inline(never)` function in the
   readers, writers and conversion. One large function uses too much stack at the
@@ -123,6 +138,9 @@ actionlint                    # GitHub Actions workflows
 - Use the published Morphir crates from crates.io. If an extension needs an
   unpublished change, have finos/morphir-rust publish it first. Do not add a git
   or path dependency on another repository.
+- Blood has a registry only for its official packages. A Blood package from another
+  repository is a Git dependency with a full commit (`rev`), never a tag or a branch.
+  Commit `bindings/blood/package.lock` after `blood pkg lock`.
 - Pin every tool in `.config/mise/`. This repository does not pin MoonBit:
   nothing here runs it. The manual `qualify-moonbit.yml` workflow builds the
   MoonBit CLI with the toolchain pin of finos/morphir-moonbit at its pinned

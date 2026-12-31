@@ -1,0 +1,18 @@
+namespace morphir_blood_gen
+
+test "the SDK sources are up to date" {
+    // If this fails, run `mise run blood:sdk-sources`.
+    provide { std.sys.Host } {
+        let names: Vec<str> = []
+        for entry in std.sys.Fs.list("morphir_sdk")? {
+            if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") { names.push(entry.name.clone()) }
+        }
+        names.sort()
+        let sources = sdk_sources()
+        assert sources.len() == names.len()
+        for i in 0..names.len() {
+            assert sources[i].path == "morphir_sdk/${names[i]}"
+            assert sources[i].text == std.sys.Fs.read_text(sources[i].path)?
+        }
+    }
+}

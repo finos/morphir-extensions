@@ -1,0 +1,61 @@
+/// Blood types for Morphir types.
+namespace morphir_blood_gen
+
+/// The code of a type definition, or an empty text when it has a problem.
+fn Generator.type_definition(mut g: Generator, entry: morphir_ir.v4.DefinitionEntry<morphir_ir.v4.TypeDefinition>, definition: str) -> str {
+    match entry.value {
+        .Alias { params, tpe } => {
+            if !params.is_empty() {
+                g.problem("unsupported_type", definition, "has type parameters")
+                return ""
+            }
+            match tpe.node {
+                .Record { fields } => g.record(entry.name, entry.doc, fields, definition),
+                _ => {
+                    g.problem("unsupported_type", definition, "is an alias of a type that is not a record")
+                    ""
+                }
+            }
+        }
+        .Custom { .. } => {
+            g.problem("unsupported_type", definition, "is a custom type")
+            ""
+        }
+        .Incomplete { .. } => {
+            g.problem("unsupported_type", definition, "is not complete")
+            ""
+        }
+    }
+}
+
+priv fn Generator.record(mut g: Generator, name: morphir_ir.Name, doc: Option<str>, fields: Vec<morphir_ir.v4.NamedType>, definition: str) -> str {
+    let out: str = "\n"
+    if doc is .Some(text) { push_doc(mut out, text, "") }
+    out.push("@derive(Eq, Show)\npub struct ${camel(name.text())} {\n")
+    for field in fields {
+        match type_text(field.tpe) {
+            .Some(text) => out.push("    pub ${snake(field.name.text())}: $text\n"),
+            .None => g.problem("unsupported_type", definition, "has the field `${field.name.text()}` with a type that cannot become Blood code"),
+        }
+    }
+    out.push("}\n")
+    out
+}
+
+/// The Blood type, or `None` when this version does not support the type.
+priv fn type_text(tpe: morphir_ir.v4.Type) -> Option<str> {
+    match tpe.node {
+        .Reference { name, args } => if args.is_empty() { basic_type(name.text()) } else { .None },
+        _ => .None,
+    }
+}
+
+priv fn basic_type(name: str) -> Option<str> {
+    match name {
+        "morphir/SDK:basics#bool" => .Some("bool"),
+        "morphir/SDK:basics#int" => .Some("i64"),
+        "morphir/SDK:basics#float" => .Some("f64"),
+        "morphir/SDK:string#string" => .Some("str"),
+        _ => .None,
+    }
+}
