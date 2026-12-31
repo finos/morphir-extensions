@@ -90,6 +90,15 @@ test "moving the point" {
     assert std.text.join(right, ",") == "123.45,1234.5,12345,12345000,123450000000000,1.2345"
 }
 
+test "rounding to cents" {
+    let texts: Vec<str> = []
+    for text in ["33.333333333333333333333333333", "19.985", "19.995", "-0.125", "100", "1234567890123456789012345.675"] {
+        let cents = morphir_sdk.decimal.shift_decimal_left(2, morphir_sdk.decimal.round(morphir_sdk.decimal.shift_decimal_right(2, d(text))))
+        texts.push("$cents ${cents.value}")
+    }
+    assert std.text.join(texts, ",") == "33.33 33.33,19.98 19.98,20 20.00,-0.12 -0.12,100 100.00,1234567890123456789012345.68 1234567890123456789012345.68"
+}
+
 test "comparisons use the value and not the digits" {
     let (small, large, same) = (d("1.2"), d("1.21"), d("1.200"))
     assert morphir_sdk.decimal.eq(small, same) && small == same && !morphir_sdk.decimal.neq(small, same) && morphir_sdk.decimal.neq(small, large)

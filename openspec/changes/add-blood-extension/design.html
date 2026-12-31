@@ -386,12 +386,16 @@ digits. Too many digits stop the program. The alternative was arbitrary precisio
 Blood does not have as a decimal type. The documentation lists this difference.</li>
 </ul>
 <p>Task group 6 added these rules, and the first one changes the text above. They were decided by
-agents, pending Damian review:</p>
+agents and approved by Damian on 2026-12-31:</p>
 <ul>
 <li>Only a number that is <strong>too large</strong> stops the program. Digits after the point that do
 not fit are rounded to the nearest number, and to the even one in the middle. <code>1 / 3</code> never
 ends, and its 28 digits times <code>0.05</code> need 30 digits, so the first text would stop correct
 programs. morphir-elm has 32 digits after the point and cuts off the others.</li>
+<li>The generator does not choose a number of places for money. A Morphir <code>Decimal</code> has no
+fixed number of places, because the decimal types of the Elm packages did not have it. The model says
+where it rounds, and the README shows how. A type or functions for a fixed number of places belong in
+the Morphir SDK, so that all bindings get them.</li>
 <li><code>tenth</code>, <code>bps</code> and the functions like them are exact. morphir-elm uses
 <code>Float</code>, and <code>tenth 3</code> is <code>0.30000000000000004</code> there.</li>
 <li><code>Decimal.fromString</code> accepts the texts that the documentation of Morphir permits, also
@@ -509,7 +513,7 @@ workflow, and <code>qualify:moonbit</code> by hand</td></tr>
 </table>
 <p>The samples are the customer, pricing and schema files that the Rust guest check already has, and
 one new model with each supported form.</p>
-<p>Task group 6 added these rules. They were decided by agents, pending Damian review:</p>
+<p>Task group 6 added these rules. They were decided by agents and approved by Damian on 2026-12-31:</p>
 <ul>
 <li>The generator must refuse two definitions of the pricing file: the integer <code>huge</code> with 40
 digits, and the pair <code>SDK</code> and <code>sdk</code>, which have one name in Blood. The sample is a

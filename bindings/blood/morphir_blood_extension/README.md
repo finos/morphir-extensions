@@ -112,6 +112,29 @@ and each difference from morphir-elm. The important ones are:
   is too large stops the program.
 - `Dict` and `Set` are sorted, and a change makes a copy.
 
+### Money
+
+A Morphir `Decimal` has no fixed number of places, and the generator does not choose one: the model says
+where it rounds. Morphir can round only to an integer, so the model moves the point. This function rounds
+to 2 places:
+
+```elm
+toCents : Decimal -> Decimal
+toCents amount =
+    amount
+        |> Decimal.shiftDecimalRight 2
+        |> Decimal.round
+        |> Decimal.shiftDecimalLeft 2
+```
+
+`100 / 3` becomes `33.33`. `Decimal.round` takes the even digit in the middle, so `19.985` becomes `19.98`
+and `19.995` becomes `20`.
+
+`Decimal.toString` leaves out the zeros at the end: `37.5`. For `37.50`, use the number in the field
+`value`, which has the type `decimal.Decimal`: `"${total.value}"`. If your package depends on the Blood
+package `decimal`, it can also use the other rounding modes of that type, a fixed number of places
+(`rescale`), or a division of an amount into parts without a lost cent (`allocate`).
+
 ## What the generator refuses
 
 The generator reads the full Library and reports each problem with the name of the definition. If there
