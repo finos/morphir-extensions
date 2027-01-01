@@ -135,7 +135,7 @@ priv fn Migrate.conflict(m: Migrate, layout: Layout) -> Option<str> {
 priv fn converted(options: Migrate, layout: Layout, file: morphir_ir.File) -> Migrated fails { morphir_ir.Refusal } {
     let warnings: Vec<Diagnostic> = []
     let input = without_version(options, layout, file, mut warnings)?
-    let to = goal(input, options.target_version.major())
+    let to = input.version_in(options.target_version.major())
     if to == input.version() { return Migrated { file: input, warnings } }
     let result = morphir_ir.convert_with(input, to, morphir_ir.ConvertOptions { drop_source_locations: options.may_drop(.SourceLocations) }) catch {
         r => {
@@ -154,13 +154,6 @@ priv fn Migrate.may_drop(m: Migrate, content: Content) -> bool {
     false
 }
 
-/// The version of the output. A model that already has the major version keeps its exact version, and
-/// 3.1 is the first classic version that has a Specs distribution.
-priv fn goal(file: morphir_ir.File, major: u64) -> morphir_ir.FormatVersion {
-    if file.version().major == major { return file.version() }
-    morphir_ir.FormatVersion { major, minor: if major == 3 && kind(file) == "Specs" { 1 } else { 0 } }
-}
-
 /// True when the conversion stops only because of a source location.
 priv fn drop_helps(options: Migrate, file: morphir_ir.File, to: morphir_ir.FormatVersion, first: morphir_ir.Refusal) -> bool {
     if first.code != morphir_ir.Code.UnsupportedAttributesDowngrade || options.may_drop(.SourceLocations) { return false }
@@ -174,8 +167,7 @@ priv fn drop_helps(options: Migrate, file: morphir_ir.File, to: morphir_ir.Forma
 /// Only a version 4 tree has a place for the version of the package. The user must permit its loss.
 priv fn without_version(options: Migrate, layout: Layout, file: morphir_ir.File, mut warnings: Vec<Diagnostic>) -> morphir_ir.File fails { morphir_ir.Refusal } {
     if layout == Layout.Tree && options.target_version.major() == 4 { return file.clone() }
-    let .V4 { body } = file.distribution() else { return file.clone() }
-    let .Some(version) = body.package_version else { return file.clone() }
+    let .Some(version) = file.package_version() else { return file.clone() }
     if !options.may_drop(.PackageVersion) {
         fail morphir_ir.Refusal {
             code: .UnsupportedPackageVersion
@@ -187,8 +179,7 @@ priv fn without_version(options: Migrate, layout: Layout, file: morphir_ir.File,
         severity: .Warning, code: morphir_ir.Code.PackageVersionDropped.text(), file: options.input.clone(), path: ""
         message: "the output does not have the package version $version"
     })
-    let rest = morphir_ir.v4.Distribution { package: body.package.clone(), contents: body.contents.clone() }
-    morphir_ir.convert_to(morphir_ir.File.v4(rest), file.version())?.file
+    file.without_package_version()
 }
 
 /// The files of the output. One file has no path here.

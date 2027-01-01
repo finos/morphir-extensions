@@ -1,0 +1,18 @@
+/// `morphir_extension_host`: runs Morphir extensions, which are Extism modules. Only this package uses
+/// the host kit of Extism, which contains C code and Wasmtime.
+Package {
+    name: "morphir_extension_host"
+    src: "."
+    // The kit can read a module from a file. This package does not use that.
+    caps: [.Fs]
+    // For the layer over the kit only. This package contains and calls no C code.
+    ffi: Ffi { symbols: [] }
+    // The tests measure the time limit, and read the samples.
+    test_caps: [.Clock]
+    deps: [
+        Dep { name: "morphir_ir" }
+        // v0.7.0. Always a full commit, never a tag or a branch.
+        Dep { name: "extism", source: .Git { url: "https://github.com/Eleven19/extism-blood-sdk.git", rev: "3d211236c73b9eb453b004ec425120e981a1aa42", path: "core" }, caps: [.Fs], allow_ffi: true }
+    ]
+    test_deps: [ Dep { name: "morphir_blood_gen" } ]
+}

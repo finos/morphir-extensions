@@ -1,0 +1,180 @@
+namespace morphir_extension_host
+
+/// The answer of `morphir-avro` 0.4.0 to the first message. Its members have another order than those of
+/// an extension in Blood.
+const START: str = r#"{"jsonrpc":"2.0","result":{"protocolVersion":"0.1","extension":{"id":"morphir-avro","name":"Morphir Avro","version":"0.4.0","description":"Projects Morphir specifications into Apache Avro","types":["backend"],"author":"FINOS","homepage":"https://github.com/finos/morphir-extensions","license":"Apache-2.0","min_sdk_version":"0.2.0"},"capabilities":{"backend":{"targets":["avro"],"irVersions":["3","4"],"generate":true},"streaming":false,"incremental":false,"cancellation":false,"progress":false}},"id":1}"#
+
+const FILES: str = r#"{"jsonrpc":"2.0","id":2,"result":{"success":true,"artifacts":[{"path":"p/Quote.avsc","content":"{}\n","binary":false}],"diagnostics":[]}}"#
+const END: str = r#"{"jsonrpc":"2.0","result":{},"id":3}"#
+
+const V4: str = r#"{"formatVersion":4,"distribution":{"Library":{"packageName":"p","dependencies":{},"def":{"modules":{}}}}}"#
+
+priv const AVRO: str = "morphir-avro 0.4.0"
+
+fn request_for(model: str) -> Request fails { morphir_ir.Refusal } {
+    Request { model: morphir_ir.read(model)?.file, target: "avro", host_version: "0.1.0" }
+}
+
+/// The messages of a session, and its end.
+priv struct Played {
+    sent: Vec<str>
+    answer: Answer
+}
+
+/// Gives the answers in their order.
+priv fn play(replies: [str], request: Request) -> Played fails { ExtensionError } {
+    let sent: Vec<str> = []
+    let step = begin(request)
+    for reply in replies {
+        let .Send { stage, message } = step else { fail ExtensionError { problem: .Stopped { method: "play", reason: "the session ended before the answer $reply" } } }
+        sent.push(message.clone())
+        step = next(stage, std.bytes.of_str(reply), request)?
+    }
+    match step {
+        .Done { answer } => Played { sent, answer: answer.clone() },
+        .Send { message, .. } => fail ExtensionError { problem: .Stopped { method: "play", reason: "there is no answer to $message" } },
+    }
+}
+
+/// The message of a session that fails, and if the extension had the model.
+priv fn problem(replies: [str], request: Request) -> (str, bool) {
+    try {
+        let _ = play(replies, request)?
+        ("no problem", false)
+    } catch { e => (e.message("avro.wasm"), e.has_model) }
+}
+
+test "a complete session" {
+    let request = Request { options: [
+        Setting { name: "scale", value: "1" }, Setting { name: "representation", value: "\"idl\"" }, Setting { name: "scale", value: "4" }
+    ], ..request_for(V4)? }
+    let played = play([START, FILES, END], request)?
+    std.r#test.assert_eq("messages", played.sent, [
+        r#"{"jsonrpc":"2.0","id":1,"method":"morphir.initialize","params":{"protocolVersions":["0.1"],"host":{"kind":"cli","name":"morphir-blood","version":"0.1.0"}}}"#,
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"morphir.backend.generate\",\"params\":{\"ir\":$V4,\"target\":\"avro\",\"options\":{\"representation\":\"idl\",\"scale\":4}}}",
+        r#"{"jsonrpc":"2.0","id":3,"method":"morphir.shutdown","params":{}}"#,
+    ])
+    std.r#test.assert_eq("answer", played.answer, Answer {
+        extension: Extension { id: "morphir-avro", version: "0.4.0" }
+        model_version: morphir_ir.FormatVersion { major: 4 }
+        model_warnings: []
+        files: .Some([OutputFile { path: "p/Quote.avsc", content: std.bytes.of_str("{}\n") }])
+        diagnostics: []
+    })
+}
+
+test "an extension that does not fit gets no model" {
+    let request = request_for(V4)?
+    let cases = [
+        (START.replace("\"0.1\"", "\"0.2.0-draft.1\""), "$AVRO has version `0.2.0-draft.1` of the Morphir Extension Protocol, and this program has 0.1"),
+        (
+            r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32011,"message":"No compatible version","data":{"hostVersions":["0.1"],"extensionVersions":["0.2.0-draft.1","0.2.0-draft.2"]}}}"#,
+            "avro.wasm has version `0.2.0-draft.1` and `0.2.0-draft.2` of the Morphir Extension Protocol, and this program has 0.1"
+        ),
+        (START.replace("\"backend\":{", "\"frontend\":{"), "$AVRO generates no code"),
+        (START.replace("\"generate\":true", "\"generate\":false"), "$AVRO generates no code"),
+        (START.replace("[\"avro\"]", "[\"openapi\",\"json-schema\",\"proto\"]"), "$AVRO has no target `avro`; it has `openapi`, `json-schema` and `proto`"),
+        (START.replace("[\"avro\"]", "[]"), "$AVRO has no target `avro`; it has nothing"),
+        (START.replace("[\"3\",\"4\"]", "[\"5\",\"next\"]"), "$AVRO accepts version `5` or `next` of the Morphir IR, and this program cannot write it"),
+        (r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"missing host"}}"#, "avro.wasm answered `morphir.initialize` with the error -32602: missing host"),
+    ]
+    for (reply, want) in cases { std.r#test.assert_eq(reply, problem([reply.clone()], request), (want.clone(), false)) }
+}
+
+test "an answer that is not correct" {
+    let request = request_for(V4)?
+    let broken: str = "broke the Morphir Extension Protocol in the answer to"
+    let starts = [
+        ("", "it is not correct JSON: "),
+        ("[]", "it is not an object"),
+        (START.replace("\"jsonrpc\":\"2.0\",", ""), "it has no `jsonrpc`"),
+        (START.replace("\"id\":1}", "\"id\":2}"), "it has another `id`"),
+        (START.replace("\"id\":1}", "\"id\":null}"), "it has another `id`"),
+        (START.replace(",\"id\":1}", "}"), "it has no `id`"),
+        (r#"{"jsonrpc":"2.0","id":1}"#, "it has no `result`"),
+        (r#"{"jsonrpc":"2.0","id":1,"result":null}"#, "`result` is not an object"),
+        (r#"{"jsonrpc":"2.0","id":1,"result":{},"error":{"code":1,"message":""}}"#, "it has a `result` and an `error`"),
+        (r#"{"jsonrpc":"2.0","id":1,"error":{"message":"m"}}"#, "`error` has no `code`"),
+        (START.replace("\"version\":\"0.4.0\",", ""), "it has no `version`"),
+        (START.replace("\"protocolVersion\":\"0.1\",", ""), "it has no `protocolVersion`"),
+        (START.replace("[\"avro\"]", "\"avro\""), "`targets` is not a list"),
+        (START.replace("\"generate\":true", "\"generate\":1"), "`generate` is not true or false"),
+    ]
+    for (reply, want) in starts {
+        let (found, has_model) = problem([reply.clone()], request)
+        std.r#test.assert_msg(found.starts_with("avro.wasm $broken `morphir.initialize`: $want") && !has_model, "$reply: $found")
+    }
+    let results = [
+        ("{", "it is not correct JSON: "),
+        (FILES.replace("\"id\":2", "\"id\":\"2\""), "it has another `id`"),
+        (FILES.replace("\"success\":true,", ""), "it has no `success`"),
+        (FILES.replace("\"path\":\"p/Quote.avsc\",", ""), "it has no `path`"),
+        (FILES.replace("\"content\":\"{}\\n\"", "\"content\":{}"), "`content` is not text"),
+        (FILES.replace("\"diagnostics\":[]", r#""diagnostics":[{"severity":"fatal","message":"m"}]"#), "a diagnostic has the unknown severity `fatal`"),
+        (FILES.replace("\"diagnostics\":[]", r#""diagnostics":[{"severity":"error"}]"#), "it has no `message`"),
+    ]
+    for (reply, want) in results {
+        let (found, has_model) = problem([START, reply.clone()], request)
+        std.r#test.assert_msg(found.starts_with("$AVRO $broken `morphir.backend.generate`: $want") && has_model, "$reply: $found")
+    }
+}
+
+test "a protocol error is a failure of the extension" {
+    let request = request_for(V4)?
+    for id in ["2", "null"] {
+        let reply: str = "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32603,\"message\":\"no memory\"}}"
+        assert problem([START, reply.clone()], request) == ("$AVRO answered `morphir.backend.generate` with the error -32603: no memory", true)
+    }
+}
+
+test "a refusal has diagnostics and no files" {
+    let request = request_for(V4)?
+    let refusal = r#"{"jsonrpc":"2.0","result":{"success":false,"artifacts":[],"diagnostics":[{"severity":"error","code":"PY004","message":"no documentation"}]},"id":2}"#
+    let error = Diagnostic { severity: .Error, code: .Some("PY004"), message: "no documentation" }
+    let played = play([START, refusal, END], request)?
+    assert played.answer.files is .None && played.answer.diagnostics == [error.clone()]
+    // The files of this answer are not a result, so their paths have no effect.
+    let both = FILES.replace("p/Quote.avsc", "../x").replace("\"diagnostics\":[]", r#""diagnostics":[{"severity":"error","code":"PY004","message":"no documentation"}]"#)
+    let second = play([START, both, END], request)?
+    assert second.answer.files is .None && second.answer.diagnostics == [error]
+    let short = play([START, r#"{"jsonrpc":"2.0","id":2,"result":{"success":false}}"#, END], request)?
+    assert short.answer.files is .None && short.answer.diagnostics.is_empty()
+}
+
+test "warnings come with the files" {
+    let request = request_for(V4)?
+    let reply = FILES.replace("\"diagnostics\":[]", r#""diagnostics":[{"severity":"warning","code":"A1","message":"w"},{"severity":"info","code":null,"message":"i"},{"severity":"hint","message":"h","data":{"x":1}}]"#)
+    let played = play([START, reply, END], request)?
+    assert played.answer.files is .Some(_)
+    assert played.answer.diagnostics == [
+        Diagnostic { severity: .Warning, code: .Some("A1"), message: "w" },
+        Diagnostic { severity: .Info, message: "i" },
+        Diagnostic { severity: .Hint, message: "h" },
+    ]
+}
+
+test "a file can be binary" {
+    let request = request_for(V4)?
+    let played = play([START, FILES.replace("{}\\n", "AP+A").replace("false}", "true}"), END], request)?
+    assert played.answer.files == .Some([OutputFile { path: "p/Quote.avsc", content: [0, 255, 128] }])
+    let bad = problem([START, FILES.replace("false}", "true}")], request)
+    assert bad == ("$AVRO returned files that cannot be written: the content of `p/Quote.avsc` is not correct base64", true)
+}
+
+test "a problem at the end keeps the files" {
+    let request = request_for(V4)?
+    let played = play([START, FILES, r#"{"jsonrpc":"2.0","id":3,"error":{"code":-32601,"message":"Method not found"}}"#], request)?
+    assert played.answer.files is .Some(_)
+    assert played.answer.end_problem == .Some("$AVRO answered `morphir.shutdown` with the error -32601: Method not found")
+}
+
+test "the texts of the other problems" {
+    let avro: Option<Extension> = .Some(Extension { id: "morphir-avro", version: "0.4.0" })
+    let cases: Vec<(Problem, str)> = [
+        (.TimedOut { method: "morphir.backend.generate", seconds: 60 }, "$AVRO did not answer `morphir.backend.generate` in 60 seconds"),
+        (.TimedOut { method: "morphir.backend.generate", seconds: 1 }, "$AVRO did not answer `morphir.backend.generate` in 1 second"),
+        (.Network { url: "https://example.org/x" }, "$AVRO tried to send a request to https://example.org/x, and an extension has no network"),
+        (.Stopped { method: "morphir.backend.generate", reason: "r" }, "$AVRO stopped in `morphir.backend.generate`: r"),
+    ]
+    for (problem, want) in cases { assert ExtensionError { extension: avro.clone(), problem: problem.clone() }.message("avro.wasm") == want }
+}

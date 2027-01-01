@@ -27,6 +27,12 @@ Each extension has its own version and release tag `extension/<short-id>/v<versi
   `morphir-blood` to `generate/blood.dest` in the out directory (`.morphir/out`, `MORPHIR_OUT_DIR` or
   `--out-dir`), with the record `generate/blood.json` and the log `generate/blood.log`. With
   `--output`, it also installs the code in a directory and keeps the files of the user there (OpenSpec change `add-blood-cli-generate`).
+- The Morphir Blood CLI can generate code with a Morphir extension: `generate --target avro --extension
+  morphir-avro-0.4.0.wasm`. `--option` gives options to the extension, and `--timeout` changes the limit of 60
+  seconds for each call. An extension has no access to files, the network or the environment. The new Blood
+  library `bindings/blood/morphir_extension_host` runs the extensions with
+  [extism-blood-sdk](https://github.com/Eleven19/extism-blood-sdk) 0.7.0. The CLI now builds only on Linux x86-64, macOS arm64
+  and Windows x86-64 (OpenSpec change `add-blood-cli-extensions`).
 - The release workflow and `rust:bundle` can also release an extension that is written in
   Blood: `bindings/blood/extensions.toml` declares it. `qualify:moonbit` accepts
   `--model <file>` to replace its fixtures.

@@ -2,9 +2,6 @@
 /// `docs/design/out-directory.md`, and other Morphir programs read it.
 namespace morphir_cli
 
-/// The name of the task in the record. It is also the path of its files in the out directory.
-const TASK: str = "generate/blood"
-
 /// What the last run of the task gave.
 @derive(Eq, Show)
 struct Record {
@@ -47,11 +44,12 @@ fn Record.with_installed(r: Record, directory: str, paths: Vec<str>) -> Record {
     out
 }
 
-fn Record.text(r: Record) -> str {
+/// The text of the file. `task` is the name of the task, such as `generate/blood`.
+fn Record.text(r: Record, task: str) -> str {
     let w = std.json.Writer.new()
     w.begin_object()
     w.field_u64("schema", 1)
-    w.field_str("task", TASK)
+    w.field_str("task", task)
     w.field_str("module", "")
     write_list(mut w, "inputs", [])
     write_list(mut w, "value", r.value)
@@ -75,11 +73,11 @@ fn write_list(mut w: std.json.Writer, name: str, items: [str]) {
     w.end_array()
 }
 
-/// Reads the record of this task. It gives nothing for another task, another schema or a damaged text.
-fn read_record(text: [u8]) -> Option<Record> {
+/// Reads the record of a task. It gives nothing for another task, another schema or a damaged text.
+fn read_record(text: [u8], task: str) -> Option<Record> {
     let doc = std.json.Doc.parse_bytes(text) catch { std.json.Bad { .. } => { return .None } }
     let root = doc.root()
-    if root.get("schema")?.as_u64() != Option.Some(1) || root.get("task")?.as_str() != Option.Some(TASK) { return .None }
+    if root.get("schema")?.as_u64() != Option.Some(1) || root.get("task")?.as_str() != Option.Some(task.clone()) { return .None }
     let installed: Vec<Installed> = []
     if root.get("installed") is .Some(all) {
         if !all.is_object() { return .None }

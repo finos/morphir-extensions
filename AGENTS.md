@@ -88,13 +88,14 @@ A guest may import only `extism:host/env`. `rust:wasm` fails on any other import
 
 `bindings/blood/` is one [Blood](https://github.com/anomalyco/blood) workspace
 (OpenSpec changes `add-blood-ir-binding`, `add-blood-extension`, `add-blood-document-trees`,
-`add-blood-cli` and `add-blood-cli-generate`):
+`add-blood-cli`, `add-blood-cli-generate` and `add-blood-cli-extensions`):
 
 | Package | Purpose |
 | --- | --- |
 | `morphir_ir` | The library: reads, writes and converts IR versions 1 to 4 |
 | `morphir_ir_fs` | Document trees in directories, for `morphir_ir` |
-| `morphir_cli` | The command line program `morphir-blood`: `generate`, `migrate` and `validate`. `generate` calls `morphir_blood_gen` directly and not the extension |
+| `morphir_cli` | The command line program `morphir-blood`: `generate`, `migrate` and `validate`. `generate` calls `morphir_blood_gen` directly, and with `--extension` it runs a Morphir extension |
+| `morphir_extension_host` | Runs Morphir extensions in Wasmtime, for `morphir_cli`. Only on Linux x86-64, macOS arm64 and Windows x86-64 |
 | `morphir_mck_adapter` | Adapter for the Morphir Compatibility Kit |
 | `morphir_wasm_check` | WebAssembly self-test at the depth limit |
 | `morphir_blood_extension` | The extension `morphir-blood`, target `blood`: an Extism guest on MEP `0.2.0-draft.1` and `0.1` |
@@ -116,7 +117,7 @@ MISE_ENV=blood mise run blood:mck     # Morphir Compatibility Kit
 MISE_ENV=blood mise run blood:wasm    # needs clang and wasm-ld of one LLVM version
 MISE_ENV=blood mise run blood:module        # build only; needs the same tools
 MISE_ENV=blood mise run blood:extension     # build, import check, Node session; needs the same tools
-MISE_ENV=blood mise run blood:cli           # build the CLI and run it on the samples
+MISE_ENV=blood mise run blood:cli           # build the CLI and run it on the samples, also with the extension; needs the same tools
 MISE_ENV=blood mise run blood:lcr           # the LCR example, after a generator or CLI change; uses the network
 MISE_ENV=blood mise run blood:sdk-sources   # after a change in morphir_sdk
 MISE_ENV=blood mise run blood:sdk-spec      # after a change of the morphir-elm commit; uses the network
@@ -124,6 +125,9 @@ MISE_ENV=blood mise run blood:sdk-spec      # after a change of the morphir-elm 
 
 - `morphir_ir` stays pure: no permissions, no C code and no WebAssembly imports. The
   same is true for `morphir_blood_gen` and `morphir_sdk`.
+- Only `morphir_extension_host` uses the host kit `extism`, which has C code and downloads
+  Wasmtime in the first build. So `morphir_cli` builds only on the three platforms of the
+  table. The other packages must not depend on it.
 - Only `morphir_blood_extension` uses the plug-in kit `extism_pdk`, which has C code.
   Its module may import only `extism:host/env`; `blood:extension` fails on any other
   import.
@@ -138,7 +142,7 @@ MISE_ENV=blood mise run blood:sdk-spec      # after a change of the morphir-elm 
   depth limit.
 - `workspace.blood` and `config.blood.toml` pin the same Blood version. Use the latest Blood
   release: before new Blood work, move both pins, `TOOLCHAIN` in
-  `morphir_blood_gen/generate.blood` and the plug-in kit in one small pull request, and run
+  `morphir_blood_gen/generate.blood`, the plug-in kit and the host kit in one small pull request, and run
   `blood:lcr`.
 
 ## Development

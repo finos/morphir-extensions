@@ -15,14 +15,21 @@ priv fn write_tree_with(root: str, type_text: str) needs { std.sys.Fs } fails { 
 const TYPE: str = r#"{"formatVersion":4,"name":"t","def":{"Public":{"doc":"","TypeAliasDefinition":{"typeParams":[],"typeExp":{"Unit":{}}}}}}"#
 
 /// Runs a command line with the files of the caller. The command must not be `generate`.
-priv fn on_disk(args: Vec<str>) -> Outcome needs { std.sys.Fs } { provide { DiskInput, DiskOutput, NoCode } { run(args) } }
+priv fn on_disk(args: Vec<str>) -> Outcome needs { std.sys.Fs } { provide { DiskInput, DiskOutput, NoCode, NoExtensions } { run(args) } }
+
+/// A command line without `--extension` runs no extension.
+priv layer NoExtensions: morphir_extension_host.Extensions {
+    fn generate(extension: morphir_extension_host.ExtensionFile, request: morphir_extension_host.Request) -> morphir_extension_host.Answer fails { morphir_extension_host.ExtensionError } {
+        fail morphir_extension_host.ExtensionError { problem: .NoBackend }
+    }
+}
 
 /// The other commands write no code, so each write is an error.
 priv layer NoCode: CodeOutput {
     fn out_directory(option: Option<str>) -> OutDirectory { OutDirectory { path: "" } }
-    fn publish(out: str, files: Vec<morphir_blood_gen.SourceFile>, install: Option<Install>) -> Generated fails { PublishError } { fail PublishError { problems: [unwritable(out, "use `in_world`")], state: "" } }
-    fn failed(out: str) -> Vec<Diagnostic> fails { OutputError } { fail unwritable(out, "use `in_world`") }
-    fn log(out: str, text: str) fails { OutputError } { fail unwritable(out, "use `in_world`") }
+    fn publish(task: CodeTask, files: Vec<morphir_ir_fs.DataFile>, install: Option<Install>) -> Generated fails { PublishError } { fail PublishError { problems: [unwritable(task.out, "use `in_world`")], state: "" } }
+    fn failed(task: CodeTask) -> Vec<Diagnostic> fails { OutputError } { fail unwritable(task.out, "use `in_world`") }
+    fn log(task: CodeTask, text: str) fails { OutputError } { fail unwritable(task.out, "use `in_world`") }
 }
 
 priv fn words(line: str) -> Vec<str> {
@@ -250,6 +257,7 @@ test "the commands of the README give the text of the README" {
             std.sys.write_text("wrong.json", WRONG)?
             std.sys.write_text("located.json", v4_library(LOCATED))?
             std.sys.write_text("pricing.json", pricing)?
+            std.sys.write_text("morphir-avro-0.4.0.wasm", "good")?
             std.sys.Fs.make_dir_all("mine")?
             std.sys.write_text("mine/workspace.blood", "mine")?
             std.sys.write_text("wrong-types.json", modules([("a", ""), good("b"), ("c", "")]))?
@@ -266,7 +274,7 @@ test "the commands of the README give the text of the README" {
                 let found = in_world(words(block[0..end]))
                 std.r#test.assert_eq("README: ${block[0..end]}", "${found.err}${found.out}", "${block[end + 1..block.len()]}")
             }
-            assert count == 14
+            assert count == 16
         }
     }
 }

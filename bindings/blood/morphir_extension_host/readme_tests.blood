@@ -1,0 +1,24 @@
+namespace morphir_extension_host
+
+/// The example of the README.
+priv fn schemas(move module: Vec<u8>, move model: morphir_ir.File) -> Vec<morphir_extension_host.OutputFile>
+    needs { morphir_extension_host.Extensions } fails { morphir_extension_host.ExtensionError }
+{
+    let extension = morphir_extension_host.ExtensionFile { path: "morphir-avro.wasm", module }
+    let answer = morphir_extension_host.Extensions.generate(extension, morphir_extension_host.Request { model, target: "avro", host_version: "0.1.0" })?
+    answer.files ?? []
+}
+
+priv layer Fixed: Extensions {
+    fn generate(extension: ExtensionFile, request: Request) -> Answer fails { ExtensionError } {
+        Answer {
+            extension: Extension { id: extension.path.clone(), version: request.host_version.clone() }
+            model_version: request.model.version(), model_warnings: [], diagnostics: []
+            files: .Some([OutputFile { path: request.target.clone(), content: extension.module.clone() }])
+        }
+    }
+}
+
+test "the example, without WebAssembly" {
+    provide { Fixed } { assert schemas([1], morphir_ir.read(V4)?.file.clone())? == [OutputFile { path: "avro", content: [1] }] }
+}

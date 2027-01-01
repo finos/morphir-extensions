@@ -1,0 +1,38 @@
+/// Which version of the model an extension gets.
+namespace morphir_extension_host
+
+/// The model for the message, with what it lost.
+@derive(Eq, Show)
+struct SentModel {
+    file: morphir_ir.File
+    warnings: Vec<morphir_ir.Warning>
+}
+
+/// The model in its own version when the extension accepts it, else in the newest version that the
+/// extension accepts. `accepted` has texts such as `4` and `3.0.0`, and only the major version counts.
+fn model_for(model: morphir_ir.File, accepted: [str]) -> SentModel fails { Problem } {
+    let warnings: Vec<morphir_ir.Warning> = []
+    let major = selected_major(model.version().major, accepted) ?? fail Problem.NoVersion { versions: accepted.to_vec() }
+    let file = model.clone()
+    if file.package_version() is .Some(version) {
+        // A message has the form of one JSON file, and only a tree has a place for this.
+        file = file.without_package_version()
+        warnings.push(morphir_ir.Warning { code: .PackageVersionDropped, path: "", message: "the extension does not get the package version $version" })
+    }
+    let to = file.version_in(major)
+    if to == file.version() { return SentModel { file, warnings } }
+    let result = morphir_ir.convert_to(file, to) catch { r => { fail Problem.ModelDoesNotFit { version: to, refusal: r } } }
+    warnings.append_cloned(result.warnings)
+    SentModel { file: result.file, warnings }
+}
+
+priv fn selected_major(own: u64, accepted: [str]) -> Option<u64> {
+    let newest: Option<u64> = .None
+    for text in accepted {
+        let major = std.num.parse_u64(text.split(".")[0]) catch { std.Malformed { .. } => continue, std.Overflow { .. } => continue }
+        if morphir_ir.SupportTable.all().check(morphir_ir.FormatVersion { major }) != morphir_ir.Support.Supported { continue }
+        if major == own { return .Some(own) }
+        if newest is .None || newest is .Some(n) && major > n { newest = .Some(major) }
+    }
+    newest
+}

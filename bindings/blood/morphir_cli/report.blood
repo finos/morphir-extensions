@@ -13,7 +13,7 @@ pub struct Outcome {
 
 /// Why a command failed.
 @derive(Copy, Eq, Show)
-pub enum ErrorCode { Syntax, CannotRead, InvalidModel, CannotConvert, CannotGenerate, CannotWrite }
+pub enum ErrorCode { Syntax, CannotRead, InvalidModel, CannotConvert, CannotGenerate, CannotWrite, ExtensionFailed }
 
 /// The stable spelling in a JSON result.
 pub fn ErrorCode.text(c: ErrorCode) -> str {
@@ -24,6 +24,7 @@ pub fn ErrorCode.text(c: ErrorCode) -> str {
         .CannotConvert => "cannot_convert",
         .CannotGenerate => "cannot_generate",
         .CannotWrite => "cannot_write",
+        .ExtensionFailed => "extension_failed",
     }
 }
 
@@ -31,15 +32,15 @@ pub fn ErrorCode.text(c: ErrorCode) -> str {
 pub fn ErrorCode.exit_code(c: ErrorCode) -> u8 {
     match c {
         .InvalidModel | .CannotConvert | .CannotGenerate => 1,
-        .Syntax | .CannotRead | .CannotWrite => 2,
+        .Syntax | .CannotRead | .CannotWrite | .ExtensionFailed => 2,
     }
 }
 
 @derive(Copy, Eq, Show)
-pub enum Severity { Error, Warning }
+pub enum Severity { Error, Warning, Info, Hint }
 
 priv fn Severity.text(s: Severity) -> str {
-    match s { .Error => "error", .Warning => "warning" }
+    match s { .Error => "error", .Warning => "warning", .Info => "info", .Hint => "hint" }
 }
 
 /// One problem or warning, with its place.
@@ -75,7 +76,7 @@ pub enum Success {
         output_layout: Layout
         file_count: u64
     }
-    Generated { input: str, input_layout: Layout, input_version: morphir_ir.FormatVersion, target: Language, output: str, paths: Vec<str>, installation: Option<Installation> }
+    Generated { input: str, input_layout: Layout, input_version: morphir_ir.FormatVersion, target: str, output: str, paths: Vec<str>, installation: Option<Installation> }
 }
 
 @derive(Eq, Show)
@@ -84,12 +85,25 @@ pub enum End {
     Failed { error: ErrorCode, message: str }
 }
 
+/// The extension that made the code, or that failed.
+@derive(Eq, Show)
+pub struct UsedExtension {
+    /// The path as the user gave it.
+    pub path: str
+    pub id: str
+    pub version: str
+    /// The digest of the file, in the form of a release page.
+    pub sha256: str
+}
+
 /// A finished command.
 @derive(Eq, Show)
 pub struct Report {
     pub command: str
     pub end: End
     pub diagnostics: Vec<Diagnostic>
+    /// There is no value without an extension, or when the extension did not tell its name.
+    pub extension: Option<UsedExtension> = .None
 }
 
 /// The texts and the exit code of a report.
@@ -109,8 +123,9 @@ pub fn Report.outcome(r: Report, json: bool) -> Outcome {
         .Done(.Migrated { input, output, input_version, output_version, .. }) => {
             err.push("Migration complete: ${printable(input)} (${input_version.text()}) to ${printable(output)} (${output_version.text()})\n")
         }
-        .Done(.Generated { input, input_version, output, paths, installation, .. }) => {
-            err.push("Generated Blood code: ${printable(input)} (${input_version.text()}) to ${printable(output)} (${paths.len()} files)\n")
+        .Done(.Generated { input, input_version, target, output, paths, installation, .. }) => {
+            let what: str = if r.extension is .Some(e) { printable("$target with ${e.id} ${e.version}") } else { "Blood code" }
+            err.push("Generated $what: ${printable(input)} (${input_version.text()}) to ${printable(output)} (${paths.len()} files)\n")
             if installation is .Some(i) {
                 err.push("Installed in ${printable(i.directory)}: ${i.written.len()} written, ${i.unchanged.len()} unchanged, ${i.removed.len()} removed\n")
             }
@@ -119,7 +134,8 @@ pub fn Report.outcome(r: Report, json: bool) -> Outcome {
             // A command that stops at its first problem has the message in the line of the diagnostic.
             let is_told = false
             for d in r.diagnostics { if message == "${d.file}: ${d.message}" { is_told = true } }
-            if !is_told { err.push(closed(message)) }
+            // The parser makes the messages about the command line, and they have more than one line.
+            if !is_told { err.push(closed(if error == ErrorCode.Syntax { message.clone() } else { printable(message) })) }
         }
     }
     Outcome { code, out, err }
@@ -127,10 +143,10 @@ pub fn Report.outcome(r: Report, json: bool) -> Outcome {
 
 priv fn closed(text: str) -> str { if text.ends_with("\n") { text.clone() } else { "$text\n" } }
 
-/// A problem with the command line without the help that comes after it. Other messages do not
-/// change.
+/// The message without the word `error`, and without the help that comes after a problem with the command
+/// line.
 priv fn brief(error: ErrorCode, message: str) -> str {
-    if error != ErrorCode.Syntax { return message.clone() }
+    if error != ErrorCode.Syntax && error != ErrorCode.ExtensionFailed { return message.clone() }
     let end = message.find("\n\nUsage:") ?? message.len()
     let text: str = message[0..end]
     if text.starts_with("error: ") { "${text[7..text.len()]}" } else { text }
@@ -166,13 +182,14 @@ priv fn Report.json(r: Report, code: u8) -> str {
     match r.end {
         .Done(success) => {
             w.key("result")
-            write_success(mut w, success)
+            write_success(mut w, success, r.extension)
         }
         .Failed { error, message } => {
             w.key("error")
             w.begin_object()
             w.field_str("code", error.text())
             w.field_str("message", brief(error, message))
+            write_extension(mut w, r.extension)
             w.end_object()
         }
     }
@@ -197,7 +214,18 @@ priv fn Report.json(r: Report, code: u8) -> str {
     "${w.finish()}\n"
 }
 
-priv fn write_success(mut w: std.json.Writer, success: Success) {
+priv fn write_extension(mut w: std.json.Writer, extension: Option<UsedExtension>) {
+    let .Some(e) = extension else { return }
+    w.key("extension")
+    w.begin_object()
+    w.field_str("id", e.id)
+    w.field_str("version", e.version)
+    w.field_str("path", e.path)
+    w.field_str("sha256", e.sha256)
+    w.end_object()
+}
+
+priv fn write_success(mut w: std.json.Writer, success: Success, extension: Option<UsedExtension>) {
     w.begin_object()
     match success {
         .Help { text } => { w.field_str("help", text) }
@@ -226,7 +254,8 @@ priv fn write_success(mut w: std.json.Writer, success: Success) {
             w.field_str("input", input)
             w.field_str("inputLayout", input_layout.text())
             w.field_str("inputVersion", input_version.text())
-            w.field_str("target", target.text())
+            w.field_str("target", target)
+            write_extension(mut w, extension)
             w.field_str("output", output)
             write_list(mut w, "paths", paths)
             if installation is .Some(i) {

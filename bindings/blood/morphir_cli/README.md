@@ -3,7 +3,7 @@
 `morphir-blood` is a command line program for [Morphir](https://morphir.finos.org) models. It is
 written in [Blood](https://github.com/anomalyco/blood) and uses the library
 [`morphir_ir`](../morphir_ir/README.md). It checks a model, migrates it to another IR version, and
-generates Blood code from it.
+generates Blood code from it. With a Morphir extension, it also generates other code, such as Avro schemas.
 
 This is the program, not the extension [`morphir-blood`](../morphir_blood_extension/README.md). The
 extension is a WebAssembly module that generates the same Blood code in another Morphir CLI.
@@ -14,6 +14,9 @@ There is no release. Build the program from this repository:
 cd bindings/blood
 mise exec "github:anomalyco/blood@0.0.30" -- blood build morphir_cli.main -o morphir-blood
 ```
+
+The build needs Linux x86-64, macOS arm64 or Windows x86-64, and a C compiler. The first build downloads
+[Wasmtime](../morphir_extension_host/README.md#build).
 
 A model is one JSON file (IR versions 1, 2, 3.0, 3.1 and 4.0), or the directory of a JSON document
 tree (3.1 and 4.0). The path of a model must be UTF-8 text. Nobody tested the program on Windows.
@@ -115,7 +118,7 @@ The model can have each version and layout that `validate` accepts.
 | --- | --- |
 | `-o`, `--output <DIRECTORY>` | Also installs the code in this directory |
 | `--replace` | With `--output`, replaces different files that the program did not install |
-| `--target blood` | The language of the code. `blood` is the only one, and the default |
+| `--target blood` | What to generate. `blood` is the default, and the only target without an extension |
 | `--out-dir <DIRECTORY>` | The out directory. Without the option, it is the value of the environment variable `MORPHIR_OUT_DIR`, or `.morphir/out` in the current directory |
 | `--input-format json` | Reads a file with another extension, such as `model.yaml`, as JSON |
 | `--json` | Writes the result as JSON |
@@ -207,13 +210,48 @@ wrong-types.json: error[unsupported_type]: p:c#t has a problem in its target: `m
 - This version does not read `morphir.toml` or another configuration file of Morphir. It gives the warning
   `configuration_not_read` when there is such a file and you did not select an out directory.
 
+## Generate other code with an extension
+
+A Morphir extension is a WebAssembly module that generates code from a model, for example
+[`morphir-avro`](https://github.com/finos/morphir-extensions/releases). Give its file and one of its targets:
+
+```console
+$ morphir-blood generate pricing.json --target avro --extension morphir-avro-0.4.0.wasm
+Generated avro with morphir-avro 0.4.0: pricing.json (4.0.0) to .morphir/out/generate/avro.dest (2 files)
+```
+
+The files, the record and the log are in `generate/<target>`, so the code of each target stays. All options and rules of the section
+before are the same, also for `--output`. There are three more options:
+
+| Option | Meaning |
+| --- | --- |
+| `--extension <FILE>` | The extension. It must be an Extism module that has version 0.1 of the Morphir Extension Protocol |
+| `--option <KEY=VALUE>` | An option for the extension. A value that is JSON goes as JSON, and each other value as a text. So `decimal_scale=4` is a number, and `representation=idl` is a text. You can give it more than one time |
+| `--timeout <SECONDS>` | The limit for each call, from 1 to 3600. The default is 60 |
+
+Without `--target`, the target is `blood`, also with an extension:
+
+```console
+$ morphir-blood generate pricing.json --extension morphir-avro-0.4.0.wasm
+error: morphir-avro 0.4.0 has no target `blood`; it has `avro`. Select it with --target
+```
+
+- The extension gets the model in its own version, or in the newest version that it accepts. The program gives a
+  warning for each thing that goes away in this conversion.
+- The extension [cannot use](../morphir_extension_host/README.md#what-an-extension-can-do) your files, the network or the
+  environment. Use only extensions of authors that you trust.
+- The program checks all paths of the files before it writes the first one.
+- If the extension refuses the model or an option, the exit code is 1. If the extension itself fails, the exit code is 2. If it
+  had the model then, the code of the earlier run is not there any more.
+- The log has the SHA-256 of the extension. Compare it with the value on the release page.
+
 ## Exit codes
 
 | Exit code | Meaning |
 | --- | --- |
 | 0 | Success |
 | 1 | The model is the problem |
-| 2 | The command line is wrong, or the program cannot read an input or write an output |
+| 2 | The command line is wrong, an extension failed, or the program cannot read an input or write an output |
 
 The standard output has only data: a model, a JSON result, the help or the version. All other text goes to the
 standard error output.
@@ -234,8 +272,9 @@ The document has the profile `morphir/command-result` of the
 | --- | --- |
 | `command` | `validate`, `migrate`, `generate`, or `morphir-blood` for the help, the version and a wrong command line |
 | `state`, `exitCode` | `succeeded` with 0, or `failed` with 1 or 2 |
-| `result` | Only after success. For `validate`: `input`, `layout` (`single-file` or `vfs`), `version`, `distribution` (`Library`, `Specs` or `Application`) and `checks`, which is always `["structure"]`. For `migrate`: `input`, `output`, `inputVersion`, `outputVersion`, `inputLayout`, `outputLayout` and `fileCount`. For `generate`: `input`, `inputLayout`, `inputVersion`, `target`, `output` (the directory of the code) and `paths` (its files). With `--output`, also `installed`, with `directory`, `writtenPaths`, `unchangedPaths` and `removedPaths` |
-| `error` | Only after a failure: a `message` and a `code`, which is `syntax`, `cannot_read`, `invalid_model`, `cannot_convert`, `cannot_generate` or `cannot_write` |
+| `result` | Only after success. For `validate`: `input`, `layout` (`single-file` or `vfs`), `version`, `distribution` (`Library`, `Specs` or `Application`) and `checks`, which is always `["structure"]`. For `migrate`: `input`, `output`, `inputVersion`, `outputVersion`, `inputLayout`, `outputLayout` and `fileCount`. For `generate`: `input`, `inputLayout`, `inputVersion`, `target`, `output` (the directory of the code) and `paths` (its files). With `--output`, also `installed`, with `directory`, `writtenPaths`, `unchangedPaths` and `removedPaths`. With an extension, also `extension`, with `id`, `version`, `path` and `sha256` |
+| `error` | Only after a failure: a `message` and a `code`, which is `syntax`, `cannot_read`, `invalid_model`, `cannot_convert`, `cannot_generate`, `cannot_write` or `extension_failed`. If the extension told its name, also `extension` |
 | `diagnostics` | The problems and warnings. Each has `severity`, `code`, `message`, `file` and `path`, and also `line` and `column` when the file is not JSON, or `definition` when the problem is in a definition, such as `p:a#t` |
 
-The codes of problems in a model are the codes of [`morphir_ir`](../morphir_ir/README.md).
+The `severity` is `error` or `warning`, and for a message of an extension also `info` or `hint`. The codes of problems in a model are the codes of
+[`morphir_ir`](../morphir_ir/README.md). An extension has its own codes. Its message without a code gets `extension_message`.

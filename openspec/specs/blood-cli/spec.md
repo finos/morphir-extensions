@@ -3,7 +3,8 @@
 ## Purpose
 
 Gives people and scripts a command line program, written in Blood, that changes the IR version or the layout of a
-Morphir model, tells them if a model has the correct structure, and generates Blood code from a model.
+Morphir model, tells them if a model has the correct structure, and generates code from a model: Blood code with its own generator, and
+other code with a Morphir extension. The program is for Linux x86-64, macOS arm64 and Windows x86-64.
 
 A model is one JSON file or the directory of a JSON document tree. `migrate` writes a model, `validate` only reads
 one, and `generate` writes code to the out directory of Morphir and, if the user wants it, to a directory of the project.
@@ -165,8 +166,8 @@ files.
 - **THEN** the exit code is 0
 
 ### Requirement: Exit codes separate the model from the command
-The program SHALL give exit code 0 for success, 1 when the model is the problem, and 2 when the command line is wrong, or
-when an input cannot be read or an output cannot be written.
+The program SHALL give exit code 0 for success, 1 when the model is the problem, and 2 when the command line is wrong, when
+an input cannot be read, when an output cannot be written, or when an extension fails.
 
 #### Scenario: File that does not exist
 - **WHEN** a user validates a path that does not exist
@@ -175,6 +176,10 @@ when an input cannot be read or an output cannot be written.
 #### Scenario: Unknown option
 - **WHEN** a user gives an option that the command does not have
 - **THEN** the exit code is 2 and the message shows a similar option if there is one
+
+#### Scenario: Extension that does not exist
+- **WHEN** a user generates with `--extension none.wasm` and there is no such file
+- **THEN** the exit code is 2
 
 ### Requirement: The standard output has only data
 The program SHALL write to the standard output only the migrated model, a JSON result, the help or the version. All other text MUST go to the standard error output.
@@ -224,10 +229,18 @@ With `--json`, `validate`, `generate`, and `migrate` with `--output`, SHALL writ
 - **WHEN** a program runs `validate --json` without an input
 - **THEN** the document has the state `failed`, the exit code 2 and the error code `syntax`
 
+#### Scenario: Generation with an extension
+- **WHEN** a program runs `generate a.json --target avro --extension avro.wasm --json`
+- **THEN** `result` also has the member `extension` with the `id`, `version`, `path` and `sha256` of the extension
+
+#### Scenario: Failure of an extension
+- **WHEN** an extension reaches its time limit and the command line has `--json`
+- **THEN** the document has the state `failed`, the exit code 2 and the error code `extension_failed`
+
 ### Requirement: Blood code can be generated
 The command `generate` SHALL read a JSON file or a JSON document tree of each IR version that the program reads, and write the
 Blood workspace of its Library. The files MUST be equal to the files that the extension `morphir-blood` of the same source gives.
-The only target is `blood`, which is also the default of `--target`.
+Without `--extension`, the only target is `blood`. It is also the default of `--target`.
 
 #### Scenario: First run
 - **WHEN** a user runs `generate morphir-ir.json`
@@ -243,11 +256,11 @@ The only target is `blood`, which is also the default of `--target`.
 
 #### Scenario: Unknown target
 - **WHEN** a user gives `--target scala`
-- **THEN** the command writes nothing, names the targets that it has, and gives exit code 2
+- **THEN** the command writes nothing, names the targets that it has and `--extension`, and gives exit code 2
 
 ### Requirement: The output is a task in the out directory
-The command `generate` SHALL write its files to `generate/blood.dest` and its record to `generate/blood.json` in the out directory, as
-the out directory design of finos/morphir defines them. Before a run writes, it MUST remove the old content of `blood.dest`.
+The command `generate` SHALL write its files to `generate/<target>.dest` and its record to `generate/<target>.json` in the out
+directory, as the out directory design of finos/morphir defines them. Before a run writes, it MUST remove the old content of its `.dest` directory.
 
 #### Scenario: Record of a run
 - **WHEN** a run succeeds
@@ -261,8 +274,16 @@ the out directory design of finos/morphir defines them. Before a run writes, it 
 - **WHEN** a run starts while another run of the same task writes
 - **THEN** the second run says that it waits, and writes after the first is complete
 
+#### Scenario: Two targets
+- **WHEN** a user generates Blood code and then Avro files from one model
+- **THEN** `blood.dest` and `avro.dest` both have their files, and each has its own record
+
+#### Scenario: Target that is not a file name
+- **WHEN** a user gives the target `../avro`
+- **THEN** the command writes nothing and gives exit code 2
+
 ### Requirement: Each run has a log
-The command `generate` SHALL write the time, its version, the input and all messages of the run to `generate/blood.log` in the out
+The command `generate` SHALL write the time, its version, the input and all messages of the run to `generate/<target>.log` in the out
 directory, after a success and after a failure, and also with `--json`. The log MUST replace the log of the run before. A log that
 cannot be written MUST give a warning and not change the exit code. A wrong command line, or an input that cannot be read, writes no log.
 
@@ -291,7 +312,7 @@ program does not read a Morphir configuration file, and MUST give a warning when
 - **THEN** the command names the file and `--out-dir` in a warning, and uses `.morphir/out` in the current directory
 
 ### Requirement: A model that cannot become code is reported
-When the generator refuses a part of the model, the command `generate` SHALL report each problem with its code and the name of the
+When the generator or an extension refuses a part of the model, the command `generate` SHALL report each problem with its code and the name of the
 definition or the location in the model, and give exit code 1. It SHALL remove the code of the earlier run
 and change its record to a tombstone, which keeps the list of installed files. It MUST NOT create a record when there is none, and
 MUST NOT change installed files. Warnings MUST be reported, and they do not stop the command.
@@ -311,6 +332,10 @@ MUST NOT change installed files. Warnings MUST be reported, and they do not stop
 #### Scenario: Model with a wrong structure
 - **WHEN** a user generates from a file that `validate` refuses
 - **THEN** the problems are the same as those of `validate`, the exit code is 1, and only the log in the out directory changes
+
+#### Scenario: Extension that fails during generation
+- **WHEN** an earlier run of `avro` succeeded, and now the extension stops during `morphir.backend.generate`
+- **THEN** `avro.dest` is removed, the record is a tombstone, the installed files have their old content, and the exit code is 2
 
 ### Requirement: Generated code can be installed
 With `--output`, the command `generate` SHALL also install the files in that directory: it writes the files that are new or
@@ -379,3 +404,40 @@ exit code 2. The directory itself can be a symbolic link.
 #### Scenario: Installation in the output of the task
 - **WHEN** the directory of `--output` is `blood.dest` or is in it
 - **THEN** the command writes nothing and gives exit code 2
+
+### Requirement: An extension can generate code
+With `--extension`, the command `generate` SHALL use the extension in this file, and not its own generator, for each target. The out
+directory, the record, the log and an installation with `--output` MUST follow the same rules as for Blood code.
+
+#### Scenario: Avro files
+- **WHEN** a user runs `generate pricing.json --target avro --extension morphir-avro-0.4.0.wasm`
+- **THEN** `.morphir/out/generate/avro.dest` has `pricing/quotes/Quote.avsc` and `pricing/quotes/Status.avsc`, and the exit code is 0
+
+#### Scenario: Installation
+- **WHEN** the user runs the command two times with `--output schemas`
+- **THEN** `schemas` has the files, and the second run changes no file
+
+#### Scenario: Extension for Blood
+- **WHEN** a user generates a sample with `--extension` and the module `morphir-blood` of the same source
+- **THEN** the files are equal to those without `--extension`
+
+#### Scenario: Forgotten target
+- **WHEN** a user gives `--extension morphir-avro-0.4.0.wasm` without `--target`
+- **THEN** the message says that `morphir-avro` has no target `blood` and that it has `avro`, and the exit code is 2
+
+### Requirement: An extension can have options
+Each `--option KEY=VALUE` SHALL be one option for the extension. A value that is a JSON document goes to the extension as JSON, and each
+other value as a text. For two values with one key, the last one SHALL count. `--option` and `--timeout` without `--extension` are a wrong
+command line.
+
+#### Scenario: Text and number
+- **WHEN** a user gives `--option representation=idl --option decimal_scale=4`
+- **THEN** the extension gets the text `"idl"` and the number `4`
+
+#### Scenario: Unknown option of the extension
+- **WHEN** a user gives `--option foo=1` to `morphir-avro` 0.4.0
+- **THEN** the program reports the diagnostic `AVRO004` of the extension, and the exit code is 1
+
+#### Scenario: Option without an extension
+- **WHEN** a user gives `--option a=1` without `--extension`
+- **THEN** the command writes nothing, names `--extension`, and gives exit code 2

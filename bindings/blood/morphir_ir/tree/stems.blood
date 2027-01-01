@@ -28,13 +28,16 @@ pub fn escape(name: morphir_ir.Name) -> str {
         if lower != segment { out.push("_") }
         out.push(lower)
     }
-    for device in DEVICES {
-        if out == device {
-            out.push("_")
-            break
-        }
-    }
+    if is_device(out) { out.push("_") }
     out
+}
+
+/// True for the name of a device in Windows, such as `con` or `COM1`. Give the file name without its
+/// extensions.
+pub fn is_device(stem: str) -> bool {
+    let lower = std.text.ascii_lower_str(stem)
+    for device in DEVICES { if lower == device { return true } }
+    false
 }
 
 /// The directory of a path: the file name of each name, with `/` between them.

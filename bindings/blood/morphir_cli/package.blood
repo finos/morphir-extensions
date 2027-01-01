@@ -1,13 +1,18 @@
 /// `morphir_cli`: the Morphir Blood CLI, the command `morphir-blood`. Only `main` and the layers use
-/// the file system, the environment and the clock.
+/// the file system, the environment and the clock. An extension has none of them.
 Package {
     name: "morphir_cli"
     src: "."
     entry: "morphir_cli.main"
     caps: [.Fs, .Stdio, .Env, .Clock]
+    // For the layers of extensions in `main` only. This package contains and calls no C code.
+    ffi: Ffi { symbols: [] }
     deps: [
         Dep { name: "morphir_ir" }
         Dep { name: "morphir_ir_fs" }
         Dep { name: "morphir_blood_gen" }
+        Dep { name: "morphir_extension_host", caps: [.Fs], allow_ffi: true }
+        // The same commit as in `morphir_extension_host`.
+        Dep { name: "extism", source: .Git { url: "https://github.com/Eleven19/extism-blood-sdk.git", rev: "3d211236c73b9eb453b004ec425120e981a1aa42", path: "core" }, caps: [.Fs], allow_ffi: true }
     ]
 }

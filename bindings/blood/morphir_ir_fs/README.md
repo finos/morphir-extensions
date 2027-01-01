@@ -24,6 +24,8 @@ link: its files can be outside the tree.
 directory beside the target, which then gets the name of the target. Thus the target has the complete
 tree or nothing, also after an error.
 
+`write_files` does the same for files with any bytes, such as generated code.
+
 `replace_directory` also accepts a directory with a JSON tree, and removes this tree:
 
 ```blood

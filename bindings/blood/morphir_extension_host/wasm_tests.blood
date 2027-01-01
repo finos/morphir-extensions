@@ -1,0 +1,129 @@
+/// Small extensions in the text format of WebAssembly, in the real runtime.
+namespace morphir_extension_host
+
+/// A module that gives a fixed answer to each of three calls. `before` runs at the start of a call: it
+/// can use the local variable `$n`, which is the number of the call.
+priv fn module(before: str) -> Vec<u8> {
+    let data: str = ""
+    let lengths: Vec<u64> = []
+    for text in [START, FILES, END] {
+        lengths.push(text.len())
+        data.push("(data (i32.const ${lengths.len() * 4096}) \"${text.replace("\\", "\\\\").replace("\"", "\\\"")}\")")
+    }
+    std.bytes.of_str(r#"(module
+  (import "extism:host/env" "alloc" (func $alloc (param i64) (result i64)))
+  (import "extism:host/env" "store_u8" (func $store (param i64 i32)))
+  (import "extism:host/env" "output_set" (func $out (param i64 i64)))
+  (import "extism:host/env" "error_set" (func $error (param i64)))
+  (import "extism:host/env" "http_request" (func $request (param i64 i64) (result i64)))
+  (memory (export "memory") 1)
+  (global $calls (mut i32) (i32.const 0))
+  (data (i32.const 64) "{\"url\":\"https://example.org/x\"}")
+  DATA
+  (func $copy (param $from i32) (param $len i32) (result i64) (local $to i64) (local $i i32)
+    (local.set $to (call $alloc (i64.extend_i32_u (local.get $len))))
+    (loop $next
+      (call $store (i64.add (local.get $to) (i64.extend_i32_u (local.get $i))) (i32.load8_u (i32.add (local.get $from) (local.get $i))))
+      (br_if $next (i32.lt_u (local.tee $i (i32.add (local.get $i) (i32.const 1))) (local.get $len))))
+    (local.get $to))
+  (func (export "handle") (result i32) (local $n i32) (local $len i32)
+    (global.set $calls (i32.add (global.get $calls) (i32.const 1)))
+    (local.set $n (global.get $calls))
+    BEFORE
+    (local.set $len (select (i32.const LEN1) (select (i32.const LEN2) (i32.const LEN3) (i32.eq (local.get $n) (i32.const 2))) (i32.eq (local.get $n) (i32.const 1))))
+    (call $out (call $copy (i32.mul (local.get $n) (i32.const 4096)) (local.get $len)) (i64.extend_i32_u (local.get $len)))
+    (i32.const 0)))"#
+        .replace("DATA", data).replace("BEFORE", before)
+        .replace("LEN1", "${lengths[0]}").replace("LEN2", "${lengths[1]}").replace("LEN3", "${lengths[2]}"))
+}
+
+/// Runs `action` in the call number `n`.
+priv fn in_call(n: u64, action: str) -> Vec<u8> { module("(if (i32.eq (local.get $$n) (i32.const $n)) (then $action))") }
+
+priv bundle Real = { extism.Live, std.Log.Null }
+
+priv fn outcome(wasm: [u8], request: Request) -> str needs { extism.Wasmtime, extism.Http, std.Log } {
+    try {
+        let answer = run(wasm, request)?
+        let count: u64 = if answer.files is .Some(files) { files.len() } else { 0 }
+        "$count files${if answer.end_problem is .Some(p) { ", $p" } else { "" }}"
+    } catch { ExtensionError { extension, has_model, problem } => "${if has_model { "after" } else { "before" }} the model: ${ExtensionError { extension, has_model, problem }.message("x.wasm")}" }
+}
+
+priv const AT_MODEL: str = "after the model: morphir-avro 0.4.0"
+
+test "an extension in the real runtime" {
+    provide { Real } { assert outcome(module(""), request_for(V4)?) == "1 files" }
+}
+
+test "a loop stops at the time limit" {
+    provide { Real, std.sys.Clock.Live } {
+        let request = Request { timeout_seconds: 1, ..request_for(V4)? }
+        let timer = std.time.Timer.start()
+        std.r#test.assert_eq("loop", outcome(in_call(2, "(loop $$l (br $$l))"), request), "$AT_MODEL did not answer `morphir.backend.generate` in 1 second")
+        assert timer.elapsed_ms() < 5000
+        // Also in the code that runs before the first call.
+        let start: str = "(module (func $$s (loop $$l (br $$l))) (start $$s) (func (export \"handle\") (result i32) (i32.const 0)))"
+        std.r#test.assert_eq("start", outcome(std.bytes.of_str(start), request), "before the model: x.wasm did not answer `morphir.initialize` in 1 second")
+    }
+}
+
+test "an extension gets no more memory than the limit" {
+    provide { Real } {
+        let grow: str = "(loop $$l (br_if $$l (i32.ne (memory.grow (i32.const 1)) (i32.const -1)))) unreachable"
+        let found = outcome(in_call(2, grow), request_for(V4)?)
+        std.r#test.assert_msg(found.starts_with("$AT_MODEL stopped in `morphir.backend.generate`: ") && found.ends_with("; its memory had 1024 MiB, and the limit is 1024 MiB"), found)
+    }
+}
+
+test "an extension has no network" {
+    provide { Real } {
+        let send: str = "(drop (call $$request (call $$copy (i32.const 64) (i32.const 31)) (i64.const 0)))"
+        std.r#test.assert_eq("http", outcome(in_call(2, send), request_for(V4)?), "$AT_MODEL tried to send a request to https://example.org/x, and an extension has no network")
+    }
+}
+
+test "an extension that stops, or tells an error" {
+    provide { Real } {
+        let request = request_for(V4)?
+        let stop = outcome(in_call(2, "unreachable"), request)
+        std.r#test.assert_msg(stop.starts_with("$AT_MODEL stopped in `morphir.backend.generate`: ") && stop.contains("unreachable") && stop.ends_with("; its memory had 0 MiB, and the limit is 1024 MiB"), stop)
+        assert outcome(in_call(2, "(return (i32.const 7))"), request) == "$AT_MODEL stopped in `morphir.backend.generate`: the plug-in returned the code 7"
+        let error: str = "(call $$error (call $$copy (i32.const 72) (i32.const 21))) (return (i32.const 1))"
+        assert outcome(in_call(2, error), request) == "$AT_MODEL stopped in `morphir.backend.generate`: https://example.org/x"
+        assert outcome(in_call(3, "(return (i32.const 7))"), request) == "1 files, morphir-avro 0.4.0 stopped in `morphir.shutdown`: the plug-in returned the code 7"
+    }
+}
+
+test "a module that cannot be an extension" {
+    provide { Real } {
+        let request = request_for(V4)?
+        let refused: str = "before the model: x.wasm is not an extension for this program:"
+        let wasi: str = "(module (import \"wasi_snapshot_preview1\" \"fd_write\" (func (param i32 i32 i32 i32) (result i32))) (memory (export \"memory\") 1) (func (export \"handle\") (result i32) (i32.const 0)))"
+        let found = outcome(std.bytes.of_str(wasi), request)
+        std.r#test.assert_msg(found.starts_with(refused) && found.contains("fd_write") && found.contains("wasi_snapshot_preview1"), found)
+        assert outcome(std.bytes.of_str("(module (func (export \"run\")))"), request) == "$refused it has no function `handle`"
+        assert outcome(std.bytes.of_str("(module (func (export \"handle\") (param i32)))"), request) == "$refused it has no function `handle`"
+        // The third memory.
+        let memories = outcome(std.bytes.of_str("(module (memory 1) (memory 1) (func (export \"handle\") (result i32) (i32.const 0)))"), request)
+        std.r#test.assert_msg(memories.starts_with("before the model: x.wasm "), memories)
+    }
+}
+
+test "the layer accepts only the binary format of a module" {
+    provide { Real } {
+        provide { Wasm } {
+            let cases: Vec<(Vec<u8>, str)> = [
+                (std.bytes.of_str("# Notes\n"), "it is not a WebAssembly module"),
+                ([], "it is not a WebAssembly module"),
+                (module(""), "it is not a WebAssembly module"),
+                ([0, 'a', 's', 'm', 13, 0, 1, 0], "it is a WebAssembly component, and this program runs only Extism modules"),
+                ([0, 'a', 's', 'm', 1, 0, 0, 0], "it has no function `handle`"),
+            ]
+            for (bytes, want) in cases {
+                let result: Result<Answer, ExtensionError> = try Extensions.generate(ExtensionFile { path: "x.wasm", module: bytes.clone() }, request_for(V4)?)
+                std.r#test.assert_eq(want, result, .Err(ExtensionError { problem: .NotAnExtension { reason: want.clone() } }))
+            }
+        }
+    }
+}

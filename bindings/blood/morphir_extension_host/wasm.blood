@@ -1,0 +1,75 @@
+/// Extensions as Extism modules in Wasmtime.
+namespace morphir_extension_host
+
+/// The limit for each memory: 1 GiB.
+priv const MAX_MIB: u32 = 1024
+
+/// Extism modules. A module gets no function of this computer: no files, no network, no environment
+/// and no configuration.
+pub layer Wasm: Extensions needs { extism.Wasmtime, extism.Http, std.Log } {
+    fn generate(extension: ExtensionFile, request: Request) -> Answer fails { ExtensionError } {
+        if kind_problem(extension.module) is .Some(reason) { fail ExtensionError { problem: .NotAnExtension { reason } } }
+        run(extension.module, request)?
+    }
+}
+
+/// Runs the session. A caller checks the kind of the module first, because Wasmtime also reads the text
+/// format.
+fn run(module: [u8], request: Request) -> Answer needs { extism.Wasmtime, extism.Http, std.Log } fails { ExtensionError } {
+    let manifest = extism.Manifest.new(module.to_vec()).with_timeout_ms(request.timeout_seconds * 1000).with_max_pages(MAX_MIB * 16)
+    // One memory is for the module, and one for the messages.
+    let engine = extism.EngineConfig { max_memories: .Some(2) }
+    let plugin = extism.Plugin.open(manifest, [], engine) catch { e => { fail ExtensionError { problem: .NotAnExtension { reason: load_text(e) } } } }
+    defer extism.Plugin.close(move plugin)
+    if !plugin.can_call("handle") { fail ExtensionError { problem: .NotAnExtension { reason: "it has no function `handle`" } } }
+    let step = begin(request)
+    loop {
+        match step {
+            .Done { answer } => { return answer.clone() }
+            .Send { stage, message } => {
+                let reply = plugin.call("handle", message) catch { e => {
+                    return stopped(stage, call_problem(e, stage.method(), request, plugin.last_call()))?
+                } }
+                step = next(stage, reply, request)?
+            }
+        }
+    }
+}
+
+/// Recognizes the binary format, before the module gets to Wasmtime.
+fn kind_problem(module: [u8]) -> Option<str> {
+    if module.len() < 8 || module[0..4] != [0, 'a', 's', 'm'] { return .Some("it is not a WebAssembly module") }
+    if module[6] == 1 { return .Some("it is a WebAssembly component, and this program runs only Extism modules") }
+    .None
+}
+
+priv fn load_text(e: extism.LoadError) -> str {
+    match e {
+        .Invalid { message } | .BadManifest { message } => message.clone(),
+        .BadHash { .. } => "it has another SHA-256",
+        .Unsupported { what } => what.clone(),
+    }
+}
+
+priv fn call_problem(e: extism.CallError, m: Method, request: Request, stats: Option<extism.CallStats>) -> Problem {
+    let method = m.text()
+    match e {
+        .Timeout { .. } => .TimedOut { method, seconds: request.timeout_seconds },
+        .HttpNotAllowed { url } => .Network { url: url.clone() },
+        // A module that gets no more memory stops with the same trap as other errors. So the text has
+        // the size and the limit, and the user can see if this is the reason.
+        .Trap { message, .. } => .Stopped { method, reason: "${message}; ${memory_text(stats)}" },
+        .Plugin { message, .. } | .BadOutput { message } => .Stopped { method, reason: message.clone() },
+        .Http { error } => .Stopped { method, reason: "an HTTP request failed: $error" },
+        .VarsFull { max_bytes } => .Stopped { method, reason: "its variables need more than $max_bytes bytes" },
+        .NoFunction { name } | .BadSignature { name } => .Stopped { method, reason: "the function `$name` does not have the form of Extism" },
+        .BadReply { name } => .Stopped { method, reason: "this program has no function `$name`" },
+        .OutOfFuel => .Stopped { method, reason: "it has no fuel" },
+        .Cancelled => .Stopped { method, reason: "the call was cancelled" },
+    }
+}
+
+priv fn memory_text(stats: Option<extism.CallStats>) -> str {
+    if stats is .Some(s) && s.memory_bytes is .Some(bytes) { return "its memory had ${bytes / 1_048_576} MiB, and the limit is $MAX_MIB MiB" }
+    "the limit of its memory is $MAX_MIB MiB"
+}

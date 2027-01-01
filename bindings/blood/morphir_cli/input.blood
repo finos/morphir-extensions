@@ -35,12 +35,14 @@ pub struct LoadError {
     pub problems: Vec<Diagnostic>
 }
 
-/// Reads models. It has no operation that changes something, so a command that needs only this
+/// Reads models and extensions. It has no operation that changes something, so a command that needs only this
 /// service cannot change or delete a file.
 pub service ModelInput {
     /// Reads a file, or a document tree when `path` is a directory. With `any_name`, a file with the
     /// extension of another format is read as JSON too.
     fn load(path: str, any_name: bool) -> Model fails { LoadError };
+    /// Reads the file of an extension. It does not look at the content.
+    fn load_extension(path: str) -> Vec<u8> fails { LoadError };
 }
 
 /// Models on the disk.
@@ -50,6 +52,9 @@ pub layer DiskInput: ModelInput needs { std.sys.Fs } {
         if stat.kind == std.sys.FileKind.Dir { return load_tree(path)? }
         if !any_name && has_other_format(path) { fail unreadable(path, "this version reads only JSON") }
         load_file(path)?
+    }
+    fn load_extension(path: str) -> Vec<u8> fails { LoadError } {
+        std.sys.Fs.read(path) catch { e => { fail unreadable(path, e.kind.message()) } }
     }
 }
 

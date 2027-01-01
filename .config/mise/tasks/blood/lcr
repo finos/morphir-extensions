@@ -6,16 +6,26 @@
 . "$(dirname "$0")/_wasm.sh"
 . "$(dirname "$0")/_extension.sh"
 . "$(dirname "$0")/_cli.sh"
-commit=367eb194fe5782c897327019a0c84a73aecbf06b
-sha256=e874f932c794ed68e01fab7da8e91e70b377fcaffd3bf4a1cf48997d845320d8
+
+# Downloads a file and checks its SHA-256.
+download() {
+    local url="$1" sha256="$2" to="$3" found
+    curl -fsSL --retry 3 -o "$to" "$url"
+    found="$(node -e 'console.log(require("node:crypto").createHash("sha256").update(require("node:fs").readFileSync(process.argv[1])).digest("hex"))' "$to")"
+    if [ "$found" != "$sha256" ]; then
+        echo "$url has the SHA-256 $found, and not $sha256." >&2
+        exit 1
+    fi
+}
+
 model="$out/lcr.json"
-curl -fsSL --retry 3 -o "$model" \
-    "https://raw.githubusercontent.com/finos/morphir/$commit/website/static/ir/examples/v3/lcr-morphir-ir.json"
-found="$(node -e 'console.log(require("node:crypto").createHash("sha256").update(require("node:fs").readFileSync(process.argv[1])).digest("hex"))' "$model")"
-if [ "$found" != "$sha256" ]; then
-    echo "The model has the SHA-256 $found, and not $sha256." >&2
-    exit 1
-fi
+download "https://raw.githubusercontent.com/finos/morphir/367eb194fe5782c897327019a0c84a73aecbf06b/website/static/ir/examples/v3/lcr-morphir-ir.json" \
+    e874f932c794ed68e01fab7da8e91e70b377fcaffd3bf4a1cf48997d845320d8 "$model"
+releases="https://github.com/finos/morphir-extensions/releases/download"
+download "$releases/extension/avro/v0.4.0/morphir-avro-0.4.0.wasm" \
+    7f86a1983028d1e7d6b03de4d553417b05f8fc8eb47e20ab922830b0daecdd5f "$out/morphir-avro.wasm"
+download "$releases/extension/openapi/v0.5.0/morphir-openapi-0.5.0.wasm" \
+    691bb4892c1eaba11b5dbddb06a3217b7430e5c31c0239e8440ad4081c78da4d "$out/morphir-openapi.wasm"
 build_extension
 rm -rf "$out/lcr"
 node morphir_blood_extension/session.mjs "$module" "$out/lcr" "$model"
@@ -32,3 +42,17 @@ export MORPHIR_HOME
 "$cli" generate "$model" --out-dir "$cli_out/lcr/out" --output "$cli_out/lcr/code"
 diff -r -x package.lock -x .blood "$out/lcr/lcr" "$cli_out/lcr/out/generate/blood.dest"
 installs_nothing "$model" --out-dir "$cli_out/lcr/out" --output "$cli_out/lcr/code"
+# The program runs the same extension in Wasmtime.
+"$cli" generate "$model" --extension "$module" --out-dir "$cli_out/lcr/extension"
+diff -r "$cli_out/lcr/out/generate/blood.dest" "$cli_out/lcr/extension/generate/blood.dest"
+# Two released extensions in Rust. Avro can express the example.
+"$cli" generate "$model" --target avro --extension "$out/morphir-avro.wasm" --out-dir "$cli_out/lcr/extension"
+found="$(find "$cli_out/lcr/extension/generate/avro.dest" -type f | wc -l | tr -d ' ')"
+if [ "$found" != 103 ]; then
+    echo "morphir-avro made $found files, and not 103." >&2
+    exit 1
+fi
+# OpenAPI cannot: two types of the example have the same name. The program must show that diagnostic.
+expect_exit 1 generate "$model" --target openapi --extension "$out/morphir-openapi.wasm" --out-dir "$cli_out/lcr/extension"
+"$cli" generate "$model" --target openapi --extension "$out/morphir-openapi.wasm" --out-dir "$cli_out/lcr/extension" 2>&1 |
+    grep 'error\[JSC004\]'
