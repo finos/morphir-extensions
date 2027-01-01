@@ -40,7 +40,7 @@ priv struct Plan {
 
 priv struct Change {
     path: str
-    text: str
+    content: Vec<u8>
     mode: u32
 }
 
@@ -102,7 +102,7 @@ priv fn is_inside(path: str) -> bool {
 }
 
 /// Finds all changes and all problems. It changes nothing.
-priv fn Place.plan(p: Place, files: Vec<morphir_blood_gen.SourceFile>, listed: Vec<str>, replace: bool) -> Plan needs { std.sys.Fs } fails { PublishError } {
+priv fn Place.plan(p: Place, files: Vec<morphir_ir_fs.DataFile>, listed: Vec<str>, replace: bool) -> Plan needs { std.sys.Fs } fails { PublishError } {
     let out = Plan { write: [], unchanged: [], remove: [] }
     let problems: Vec<OutputError> = []
     for path in listed {
@@ -116,19 +116,18 @@ priv fn Place.plan(p: Place, files: Vec<morphir_blood_gen.SourceFile>, listed: V
     for f in files {
         generated.insert(f.path.lower(), f.path.clone())
         match p.find(f.path) {
-            .Missing => out.write.push(Change { path: f.path.clone(), text: f.text.clone(), mode: 0o666 }),
+            .Missing => out.write.push(Change { path: f.path.clone(), content: f.content.clone(), mode: 0o666 }),
             .File { stat } => {
                 let real = std.path.join(p.real, f.path)
                 let old = std.sys.Fs.read(real) catch { e => { problems.push(p.error(f.path, e.kind.message())); continue } }
-                let new: [u8] = f.text
-                if old[..] == new { out.unchanged.push(f.path.clone()); continue }
+                if old == f.content { out.unchanged.push(f.path.clone()); continue }
                 let name = names.get(f.path.lower()) ?? ""
                 let is_listed = name == f.path || is_same_entry(std.path.join(p.real, name), real)
                 if !is_listed && !replace {
                     problems.push(p.error(f.path, "this file is different from the generated file, and the program did not install it; use --replace to replace it"))
                     continue
                 }
-                out.write.push(Change { path: f.path.clone(), text: f.text.clone(), mode: stat.mode.to_u32() & 0o777 })
+                out.write.push(Change { path: f.path.clone(), content: f.content.clone(), mode: stat.mode.to_u32() & 0o777 })
             }
             .Other { error } | .Blocked { error } => problems.push(error.clone()),
         }
@@ -158,7 +157,7 @@ priv fn Place.refused(p: Place, problems: Vec<OutputError>) -> PublishError {
 /// Writes and removes the files of the plan. The record must have all old and new paths already.
 priv fn Place.change(p: Place, plan: Plan) needs { std.sys.Fs } fails { PublishError } {
     try {
-        for c in plan.write { replace_file(std.path.join(p.real, c.path), c.text, c.mode)? }
+        for c in plan.write { replace_file(std.path.join(p.real, c.path), c.content, c.mode)? }
         for path in plan.remove { p.remove(path)? }
     } catch { e => {
         fail PublishError { problems: [unwritable(e.path.replace(p.real, p.shown), e.message)], state: "${p.shown} can have old and new files now; run the same command again" }
@@ -181,7 +180,7 @@ priv fn Place.remove(p: Place, path: str) needs { std.sys.Fs } fails { OutputErr
 }
 
 /// Installs the files. `save` writes the list of installed files to the record.
-fn Place.install(p: Place, task: Task, record: Record, files: Vec<morphir_blood_gen.SourceFile>, replace: bool) -> Installation needs { std.sys.Fs } fails { PublishError } {
+fn Place.install(p: Place, task: Task, record: Record, files: Vec<morphir_ir_fs.DataFile>, replace: bool) -> Installation needs { std.sys.Fs } fails { PublishError } {
     let listed = record.installed_in(p.real)
     let plan = p.plan(files, listed, replace)?
     let paths = sorted(files.map { f => f.path.clone() })

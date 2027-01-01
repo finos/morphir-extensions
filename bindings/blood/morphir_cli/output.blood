@@ -52,15 +52,15 @@ priv fn is_directory(path: str) -> bool needs { std.sys.Fs } {
     try { std.sys.Fs.lstat(path)?.kind == std.sys.FileKind.Dir } catch { std.sys.IoError { .. } => false }
 }
 
-/// Puts the text into a new file beside `path` and then gives it the name `path`. The data is on the
+/// Puts the content into a new file beside `path` and then gives it the name `path`. The data is on the
 /// disk before the old file goes away, so a loss of power cannot leave an empty file.
-priv fn replace_file(path: str, text: str, mode: u32) needs { std.sys.Fs } fails { OutputError } {
+priv fn replace_file(path: str, content: [u8], mode: u32) needs { std.sys.Fs } fails { OutputError } {
     if std.path.parent_view_in(std.path.host_flavor(), path) is .Some(parent) && !parent.is_empty() {
         std.sys.Fs.make_dir_all("$parent") catch { e => { fail unwritable(path, e.kind.message()) } }
     }
     let file = std.sys.AtomicFile.create(path, mode) catch { e => { fail unwritable(path, e.kind.message()) } }
     let error: Option<str> = .None
-    file.write_all(text) catch { e => { error = .Some(e.kind.message()) } }
+    file.write_all(content) catch { e => { error = .Some(e.kind.message()) } }
     if error is .Some(message) {
         file.abort()
         fail unwritable(path, message)

@@ -8,6 +8,16 @@ pub struct OutDirectory {
     pub unread: Option<str> = .None
 }
 
+/// Selects the files of one task: `generate/<target>` in an out directory. A command checks first that the
+/// target can be a file name.
+pub struct CodeTask {
+    pub out: str
+    pub target: str
+}
+
+/// The name of the task in its record. It is also the path of its files in the out directory.
+fn CodeTask.name(t: CodeTask) -> str { "generate/${t.target}" }
+
 /// The code of a run that succeeded.
 pub struct Generated {
     /// The directory with the code.
@@ -26,17 +36,17 @@ pub struct PublishError {
     pub state: str
 }
 
-/// The output of the task `generate/blood`. It changes only files that the task owns, so a command with
+/// The output of the tasks `generate/<target>`. It changes only files that the task owns, so a command with
 /// this service cannot change a model.
 pub service CodeOutput {
     /// Finds the place. `option` is the directory that the user gave.
     fn out_directory(option: Option<str>) -> OutDirectory;
     /// Replaces the code of the last run, and then installs it.
-    fn publish(out: str, files: Vec<morphir_blood_gen.SourceFile>, install: Option<Install>) -> Generated fails { PublishError };
+    fn publish(task: CodeTask, files: Vec<morphir_ir_fs.DataFile>, install: Option<Install>) -> Generated fails { PublishError };
     /// Removes the code of the last run, because the model changed and gives no code.
-    fn failed(out: str) -> Vec<Diagnostic> fails { OutputError };
+    fn failed(task: CodeTask) -> Vec<Diagnostic> fails { OutputError };
     /// Replaces the log of the last run. It gets a first line with the time and the version of the program.
-    fn log(out: str, text: str) fails { OutputError };
+    fn log(task: CodeTask, text: str) fails { OutputError };
 }
 
 /// Code on the disk. The standard error output tells the user that the program waits for another run.
@@ -46,29 +56,30 @@ pub layer DiskCode: CodeOutput needs { std.sys.Fs, std.sys.Env, std.sys.Clock, s
         if std.sys.Env.var_non_empty("MORPHIR_OUT_DIR") is .Some(path) { return OutDirectory { path } }
         OutDirectory { path: ".morphir/out", unread: configuration(std.sys.home_dir()) }
     }
-    fn publish(out: str, files: Vec<morphir_blood_gen.SourceFile>, install: Option<Install>) -> Generated fails { PublishError } {
-        let task = Task.new(out)
+    fn publish(task: CodeTask, files: Vec<morphir_ir_fs.DataFile>, install: Option<Install>) -> Generated fails { PublishError } {
+        let place = Task.new(task)
         try {
-            if install is .Some(i) { task.check_install(i.directory)? }
-            std.sys.Fs.make_dir_all(task.parent) catch { e => { fail unwritable(task.parent, e.kind.message()) } }
-            locked<Generated, PublishError>(task.lock) { => publish(task, files, install)? }?
+            if install is .Some(i) { place.check_install(i.directory)? }
+            std.sys.Fs.make_dir_all(place.parent) catch { e => { fail unwritable(place.parent, e.kind.message()) } }
+            locked<Generated, PublishError>(place.lock) { => publish(place, files, install)? }?
         } catch {
             OutputError { path, message } => { fail PublishError { problems: [unwritable(path, message)], state: "" } }
-            PublishError { problems, state } => { fail PublishError { problems, state: "$state; the generated code is in ${task.output}" } }
+            PublishError { problems, state } => { fail PublishError { problems, state: "$state; the generated code is in ${place.output}" } }
         }
     }
-    fn failed(out: str) -> Vec<Diagnostic> fails { OutputError } {
-        let task = Task.new(out)
+    fn failed(task: CodeTask) -> Vec<Diagnostic> fails { OutputError } {
+        let place = Task.new(task)
         // A first run that fails leaves no files.
-        if !is_there(task.record) && !is_there(task.output) { return [] }
-        locked<Vec<Diagnostic>, OutputError>(task.lock) { => start(task)?.warnings }?
+        if !is_there(place.record) && !is_there(place.output) { return [] }
+        locked<Vec<Diagnostic>, OutputError>(place.lock) { => start(place)?.warnings }?
     }
     // This needs no lock: the new file gets its name in one step.
-    fn log(out: str, text: str) fails { OutputError } { replace_file(Task.new(out).log, "${now()} morphir-blood $VERSION $text", 0o666)? }
+    fn log(task: CodeTask, text: str) fails { OutputError } { replace_file(Task.new(task).log, "${now()} morphir-blood $VERSION $text", 0o666)? }
 }
 
 /// The paths of the task in an out directory.
 priv struct Task {
+    name: str
     out: str
     parent: str
     output: str
@@ -77,10 +88,11 @@ priv struct Task {
     log: str
 }
 
-priv fn Task.new(out: str) -> Task {
-    let base = std.path.join(out, TASK)
+priv fn Task.new(t: CodeTask) -> Task {
+    let name = t.name()
+    let base = std.path.join(t.out, name)
     let parent: str = if std.path.parent_view_in(std.path.host_flavor(), base) is .Some(p) { "$p" } else { "." }
-    Task { out: out.clone(), parent, output: "$base.dest", record: "$base.json", lock: "$base.lock", log: "$base.log" }
+    Task { name, out: t.out.clone(), parent, output: "$base.dest", record: "$base.json", lock: "$base.lock", log: "$base.log" }
 }
 
 /// What the last run left for the next one.
@@ -100,7 +112,7 @@ priv fn Task.check_install(t: Task, directory: str) needs { std.sys.Fs } fails {
     if "${target.lower()}/".starts_with("${output.lower()}/") { fail unwritable(directory, "each run removes the files in ${t.output}; use another directory") }
 }
 
-priv fn publish(task: Task, files: Vec<morphir_blood_gen.SourceFile>, install: Option<Install>) -> Generated needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio } fails { OutputError, PublishError } {
+priv fn publish(task: Task, files: Vec<morphir_ir_fs.DataFile>, install: Option<Install>) -> Generated needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio } fails { OutputError, PublishError } {
     let (record, warnings) = write_code(task, files)?
     let installation: Option<Installation> = .None
     if install is .Some(i) {
@@ -126,11 +138,10 @@ priv fn lock_directory(task: Task) -> (str, bool) needs { std.sys.Env } {
 }
 
 /// Replaces the code and the record of the last run.
-priv fn write_code(task: Task, files: Vec<morphir_blood_gen.SourceFile>) -> (Record, Vec<Diagnostic>) needs { std.sys.Fs, std.sys.Clock } fails { OutputError } {
+priv fn write_code(task: Task, files: Vec<morphir_ir_fs.DataFile>) -> (Record, Vec<Diagnostic>) needs { std.sys.Fs, std.sys.Clock } fails { OutputError } {
     let old = start(task)?
-    let tree: Vec<morphir_ir.TreeFile> = files.map { f => morphir_ir.TreeFile { path: f.path.clone(), text: f.text.clone() } }
     let value = sorted(files.map { f => f.path.clone() })
-    morphir_ir_fs.write_directory(task.output, tree) catch { e => { fail unwritable(e.path, e.message) } }
+    morphir_ir_fs.write_files(task.output, files) catch { e => { fail unwritable(e.path, e.message) } }
     let record = Record { value, installed: old.installed, completed_at: .Some(now()), is_tombstone: false }
     write_record(task, record)?
     (record, old.warnings)
@@ -142,14 +153,14 @@ priv fn start(task: Task) -> Start needs { std.sys.Fs } fails { OutputError } {
     let found = Start { installed: [], warnings: [] }
     if is_there(task.record) {
         let bytes = std.sys.Fs.read(task.record) catch { e => { fail unwritable(task.record, e.kind.message()) } }
-        if read_record(bytes) is .Some(old) {
+        if read_record(bytes, task.name) is .Some(old) {
             write_record(task, old.tombstone())?
             found.installed = old.installed
         } else {
             std.sys.Fs.remove(task.record) catch { e => { fail unwritable(task.record, e.kind.message()) } }
             found.warnings.push(Diagnostic {
                 severity: .Warning, code: "record_not_read", file: task.record.clone(), path: ""
-                message: "this was not a record of the task $TASK, so it is removed; the program does not know the files of earlier runs"
+                message: "this was not a record of the task ${task.name}, so it is removed; the program does not know the files of earlier runs"
             })
         }
     }
@@ -161,7 +172,7 @@ priv fn start(task: Task) -> Start needs { std.sys.Fs } fails { OutputError } {
     found
 }
 
-priv fn write_record(task: Task, record: Record) needs { std.sys.Fs } fails { OutputError } { replace_file(task.record, record.text(), 0o666)? }
+priv fn write_record(task: Task, record: Record) needs { std.sys.Fs } fails { OutputError } { replace_file(task.record, record.text(task.name), 0o666)? }
 
 /// The time in the form of a record, without a part of a second.
 priv fn now() -> str needs { std.sys.Clock } {

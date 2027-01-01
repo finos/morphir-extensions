@@ -1,0 +1,233 @@
+/// `generate --extension` without WebAssembly: the text in the file of an extension says what the
+/// extension does.
+namespace morphir_cli
+
+priv layer Scripted: morphir_extension_host.Extensions {
+    fn generate(extension: morphir_extension_host.ExtensionFile, request: morphir_extension_host.Request) -> morphir_extension_host.Answer fails { morphir_extension_host.ExtensionError } {
+        let avro: Option<morphir_extension_host.Extension> = .Some(AVRO.clone())
+        let good = morphir_extension_host.Answer {
+            extension: AVRO.clone(), model_version: request.model.version(), model_warnings: [], diagnostics: []
+            files: .Some([made_file("pricing/quotes/Status.avsc", "{}\n"), made_file("pricing/quotes/Quote.avsc", "{\"a\":1}\n")])
+        }
+        if request.target == "blood" && extension.path == "morphir-avro-0.4.0.wasm" {
+            fail morphir_extension_host.ExtensionError { extension: avro, problem: .NoTarget { target: request.target.clone(), targets: ["avro"] } }
+        }
+        match std.text.from_utf8_slice(extension.module) ?? "" {
+            "good" => good,
+            "fewer" => morphir_extension_host.Answer { files: .Some([made_file("pricing/quotes/Quote.avsc", "{}\n")]), ..good },
+            "binary" => morphir_extension_host.Answer { files: .Some([morphir_extension_host.OutputFile { path: "x.bin", content: [0, 255, 10] }]), ..good },
+            "echo" => {
+                let text: str = "${request.target} ${request.timeout_seconds} ${request.host_version}\n"
+                for s in request.options { text.push("${s.name} ${s.value}\n") }
+                morphir_extension_host.Answer { files: .Some([made_file("request.txt", text)]), ..good }
+            }
+            "warnings" => morphir_extension_host.Answer {
+                model_warnings: [morphir_ir.Warning { code: .PackageVersionDropped, path: "", message: "the extension does not get the package version 1.2.0" }]
+                diagnostics: [
+                    morphir_extension_host.Diagnostic { severity: .Warning, code: .Some("A1"), message: "w" },
+                    morphir_extension_host.Diagnostic { severity: .Info, message: "i" },
+                    morphir_extension_host.Diagnostic { severity: .Hint, code: .Some("A2"), message: "h" },
+                ]
+                end_problem: .Some("morphir-avro 0.4.0 stopped in `morphir.shutdown`: x")
+                ..good
+            },
+            "refuses" => morphir_extension_host.Answer {
+                files: .None
+                diagnostics: [
+                    morphir_extension_host.Diagnostic { severity: .Error, code: .Some("JSC004"), message: "two \u{1b}[31mnames" },
+                    morphir_extension_host.Diagnostic { severity: .Warning, code: .Some("A1"), message: "w" },
+                ]
+                ..good
+            },
+            "silent" => morphir_extension_host.Answer { files: .None, ..good },
+            "other target" => fail morphir_extension_host.ExtensionError { extension: avro, problem: .NoTarget { target: request.target.clone(), targets: ["openapi", "json-schema"] } },
+            "only 3" => {
+                let refusal = morphir_ir.Refusal { code: .UnsupportedV4Downgrade, path: "/modules/m", message: "this does not fit" }
+                fail morphir_extension_host.ExtensionError { extension: avro, problem: .ModelDoesNotFit { version: morphir_ir.FormatVersion { major: 3 }, refusal } }
+            }
+            "slow" => fail morphir_extension_host.ExtensionError { extension: avro, has_model: true, problem: .TimedOut { method: "morphir.backend.generate", seconds: request.timeout_seconds } },
+            "stops" => fail morphir_extension_host.ExtensionError { extension: avro, has_model: true, problem: .Stopped { method: "morphir.backend.generate", reason: "a \u{1b}trap" } },
+            _ => fail morphir_extension_host.ExtensionError { problem: .NotAnExtension { reason: "it is not a WebAssembly module" } },
+        }
+    }
+}
+
+priv const AVRO: morphir_extension_host.Extension = morphir_extension_host.Extension { id: "morphir-avro", version: "0.4.0" }
+
+priv fn made_file(path: str, text: str) -> morphir_extension_host.OutputFile { morphir_extension_host.OutputFile { path: path.clone(), content: std.bytes.of_str(text) } }
+
+priv const AVRO_DEST: str = ".morphir/out/generate/avro.dest"
+priv const AVRO_LOG: str = ".morphir/out/generate/avro.log"
+priv const AVRO_RECORD: str = ".morphir/out/generate/avro.json"
+
+/// The SHA-256 of `good`.
+priv const GOOD: str = "770e607624d689265ca6c44884d0807d9b054d23c473c106c72be9de08b7376c"
+
+/// The command with an extension of this kind.
+priv fn with(kind: str, more: str) -> Outcome needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.write_text("x.wasm", kind)?
+    std.sys.write_text("m.json", v4_library(UNIT))?
+    in_world(words("generate m.json --target avro --extension x.wasm$more"))
+}
+
+priv bundle World = { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Stdio.Null }
+
+priv const MADE: str = "Generated avro with morphir-avro 0.4.0: m.json (4.0.0) to $AVRO_DEST (2 files)\n"
+
+test "an extension generates the files of its target" {
+    provide { World, std.sys.Env.Empty } {
+        let done = with("good", "")?
+        std.r#test.assert_eq("text", done, told(0, MADE))
+        assert names(".morphir/out/generate")? == "avro.dest avro.json avro.lock avro.log"
+        assert files_in(AVRO_DEST)?.get("pricing/quotes/Quote.avsc")? == "{\"a\":1}\n"
+        let text = std.sys.Fs.read_text(AVRO_RECORD)?
+        assert text.contains("\"task\": \"generate/avro\"")
+        assert read_record(text, "generate/avro").get()?.value == ["pricing/quotes/Quote.avsc", "pricing/quotes/Status.avsc"]
+        std.r#test.assert_eq("log", std.sys.Fs.read_text(AVRO_LOG)?, "1970-01-01T00:00:00Z morphir-blood $VERSION generate m.json\nextension morphir-avro 0.4.0 x.wasm sha256 $GOOD\n$MADE")
+        let json = with("good", " --json")?
+        std.r#test.assert_eq("json", json, Outcome { code: 0, err: "", out: "$HEAD\"generate\",\"state\":\"succeeded\",\"exitCode\":0,\"result\":{\"input\":\"m.json\",\"inputLayout\":\"single-file\",\"inputVersion\":\"4.0.0\",\"target\":\"avro\",\"extension\":{\"id\":\"morphir-avro\",\"version\":\"0.4.0\",\"path\":\"x.wasm\",\"sha256\":\"$GOOD\"},\"output\":\"$AVRO_DEST\",\"paths\":[\"pricing/quotes/Quote.avsc\",\"pricing/quotes/Status.avsc\"]},\"diagnostics\":[]}\n" })
+    }
+}
+
+test "two targets have their own files and records" {
+    provide { World, std.sys.Env.Empty } {
+        assert with("good", "")?.code == 0
+        assert in_world(words("generate m.json")).code == 0
+        assert names(".morphir/out/generate")? == "avro.dest avro.json avro.lock avro.log blood.dest blood.json blood.lock blood.log"
+        assert files_in(AVRO_DEST)?.len() == 2 && std.sys.Fs.exists("$DEST/workspace.blood")?
+        assert record()?.value.contains("workspace.blood") && !std.sys.Fs.read_text(AVRO_RECORD)?.contains("workspace.blood")
+        // An extension can also have the target of the program.
+        assert in_world(words("generate m.json --extension x.wasm")).err.starts_with("Generated blood with morphir-avro 0.4.0: ")
+        assert !std.sys.Fs.exists("$DEST/workspace.blood")?
+    }
+}
+
+test "the files of an extension are installed by the same rules" {
+    provide { World, std.sys.Env.Fixed(with_home()?) } {
+        assert with("good", " --output schemas")?.err == "${MADE}Installed in schemas: 2 written, 0 unchanged, 0 removed\n"
+        std.sys.write_text("schemas/notes.txt", "mine")?
+        assert with("good", " --output schemas")?.err == "${MADE}Installed in schemas: 0 written, 2 unchanged, 0 removed\n"
+        assert with("fewer", " --output schemas")?.err.ends_with("Installed in schemas: 1 written, 0 unchanged, 1 removed\n")
+        assert names("schemas")? == "notes.txt pricing" && names("schemas/pricing/quotes")? == "Quote.avsc"
+        // A failure changes no installed file, and the next run still knows them.
+        assert with("stops", " --output schemas")?.code == 2 && names("schemas/pricing/quotes")? == "Quote.avsc"
+        assert with("good", " --output schemas")?.err.ends_with("Installed in schemas: 2 written, 0 unchanged, 0 removed\n")
+    }
+}
+
+test "a file of an extension can be binary" {
+    provide { World, std.sys.Env.Fixed(with_home()?) } {
+        assert with("binary", " --output o")?.code == 0
+        assert std.sys.Fs.read("$AVRO_DEST/x.bin")? == [0, 255, 10] && std.sys.Fs.read("o/x.bin")? == [0, 255, 10]
+        assert with("binary", " --output o")?.err.ends_with("0 written, 1 unchanged, 0 removed\n")
+    }
+}
+
+test "the options go to the extension" {
+    provide { World, std.sys.Env.Empty } {
+        let more = " --timeout 5 --option representation=idl --option decimal_scale=4 --option a=b=c --option t=\"4\" --option n= --option j={\"x\":[1]} --option z=007"
+        assert with("echo", more)?.code == 0
+        std.r#test.assert_eq("request", std.sys.Fs.read_text("$AVRO_DEST/request.txt")?, "avro 5 $VERSION\nrepresentation \"idl\"\ndecimal_scale 4\na \"b=c\"\nt \"4\"\nn \"\"\nj {\"x\":[1]}\nz \"007\"\n")
+        assert with("echo", "")?.code == 0 && std.sys.Fs.read_text("$AVRO_DEST/request.txt")?.starts_with("avro 60 ")
+    }
+}
+
+test "a wrong command line for an extension writes nothing" {
+    provide { World, std.sys.Env.Empty } {
+        std.sys.write_text("m.json", v4_library(UNIT))?
+        std.sys.write_text("x.wasm", "good")?
+        let cases = [
+            ("--option a=1", "--option is only for an extension; give its file with --extension"),
+            ("--timeout 5", "--timeout is only for an extension; give its file with --extension"),
+            ("--target scala", "the program itself has only the target `blood`, not `scala`; for another target, give the file of an extension with --extension"),
+            ("--extension x.wasm --target ../avro", "`../avro` cannot be a target: it has the character `/`"),
+            ("--extension x.wasm --target nul", "`nul` cannot be a target: it has a name that Windows reserves"),
+            ("--extension x.wasm --timeout 0", "--timeout must be from 1 to 3600 seconds"),
+            ("--extension x.wasm --timeout 3601", "--timeout must be from 1 to 3600 seconds"),
+            ("--extension x.wasm --option a", "--option needs KEY=VALUE, not `a`"),
+            ("--extension x.wasm --option =a", "--option needs KEY=VALUE, not `=a`"),
+            ("--extension ", "--extension needs the name of a file"),
+        ]
+        for (more, want) in cases { std.r#test.assert_eq(more, in_world(words("generate m.json $more")), told(2, "error: $want\n")) }
+        assert in_world(words("generate m.json --extension x.wasm --timeout x")).code == 2
+        std.r#test.assert_eq("no file", in_world(words("generate m.json --target avro --extension none.wasm")), told(2, "none.wasm: error[cannot_read]: ${std.sys.IoKind.NotFound.message()}\n"))
+        assert in_world(words("generate none.json --extension x.wasm")).code == 2
+        assert names(".")? == "m.json x.wasm"
+    }
+}
+
+test "warnings of an extension come with the files" {
+    provide { World, std.sys.Env.Empty } {
+        std.r#test.assert_eq("text", with("warnings", "")?, told(0, "m.json: warning[package_version_dropped]: the extension does not get the package version 1.2.0
+m.json: warning[A1]: w
+m.json: info[extension_message]: i
+m.json: hint[A2]: h
+x.wasm: warning[extension_end_failed]: morphir-avro 0.4.0 stopped in `morphir.shutdown`: x
+$MADE"))
+        assert with("warnings", " --json")?.out.contains("{\"severity\":\"hint\",\"code\":\"A2\",\"message\":\"h\",\"file\":\"m.json\",\"path\":\"\"}")
+    }
+}
+
+test "an extension that refuses the model removes the old files" {
+    provide { World, std.sys.Env.Empty } {
+        assert with("good", "")?.code == 0
+        let found = with("refuses", "")?
+        std.r#test.assert_eq("text", found, told(1, "m.json: error[JSC004]: two \u{fffd}[31mnames\nm.json: warning[A1]: w\n1 problem; no code was generated\n"))
+        assert names(".morphir/out/generate")? == "avro.json avro.lock avro.log"
+        assert read_record(std.sys.Fs.read(AVRO_RECORD)?, "generate/avro").get()?.is_tombstone
+        assert std.sys.Fs.read_text(AVRO_LOG)?.ends_with("\n${found.err}") && std.sys.Fs.read_text(AVRO_LOG)?.contains("\nextension morphir-avro 0.4.0 x.wasm sha256 ")
+        assert with("refuses", " --json")?.out.contains("\"exitCode\":1,\"error\":{\"code\":\"cannot_generate\",\"message\":\"1 problem; no code was generated\",\"extension\":{\"id\":\"morphir-avro\",")
+        assert with("silent", "")? == told(1, "the extension gave no reason; no code was generated\n")
+    }
+}
+
+test "the old files stay when the extension did not get the model" {
+    provide { World, std.sys.Env.Empty } {
+        assert with("good", "")?.code == 0
+        let before = files_in(".morphir")?
+        let cases = [
+            ("other target", 2u8, "error: morphir-avro 0.4.0 has no target `avro`; it has `openapi` and `json-schema`. Select it with --target\n"),
+            ("only 3", 1, "m.json: error[unsupported_v4_downgrade] at /modules/m: this does not fit\nmorphir-avro 0.4.0 needs version 3 of the model; no code was generated\n"),
+            ("text", 2, "error: x.wasm is not an extension for this program: it is not a WebAssembly module\n"),
+        ]
+        for (kind, code, text) in cases {
+            std.r#test.assert_eq(kind, with(kind, "")?, told(code, text))
+            let after = files_in(".morphir")?
+            assert after.get("out/generate/avro.log")?.ends_with("\n$text")
+            after.insert("out/generate/avro.log", before.get("out/generate/avro.log")?)
+            assert after == before
+        }
+        assert with("only 3", " --json")?.out.contains("\"error\":{\"code\":\"cannot_convert\",")
+    }
+}
+
+test "an extension that fails with the model removes the old files" {
+    let cases = [
+        ("slow", "error: morphir-avro 0.4.0 did not answer `morphir.backend.generate` in 60 seconds; --timeout permits more time\n"),
+        ("stops", "error: morphir-avro 0.4.0 stopped in `morphir.backend.generate`: a \u{fffd}trap\n"),
+    ]
+    for (kind, text) in cases {
+        provide { World, std.sys.Env.Empty } {
+            assert with("good", "")?.code == 0
+            std.r#test.assert_eq(kind, with(kind, "")?, told(2, text))
+            assert !std.sys.Fs.exists(AVRO_DEST)? && read_record(std.sys.Fs.read(AVRO_RECORD)?, "generate/avro").get()?.is_tombstone
+            assert with("good", "")?.code == 0
+        }
+    }
+    provide { World, std.sys.Env.Empty } {
+        let json = with("slow", " --json")?
+        let digest = std.enc.hex_32(std.crypto.sha256("slow"))
+        std.r#test.assert_eq("json", json, Outcome { code: 2, err: "", out: "$HEAD\"generate\",\"state\":\"failed\",\"exitCode\":2,\"error\":{\"code\":\"extension_failed\",\"message\":\"morphir-avro 0.4.0 did not answer `morphir.backend.generate` in 60 seconds; --timeout permits more time\",\"extension\":{\"id\":\"morphir-avro\",\"version\":\"0.4.0\",\"path\":\"x.wasm\",\"sha256\":\"$digest\"}},\"diagnostics\":[]}\n" })
+        // The first run with an extension leaves only its log.
+        assert names(".morphir/out/generate")? == "avro.log"
+    }
+}
+
+test "a model with a wrong structure does not go to the extension" {
+    provide { World, std.sys.Env.Empty } {
+        std.sys.write_text("m.json", WRONG)?
+        std.sys.write_text("x.wasm", "good")?
+        let found = in_world(words("generate m.json --target avro --extension x.wasm"))
+        assert found == in_world(words("validate m.json")) && names(".morphir/out/generate")? == "avro.log"
+    }
+}

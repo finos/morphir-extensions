@@ -304,7 +304,7 @@ priv fn tick(left: std.sync.Atomic<i64>, seed: u64) needs { std.sim.Disk } fails
 /// Puts the tree of the caller on the disk completely.
 priv fn settle() needs { std.sys.Fs } fails { WriteError, std.sys.IoError } {
     write_directory("/w/t", tree())?
-    flush("/w/t", tree())?
+    flush("/w/t", as_data(tree()))?
     for dir in ["/w", "/"] { std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))? }
 }
 

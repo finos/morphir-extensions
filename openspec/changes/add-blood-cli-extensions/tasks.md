@@ -15,12 +15,12 @@ Bead `morphir-t2x9` (label `repo:morphir-extensions`). The three groups can be o
 
 ## 2. `generate --extension`
 
-- [ ] 2.1 Give the service `CodeOutput` a target and bytes (EXT-6, EXT-7); verify that all existing tests of `generate` pass with no change of their expected files, and the
+- [x] 2.1 Give the service `CodeOutput` a target and bytes (EXT-6, EXT-7); verify that all existing tests of `generate` pass with no change of their expected files, and the
   scenarios "Two targets", "Target that is not a file name" and "Binary file".
-- [ ] 2.2 Add `--extension`, `--option` and `--timeout`, and call the service (EXT-1); verify each scenario of "An extension can generate code" and "An extension can have
+- [x] 2.2 Add `--extension`, `--option` and `--timeout`, and call the service (EXT-1); verify each scenario of "An extension can generate code" and "An extension can have
   options" with a layer that returns fixed answers.
-- [ ] 2.3 Report failures, diagnostics and the extension as text, in the log and as JSON (EXT-8); verify each row of the table in the design, and the complete text of one success and two failures.
-- [ ] 2.4 Add extensions to the README of `morphir_cli` and to `CHANGELOG.md`; verify the commands with the test that runs the README commands.
+- [x] 2.3 Report failures, diagnostics and the extension as text, in the log and as JSON (EXT-8); verify each row of the table in the design, and the complete text of one success and two failures.
+- [x] 2.4 Add extensions to the README of `morphir_cli` and to `CHANGELOG.md`; verify the commands with the test that runs the README commands.
 
 ## 3. Integration
 

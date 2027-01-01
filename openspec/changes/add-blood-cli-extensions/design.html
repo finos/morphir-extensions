@@ -215,6 +215,7 @@ error: slow 1.0.0 did not answer `morphir.backend.generate` in 60 seconds; --tim
 <p>A diagnostic of MEP can also have the severity <code>info</code> or <code>hint</code>. The program reports them with this severity. The JSON result names the extension:</p>
 <pre><code class="language-json">"extension": { "id": "morphir-avro", "version": "0.4.0", "path": "morphir-avro-0.4.0.wasm",
   "sha256": "7f86a1983028d1e7d6b03de4d553417b05f8fc8eb47e20ab922830b0daecdd5f" }</code></pre>
+<p>This member is in <code>result</code> after a success, and in <code>error</code> after a failure. The code <code>extension_failed</code> has its message only in <code>error</code>, as a wrong command line does: the problem has no place in the model. A diagnostic of an extension without a code gets the code <code>extension_message</code>.</p>
 <p>A script can compare the SHA-256 with the release page. The program itself does not compare it: a fixed value belongs in the configuration of a project, beside the path of the extension.</p>
 
 <h2 id="risks">Risks and trade-offs</h2>
