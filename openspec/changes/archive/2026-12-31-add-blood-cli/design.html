@@ -255,7 +255,7 @@ message says where. The new directory has the permissions of the old one, less t
 <h3 id="cli-9">CLI-9. Tests run without a process, and one short CI step runs the program</h3>
 <p>Most tests call the commands with the file system in memory of Blood, in the current step for unit tests. Disk errors come from <code>std.sim</code>, as for <code>write_directory</code>. A new task
 <code>blood:cli</code> builds the program and runs it on the samples, because only this shows that the command line and the exit code are correct.</p>
-<p>The task becomes one more step of the job "Blood binding", which now takes 2 minutes. Building the prototype took 10 seconds on macOS arm64. LCR stays
+<p>The task becomes one more step of the job "Blood binding", which now takes 2 minutes. The step takes 14 seconds in CI. LCR stays
 outside pull requests, in <code>blood:lcr</code>.</p>
 <p>We compared the program with the .NET CLI 0.5.0-alpha.7 for the seven samples and LCR. The results are the same: each program writes the same tree files with the
 same content, and each reads the tree of the other and gives the same model. <code>model verify</code> accepts all our files and trees.</p>

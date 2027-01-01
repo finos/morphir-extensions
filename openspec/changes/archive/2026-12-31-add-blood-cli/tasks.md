@@ -36,7 +36,7 @@ Bead `morphir-qlfe` (label `repo:morphir-extensions`). The four groups can be on
 
 ## 4. Integration
 
-- [ ] 4.1 Add the task `blood:cli`, which builds the program and runs both commands on all samples, and make it a step of the
+- [x] 4.1 Add the task `blood:cli`, which builds the program and runs both commands on all samples, and make it a step of the
   job "Blood binding" (CLI-9); verify that the step takes less than 30 seconds in CI.
 - [x] 4.2 Extend `blood:lcr` with `migrate` to version 4, to a tree and back, and `validate`; verify that the last file equals the
   first migrated file, except for the order of the modules.
