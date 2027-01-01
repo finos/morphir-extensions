@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>add-blood-cli-extensions: design</title>
+<meta name="color-scheme" content="light dark">
+<style>
+:root { color-scheme: light dark; --bg: #fafafa; --fg: #18212f; --muted: #526071;
+  --line: #cbd5e1; --panel: #eef2f6; --link: #075caa; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #111827; --fg: #e5e7eb; --muted: #b0bdce;
+    --line: #475569; --panel: #1e293b; --link: #8cc8ff; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg);
+  font: 1rem/1.6 system-ui, sans-serif; }
+main { max-width: 70rem; margin: auto; padding: clamp(1rem, 4vw, 3rem); }
+h1, h2, h3 { line-height: 1.25; overflow-wrap: anywhere; }
+h2 { margin-top: 2rem; border-bottom: 1px solid var(--line); padding-bottom: .4rem; }
+a { color: var(--link); }
+a:focus-visible { outline: 3px solid var(--link); outline-offset: 3px; }
+.meta { color: var(--muted); }
+.toc, pre, details { background: var(--panel); border: 1px solid var(--line);
+  border-radius: .4rem; padding: 1rem; }
+code { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+pre { overflow-x: auto; } pre code { overflow-wrap: normal; }
+table { border-collapse: collapse; width: 100%; }
+th, td { border: 1px solid var(--line); padding: .6rem; text-align: left;
+  overflow-wrap: anywhere; }
+svg { max-width: 100%; height: auto; }
+@media print { main { max-width: none; padding: 0; } pre, tr { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<main>
+<h1>add-blood-cli-extensions: design</h1>
+<p class="meta">OpenSpec change | 2027-01-01 | EXT-1 to EXT-8 approved by Damian</p>
+
+<nav class="toc" aria-label="Contents">
+<ul>
+<li><a href="#context">Context</a></li>
+<li><a href="#goals">Goals and non-goals</a></li>
+<li><a href="#decisions">Decisions</a></li>
+<li><a href="#risks">Risks and trade-offs</a></li>
+<li><a href="#migration">Migration plan</a></li>
+</ul>
+</nav>
+
+<h2 id="context">Context</h2>
+<p>See <a href="proposal.md">proposal.md</a> for the reason. This page follows one user, who has a pricing model and needs Avro schemas for a message queue:</p>
+<pre><code class="language-console">$ morphir-blood generate pricing.json --target avro --extension morphir-avro-0.4.0.wasm --output schemas
+Generated avro with morphir-avro 0.4.0: pricing.json (4.0.0) to .morphir/out/generate/avro.dest (2 files)
+Installed in schemas: 2 written, 0 unchanged, 0 removed</code></pre>
+<p>The program and the extension talk in the Morphir Extension Protocol (MEP). Each message is one call of the function <code>handle</code>:</p>
+<pre><code class="language-console">morphir-blood                                      morphir-avro-0.4.0.wasm
+  morphir.initialize, versions ["0.1"]        -&gt;
+                                              &lt;-   targets ["avro"], IR versions ["3", "4"]
+  morphir.backend.generate, ir, target, options -&gt;
+                                              &lt;-   success, 2 files, diagnostics
+  morphir.shutdown                            -&gt;
+                                              &lt;-   ok
+  check the files, then write them</code></pre>
+<p>We ran a throwaway program with extism-blood-sdk 0.7.0 and Blood 0.0.30. It is not a part of this change. Each start time is the median of five runs on macOS arm64:</p>
+<table>
+<thead><tr><th>Module</th><th>Start without a cache</th><th>Model "pricing"</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td><code>morphir-avro</code> 0.4.0</td><td>150 ms</td><td>1.6 ms</td><td>2 files</td></tr>
+<tr><td><code>morphir-openapi</code> 0.5.0</td><td>123 ms</td><td>1.7 ms</td><td>1 file</td></tr>
+<tr><td><code>morphir-blood</code> 0.1.0</td><td>77 ms</td><td>4.7 ms</td><td>23 files</td></tr>
+<tr><td><code>morphir-python</code> 0.6.0</td><td>174 ms</td><td>2.3 ms</td><td>A correct refusal: <code>PY004</code>, no documentation in modules</td></tr>
+<tr><td><code>morphir-rust</code> 0.4.0</td><td>186 ms</td><td>2.3 ms</td><td>A correct refusal: <code>RS_REFERENCE</code>, no binding for <code>Decimal</code></td></tr>
+<tr><td><code>morphir-gleam</code> 0.4.0</td><td>-</td><td>-</td><td>Not an Extism module: <code>the plug-in needs the function `input_len` of `morphir_bytes_v1`</code></td></tr>
+</tbody>
+</table>
+<ul>
+<li>The Liquidity Coverage Ratio example (3.5 MB) gives 103 Avro files in 0.26 s. The memory of the extension grows to 190 MB. <code>morphir-openapi</code> refuses this model with
+<code>JSC004</code>.</li>
+<li>On Linux x86-64, in an emulated Ubuntu 24.04 with its clang 18, the program builds, and the answers of <code>morphir-avro</code> and <code>morphir-blood</code> are equal to those on macOS.</li>
+<li>Extensions in Rust answer each notification, such as <code>morphir.initialized</code>, with the error <code>missing field `id`</code>.</li>
+<li>Windows is not tested with Morphir extensions. The SDK tests itself there.</li>
+</ul>
+
+<h2 id="goals">Goals and non-goals</h2>
+<p><strong>Goals:</strong> the released Extism backends work without a change; an extension can do nothing except return files; a user can see if the model or the extension is the problem; the types
+show that the command cannot give more rights to an extension; most tests need no WebAssembly.</p>
+<p><strong>Non-goals:</strong> see the last item of the impact in the proposal. Also not in this change: log messages of an extension, options for the memory limit, and a command that describes an extension.
+The messages already name its targets.</p>
+
+<h2 id="decisions">Decisions</h2>
+<p><strong>Decided by agents and approved by Damian on 2027-01-01:</strong> EXT-1 to EXT-8.</p>
+
+<h3 id="ext-1">EXT-1. <code>generate --extension FILE</code></h3>
+<table>
+<thead><tr><th>Option</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>--extension</code></td><td>The file of an Extism module. It does the work in place of the own generator</td></tr>
+<tr><td><code>--target</code></td><td>A target of the extension. The default stays <code>blood</code></td></tr>
+<tr><td><code>--option KEY=VALUE</code></td><td>Can occur more than one time. JSON first, else a text: <code>decimal_scale=4</code> is a number, and <code>representation=idl</code> is a text</td></tr>
+<tr><td><code>--timeout</code></td><td>Seconds for each call, 1 to 3600. Default: 60</td></tr>
+</tbody>
+</table>
+<p>The .NET CLI has <code>--extension</code> and <code>--option</code> with the same rules for a path and a value. It can also take an extension from <code>morphir.toml</code> or from an installation. This
+program reads no configuration yet, so the path is explicit. The next change reads <code>morphir.toml</code> for all commands, with
+<code>[extensions.&lt;name&gt;]</code> and <code>[codegen.&lt;target&gt;]</code>. This option then overrides the file.</p>
+<p>The default of <code>--target</code> does not depend on the extension. A user who forgets it gets an error with the solution:</p>
+<pre><code class="language-console">$ morphir-blood generate pricing.json --extension morphir-avro-0.4.0.wasm
+error: morphir-avro 0.4.0 has no target `blood`; it has `avro`. Select it with --target</code></pre>
+<p>Alternative: take the only target of an extension as the default. Then the same command line gets another meaning when a new version of the extension has a second target, as <code>morphir-openapi</code> has
+(<code>openapi</code> and <code>json-schema</code>).</p>
+<p>Alternative: <code>extension generate</code>, as in the MoonBit CLI. It has a pin file with the SHA-256 for each call. A user would then have two commands for one job.</p>
+
+<h3 id="ext-2">EXT-2. extism-blood-sdk in a package of its own, behind one service</h3>
+<pre><code class="language-blood">/// Package `morphir_extension_host`. Runs extensions. The result is only values.
+pub service Extensions {
+    /// Runs one session: the start, one generation, and the end.
+    fn generate(extension: ExtensionFile, request: Request) -&gt; Answer fails { ExtensionError };
+}
+
+/// Extism modules in Wasmtime. Only this layer needs C code.
+pub layer Wasm: Extensions needs { extism.Wasmtime, extism.Http, std.Log }
+
+/// In `morphir_cli`. The type shows that `generate` can run an extension, and `migrate` cannot.
+pub fn generate(options: Generate) -&gt; Outcome needs { ModelInput, CodeOutput, Extensions }</code></pre>
+<p>The session itself is a pure part of the package: from the last answer it makes the next message or the final result. The tests give it answers as text, so wrong JSON, a wrong <code>id</code> and a missing member need no
+module. The tests of the command use a layer that returns fixed answers. Only a few tests and the program run real modules.</p>
+<p>A prototype with this structure compiled and ran. It showed two rules of Blood 0.0.30: the package of the layer must declare <code>ffi: Ffi { symbols: [] }</code>, and a layer cannot hold a plug-in that changes. Thus one operation opens the plug-in,
+uses it and closes it.</p>
+<p>SDK 0.7.0 is pinned at the commit <code>3d211236c73b9eb453b004ec425120e981a1aa42</code>. If we find a defect in the SDK, we correct it there and move the pin.</p>
+<p>Alternative: the C library of Extism with an own C file. It worked too, but the program had 19 MB, wrote a hidden cache, and we would own the C code.</p>
+
+<h3 id="ext-3">EXT-3. MEP 0.1, and no drafts</h3>
+<p>All five modules in the table accept MEP <code>0.1</code> and <code>0.2.0-draft.1</code>. We generated the model with both, and each pair of answers was equal.</p>
+<table>
+<thead><tr><th></th><th>0.1</th><th>0.2.0-draft.1</th></tr></thead>
+<tbody>
+<tr><td>Model in the message</td><td>JSON</td><td>JSON in base64, with its length and SHA-256</td></tr>
+<tr><td>IR versions of <code>morphir-avro</code> 0.4.0</td><td>3 and 4</td><td>4</td></tr>
+<tr><td>Stability</td><td>Frozen</td><td>A draft. Each draft is different, and the MoonBit CLI already offers draft 2</td></tr>
+</tbody>
+</table>
+<p>The digest protects a model on its way. Here, both sides are in one process, so the draft gives the user nothing now. We add a later version of the protocol when a released extension needs it, or when models are so large that
+an extension must read them in parts (<code>0.2.0-draft.2</code>). The session is one pure file, so the other code does not change then.</p>
+<p>The program sends no notifications, because extensions in Rust refuse them (see <a href="#context">Context</a>). The MoonBit CLI does the same for Extism modules. After the last answer, the program closes the plug-in, which is the end of the
+session. When <code>morphir.shutdown</code> fails after a complete answer, this is a warning.</p>
+<p>A session has one generation, and a failed call is not repeated. So the program does not need a second <code>morphir.initialize</code> after a stop, which extensions in Rust would need.</p>
+
+<h3 id="ext-4">EXT-4. The model in its own version, if possible</h3>
+<table>
+<thead><tr><th>Model</th><th>Extension accepts 3 and 4</th><th>Only 3</th><th>Only 4</th></tr></thead>
+<tbody>
+<tr><td>1 or 2</td><td>4</td><td>3</td><td>4</td></tr>
+<tr><td>3.0 or 3.1</td><td>3</td><td>3</td><td>4</td></tr>
+<tr><td>4</td><td>4</td><td>3, or a refusal when the model does not fit</td><td>4</td></tr>
+</tbody>
+</table>
+<p>The conversions are those of <code>migrate</code>, with the same warnings and refusals. The program writes the JSON of the model from its own data and does not copy the text of the file, so a file and a tree give the same message.</p>
+<p>Alternative: always version 4. Then a version 3 model gets a conversion that the extension does not need, and its diagnostics name things that the file of the user does not have.</p>
+
+<h3 id="ext-5">EXT-5. No rights, and two limits</h3>
+<table>
+<thead><tr><th>What</th><th>Setting</th><th>Reason</th></tr></thead>
+<tbody>
+<tr><td>Files, environment, programs</td><td>No WASI</td><td>All five modules work without it</td></tr>
+<tr><td>Network</td><td><code>extism.Http.Denied</code></td><td>A backend needs only the model</td></tr>
+<tr><td>Functions and configuration of the host</td><td>None</td><td>MEP needs none</td></tr>
+<tr><td>Time</td><td>60 s for each call</td><td>The largest example needs 0.26 s. <code>--timeout</code> is for larger models and slow computers</td></tr>
+<tr><td>Memory</td><td>1 GiB for each of at most two memories</td><td>See below</td></tr>
+<tr><td>Cache of compiled code</td><td>Off</td><td>See below</td></tr>
+</tbody>
+</table>
+<p>The .NET CLI has a memory limit of 256 MiB. For <code>morphir-avro</code>, a model of 3.5 MB needs 190 MB, so a model of 5 MB would probably reach that limit. By the same calculation, 1 GiB is sufficient for about 18 MB.</p>
+<p>The cache would make the start faster, 8 to 20 ms in place of 77 to 186 ms. But the SDK accepts only the path of a settings file of Wasmtime, so the program would have to write such a file. We propose a setting for the
+directory in the SDK. When it is there, a later change can use a directory in the Morphir home.</p>
+
+<h3 id="ext-6">EXT-6. The complete answer is checked first</h3>
+<p>An extension returns a list of paths with their content. The program trusts none of them. It uses the rules of finos/morphir for a path in a record, and adds the rules that Windows and macOS need:</p>
+<table>
+<thead><tr><th>Refused</th><th>Example</th></tr></thead>
+<tbody>
+<tr><td>Absolute, or outside the directory</td><td><code>/etc/passwd</code>, <code>C:/x</code>, <code>../x</code>, <code>a/./b</code>, <code>a//b</code></td></tr>
+<tr><td><code>\</code>, <code>:</code>, a control character, or a name that Windows reserves</td><td><code>a\b</code>, <code>a:b</code>, <code>nul.avsc</code></td></tr>
+<tr><td>Two equal paths, also with other letters</td><td><code>Quote.avsc</code> and <code>quote.avsc</code></td></tr>
+<tr><td>A file where another file needs a directory</td><td><code>a</code> and <code>a/b</code></td></tr>
+</tbody>
+</table>
+<p><code>--target</code> becomes a file name in the out directory, so it has the same rules and no <code>/</code>.</p>
+<p>A file can be binary. Thus <code>CodeOutput</code> takes bytes and not text. The code for an installation, with its lists, locks and links, stays as it is.</p>
+
+<h3 id="ext-7">EXT-7. One task for each target</h3>
+<pre><code class="language-console">.morphir/out/generate/
+  blood.dest/  blood.json  blood.log  blood.lock
+  avro.dest/   avro.json   avro.log   avro.lock</code></pre>
+<p>The specification of finos/morphir has the task <code>generate/&lt;target&gt;</code>. The name does not have the extension in it, so two extensions for one target replace the output of each other, as in the other CLIs.</p>
+<p>When something is wrong before the extension gets the model, such as an unknown target, only the log changes. After that, a failure makes the record a tombstone and removes the code of the earlier run, because it could be the code of an
+older model. This is the rule that Blood code has now.</p>
+
+<h3 id="ext-8">EXT-8. Who has the problem</h3>
+<table>
+<thead><tr><th>What happened</th><th>Error code</th><th>Exit code</th></tr></thead>
+<tbody>
+<tr><td>The extension refuses the model or an option with a diagnostic</td><td><code>cannot_generate</code></td><td>1</td></tr>
+<tr><td>The model does not fit in a version that the extension accepts</td><td><code>cannot_convert</code></td><td>1</td></tr>
+<tr><td>No file, or a file that cannot be read</td><td><code>cannot_read</code></td><td>2</td></tr>
+<tr><td>Not an Extism module, no common protocol version, no such target, a stop, a limit, a protocol error, or a wrong path</td><td><code>extension_failed</code></td><td>2</td></tr>
+</tbody>
+</table>
+<pre><code class="language-console">$ morphir-blood generate lcr.json --target openapi --extension morphir-openapi-0.5.0.wasm
+lcr.json: error[JSC004]: regulation:US/FR-2052-a/data-tables/inflows#inflows: projects to schema name 'Inflows', already claimed by …
+1 problem; no code was generated
+
+$ morphir-blood generate lcr.json --target avro --extension slow.wasm
+error: slow 1.0.0 did not answer `morphir.backend.generate` in 60 seconds; --timeout permits more time</code></pre>
+<p>A diagnostic of MEP can also have the severity <code>info</code> or <code>hint</code>. The program reports them with this severity. The JSON result names the extension:</p>
+<pre><code class="language-json">"extension": { "id": "morphir-avro", "version": "0.4.0", "path": "morphir-avro-0.4.0.wasm",
+  "sha256": "7f86a1983028d1e7d6b03de4d553417b05f8fc8eb47e20ab922830b0daecdd5f" }</code></pre>
+<p>A script can compare the SHA-256 with the release page. The program itself does not compare it: a fixed value belongs in the configuration of a project, beside the path of the extension.</p>
+
+<h2 id="risks">Risks and trade-offs</h2>
+<table>
+<thead><tr><th>Risk</th><th>Mitigation</th></tr></thead>
+<tbody>
+<tr><td>The program grows from 2.6 MB to about 13 MB</td><td>It stays one file without other files. 5 MB compressed</td></tr>
+<tr><td>A defect in Wasmtime or in the C file of the SDK lets an extension leave its memory</td><td>The README says to use only extensions of authors that the user trusts. Nobody has audited the SDK</td></tr>
+<tr><td>CI needs more time: a download of 12 to 14 MB and C code</td><td>No new job. We measure the job in the pull request. The limit for the added time is one minute; above it, the archive goes in the cache of CI</td></tr>
+<tr><td>The CLI does not build on Linux ARM64 any more</td><td>Accepted for the first release. The roadmap of the SDK has it in 0.9. The library and the extension still build there</td></tr>
+<tr><td>A new extension accepts only MEP 0.2</td><td>The message names both versions. See <a href="#ext-3">EXT-3</a></td></tr>
+<tr><td>Generated code of an extension can itself be harmful</td><td>No host can find this. The log and the result have the SHA-256 of the module</td></tr>
+</tbody>
+</table>
+
+<h2 id="migration">Migration plan</h2>
+<p>The change adds options. All command lines that work now give the same files. To go back, use an earlier commit.</p>
+
+</main>
+</body>
+</html>
