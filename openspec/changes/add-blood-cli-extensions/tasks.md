@@ -26,11 +26,11 @@ Bead `morphir-t2x9` (label `repo:morphir-extensions`). The three groups can be o
 
 - [ ] 3.1 Extend `blood:cli`: generate one sample with the module `morphir-blood` of the same source and compare it with the output of the program; verify that the CI job
   takes at most one minute more than before.
-- [ ] 3.2 Extend `blood:lcr`, which runs outside pull requests: generate the example with the module `morphir-blood`, and with the released `morphir-avro` 0.4.0 and `morphir-openapi` 0.5.0 at a fixed SHA-256;
+- [x] 3.2 Extend `blood:lcr`, which runs outside pull requests: generate the example with the module `morphir-blood`, and with the released `morphir-avro` 0.4.0 and `morphir-openapi` 0.5.0 at a fixed SHA-256;
   verify 101 equal files, 103 Avro files and the diagnostic `JSC004`.
-- [ ] 3.3 Compare with the .NET CLI by hand: the same Avro and OpenAPI files for the model "pricing", with and without an option; verify that the result and the CLI version are in the design.
-- [ ] 3.4 Update the Purpose of the main spec `blood-cli`, `AGENTS.md` and the READMEs of the repository and of `bindings/blood`; verify that they name the new package and the platforms of the CLI.
-- [ ] 3.5 Run `blood:check`, `blood:test`, `blood:cli`, `blood:wasm`, `blood:mck`, `blood:extension`, `blood:lcr` and `mise run openspec:verify`; verify that all pass.
+- [x] 3.3 Compare with the .NET CLI by hand: the same Avro and OpenAPI files for the model "pricing", with and without an option; verify that the result and the CLI version are in the design.
+- [x] 3.4 Update the Purpose of the main spec `blood-cli`, `AGENTS.md` and the READMEs of the repository and of `bindings/blood`; verify that they name the new package and the platforms of the CLI.
+- [x] 3.5 Run `blood:check`, `blood:test`, `blood:cli`, `blood:wasm`, `blood:mck`, `blood:extension`, `blood:lcr` and `mise run openspec:verify`; verify that all pass.
 
 ## Workflow follow-up
 

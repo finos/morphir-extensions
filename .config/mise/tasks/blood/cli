@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 #MISE description="Build the Blood CLI and run its commands on the samples"
 # The unit tests call the commands without a process. This task checks the program: the command
-# line, the exit codes, the two outputs and the disk.
+# line, the exit codes, the two outputs and the disk. It also runs the extension `morphir-blood` in
+# the program.
 . "$(dirname "$0")/_env.sh"
+. "$(dirname "$0")/_wasm.sh"
+. "$(dirname "$0")/_extension.sh"
 . "$(dirname "$0")/_cli.sh"
 build_cli
+build_extension
 "$cli" --version
 "$cli" --help >/dev/null
 # The lock of an installation must not go to the home of the user.
@@ -22,6 +26,12 @@ for model in samples/*/model.json; do
     diff -r "$to/out/generate/blood.dest" "$to/code"
     installs_nothing "$to/model.morphir-dist" --out-dir "$to/out" --output "$to/code"
 done
+# The program runs the extension in Wasmtime. The extension has the same generator as the program.
+"$cli" generate samples/pricing/model.json --extension "$module" --out-dir "$work/extension"
+diff -r "$work/pricing/out/generate/blood.dest" "$work/extension/generate/blood.dest"
+echo "This is not a module." >"$work/text.wasm"
+expect_exit 2 generate samples/pricing/model.json --extension "$work/text.wasm" --out-dir "$work/extension"
+expect_exit 2 generate samples/pricing/model.json --extension "$module" --target avro --out-dir "$work/extension"
 for model in samples/schema/model.json morphir_ir/fixtures/v3/example-project.json; do
     "$cli" migrate "$model" --output "$work/v4.json"
     "$cli" migrate "$work/v4.json" --target-version v3 --output "$work/v3.json"

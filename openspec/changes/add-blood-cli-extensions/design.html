@@ -100,8 +100,8 @@ The messages already name its targets.</p>
 <tr><td><code>--timeout</code></td><td>Seconds for each call, 1 to 3600. Default: 60</td></tr>
 </tbody>
 </table>
-<p>The .NET CLI has <code>--extension</code> and <code>--option</code> with the same rules for a path and a value. It can also take an extension from <code>morphir.toml</code> or from an installation. This
-program reads no configuration yet, so the path is explicit. The next change reads <code>morphir.toml</code> for all commands, with
+<p>The .NET CLI has <code>--option</code> with the same rules for a value. Its <code>--extension</code> starts a program and not an Extism module. It takes a module from <code>morphir.toml</code> or from an
+installation. This program reads no configuration yet, so the path is explicit. The next change reads <code>morphir.toml</code> for all commands, with
 <code>[extensions.&lt;name&gt;]</code> and <code>[codegen.&lt;target&gt;]</code>. This option then overrides the file.</p>
 <p>The default of <code>--target</code> does not depend on the extension. A user who forgets it gets an error with the solution:</p>
 <pre><code class="language-console">$ morphir-blood generate pricing.json --extension morphir-avro-0.4.0.wasm
@@ -145,6 +145,19 @@ an extension must read them in parts (<code>0.2.0-draft.2</code>). The session i
 session. When <code>morphir.shutdown</code> fails after a complete answer, this is a warning.</p>
 <p>A session has one generation, and a failed call is not repeated. So the program does not need a second <code>morphir.initialize</code> after a stop, which extensions in Rust would need.</p>
 
+<p>The .NET CLI sends the draft method <code>generateModel</code> to the same modules. We compared the files of .NET CLI <code>0.5.0-alpha.7+81cb1d8a</code> and of this program for the sample "pricing":</p>
+<table>
+<thead><tr><th>Extension</th><th>Option</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td><code>morphir-avro</code> 0.4.0</td><td>None</td><td>The same 2 files</td></tr>
+<tr><td><code>morphir-avro</code> 0.4.0</td><td><code>representation=idl</code></td><td>The same 2 files</td></tr>
+<tr><td><code>morphir-avro</code> 0.4.0</td><td><code>foo=1</code></td><td>Both show <code>AVRO004</code> with the same text and end with the exit code 1</td></tr>
+<tr><td><code>morphir-openapi</code> 0.5.0</td><td>None</td><td>The same file</td></tr>
+<tr><td><code>morphir-openapi</code> 0.5.0</td><td><code>decimal_encoding=string</code></td><td>The same file</td></tr>
+</tbody>
+</table>
+<p>The .NET CLI also writes its record <code>.morphir-generated.json</code> into the output directory. The record of this program is in the out directory.</p>
+
 <h3 id="ext-4">EXT-4. The model in its own version, if possible</h3>
 <table>
 <thead><tr><th>Model</th><th>Extension accepts 3 and 4</th><th>Only 3</th><th>Only 4</th></tr></thead>
@@ -170,6 +183,8 @@ session. When <code>morphir.shutdown</code> fails after a complete answer, this 
 </tbody>
 </table>
 <p>The .NET CLI has a memory limit of 256 MiB. For <code>morphir-avro</code>, a model of 3.5 MB needs 190 MB, so a model of 5 MB would probably reach that limit. By the same calculation, 1 GiB is sufficient for about 18 MB.</p>
+<p>The .NET CLI also limits the number of instructions, to 5,000,000,000. The LCR example reaches that limit with <code>morphir-avro</code> and with <code>morphir-openapi</code>, so the .NET CLI
+<code>0.5.0-alpha.7</code> cannot generate code for it. The limit of this program is a time, and the two extensions finish.</p>
 <p>The cache would make the start faster, 8 to 20 ms in place of 77 to 186 ms. But the SDK accepts only the path of a settings file of Wasmtime, so the program would have to write such a file. We propose a setting for the
 directory in the SDK. When it is there, a later change can use a directory in the Morphir home.</p>
 
