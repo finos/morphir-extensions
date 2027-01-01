@@ -43,7 +43,7 @@ pub layer Directory(move root: str): morphir_ir.TreeSource needs { std.sys.Fs } 
 }
 
 priv fn entries(root: str, dir: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } fails { morphir_ir.SourceError } {
-    std.sys.Fs.list(if dir.is_empty() { root.clone() } else { std.path.join(root, dir) }) catch {
+    std.sys.Fs.list(place_in(root, dir)) catch {
         e => { fail source_error(if dir.is_empty() { root.clone() } else { dir.clone() }, e) }
     }
 }
@@ -56,18 +56,20 @@ priv fn source_error(path: str, e: std.sys.IoError) -> morphir_ir.SourceError {
     morphir_ir.SourceError { path: path.clone(), message: e.kind.message() }
 }
 
-/// Why [[write_directory]] did not write the tree.
+/// Why [[write_directory]] or [[replace_directory]] did not write the tree.
 @derive(Copy, Eq, Show)
 pub enum WriteProblem {
     /// The target has files, or is not a directory. A symbolic link is not a directory here.
     TargetInUse
+    /// The target of a replacement has a file that is not a part of a JSON tree.
+    OtherFile
     /// The path of the target or of a file cannot be used.
     BadPath
     /// The file system gave an error.
     Io
 }
 
-/// An error of [[write_directory]]. The target has no part of the tree.
+/// An error of [[write_directory]] or [[replace_directory]]. The target never has a part of the new tree.
 @derive(Eq, Show)
 pub struct WriteError {
     pub problem: WriteProblem
@@ -81,28 +83,91 @@ pub struct WriteError {
 /// all files or none. After an error, that directory is removed, or the message has its name. The
 /// directories above `root` that the function made stay.
 pub fn write_directory(root: str, files: Vec<morphir_ir.TreeFile>) needs { std.sys.Fs } fails { WriteError } {
+    let target = Target.new(root)?
+    check_paths(files)?
+    check_target(target.path)?
+    write_beside(target, files)?
+}
+
+/// Writes the files to `root`, and removes the JSON tree that is there.
+///
+/// Only the files of a JSON tree can be removed: `manifest.json`, and `module.json`, `*.type.json`
+/// and `*.value.json` under `pkg` and `deps`. When `root` has another file, the function changes
+/// nothing. When `root` does not exist or is empty, the function is [[write_directory]].
+///
+/// The new tree is on the disk before the old tree goes away. After an error, `root` has the old
+/// tree, or the message says where it is.
+pub fn replace_directory(root: str, files: Vec<morphir_ir.TreeFile>) needs { std.sys.Fs } fails { WriteError } {
+    let target = Target.new(root)?
+    check_paths(files)?
+    let stat = std.sys.Fs.lstat(target.path) catch { e => {
+        if e.kind != std.sys.IoKind.NotFound { fail io_error(e) }
+        write_beside(target, files)?
+        return
+    } }
+    let old = old_tree(target.path, stat)?
+    if old.files.is_empty() && old.dirs.len() == 1 {
+        write_beside(target, files)?
+        return
+    }
+    // The tree must not become readable for more users than before.
+    let staging = target.new_sibling((stat.mode.to_u32() & 0o777) | 0o700)?
+    try {
+        fill(staging, files)?
+        flush(staging, files)?
+    } catch { e => { fail target.failed(staging, e) } }
+    let aside = swap(target, staging)?
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(target.parent)) catch { e => { fail target.has_both(aside, e) } }
+    old.remove(aside) catch { e => { fail target.has_both(aside, e) } }
+}
+
+/// The directory of a tree, and the directory above it.
+priv struct Target {
+    path: str
+    parent: str
+    name: str
+}
+
+priv fn Target.new(root: str) -> Target fails { WriteError } {
     let flavor = std.path.host_flavor()
-    let target = std.path.trim_dir_in(flavor, root)
-    let name: str = if std.path.file_name_view_in(flavor, target) is .Some(n) { "$n" } else { "" }
+    let path = std.path.trim_dir_in(flavor, root)
+    let name: str = if std.path.file_name_view_in(flavor, path) is .Some(n) { "$n" } else { "" }
     if name.is_empty() || name == "." || name == ".." {
         fail WriteError { problem: .BadPath, path: root.clone(), message: "give the name of the directory" }
     }
-    let parent: str = if std.path.parent_view_in(flavor, target) is .Some(p) && !p.is_empty() { "$p" } else { "." }
-    check_paths(files)?
-    check_target(target)?
-    std.sys.Fs.make_dir_all(parent) catch { e => { fail io_error(e) } }
-    let staging = new_directory(parent, name) catch { e => { fail WriteError { problem: .Io, path: target, message: e.kind.message() } } }
-    fill(staging, target, files) catch {
-        e => {
-            let message: str = e.kind.message()
-            std.sys.Fs.remove_tree(staging) catch { left => { message.push("; the directory $staging is not removed: ${left.kind.message()}") } }
-            // The program knows only `root`, so the error has the place there.
-            fail WriteError { problem: .Io, path: e.path.replace(staging, target), message }
-        }
-    }
+    let parent: str = if std.path.parent_view_in(flavor, path) is .Some(p) && !p.is_empty() { "$p" } else { "." }
+    Target { path, parent, name }
 }
 
-priv fn fill(staging: str, target: str, files: Vec<morphir_ir.TreeFile>) needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn Target.new_sibling(t: Target, mode: u32) -> str needs { std.sys.Fs } fails { WriteError } {
+    new_directory(t.parent, t.name, mode) catch { e => { fail WriteError { problem: .Io, path: t.path.clone(), message: e.kind.message() } } }
+}
+
+/// The error of a write to `staging`, which is not necessary now.
+priv fn Target.failed(t: Target, staging: str, e: std.sys.IoError) -> WriteError needs { std.sys.Fs } {
+    let message: str = e.kind.message()
+    std.sys.Fs.remove_tree(staging) catch { left => { message.push("; the directory $staging is not removed: ${left.kind.message()}") } }
+    // The program knows only the target, so the error has the place there.
+    WriteError { problem: .Io, path: e.path.replace(staging, t.path), message }
+}
+
+/// The error after the new tree got its place, when the old one is not removed.
+priv fn Target.has_both(t: Target, aside: str, e: std.sys.IoError) -> WriteError {
+    WriteError { problem: .Io, path: t.path.clone(), message: "the directory has the new tree, but the rest of the old tree is still in $aside: ${e.kind.message()}" }
+}
+
+/// Writes the files to a new directory and gives it the name of the target.
+priv fn write_beside(target: Target, files: Vec<morphir_ir.TreeFile>) needs { std.sys.Fs } fails { WriteError } {
+    std.sys.Fs.make_dir_all(target.parent) catch { e => { fail io_error(e) } }
+    let staging = target.new_sibling(0o777)?
+    try {
+        fill(staging, files)?
+        // This fails when the target got files after the check.
+        std.sys.Fs.rename(staging, target.path)?
+    } catch { e => { fail target.failed(staging, e) } }
+}
+
+priv fn fill(staging: str, files: Vec<morphir_ir.TreeFile>) needs { std.sys.Fs } fails { std.sys.IoError } {
     let made: Set<str> = Set.new()
     for f in files {
         let path = std.path.join(staging, f.path)
@@ -110,12 +175,107 @@ priv fn fill(staging: str, target: str, files: Vec<morphir_ir.TreeFile>) needs {
         if made.insert("$dir") { std.sys.Fs.make_dir_all(dir)? }
         write_new(path, f.text)?
     }
-    // This fails when the target got files after the check.
-    std.sys.Fs.rename(staging, target)?
 }
 
+/// Waits until the files and their directories are on the disk.
+priv fn flush(staging: str, files: Vec<morphir_ir.TreeFile>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dirs: Set<str> = Set.new()
+    for f in files {
+        let path = std.path.join(staging, f.path)
+        let file = std.sys.Fs.open(path, .Read)?
+        let error: Option<std.sys.IoError> = .None
+        std.sys.Fs.sync(file, .Ordered) catch { e => { error = .Some(e) } }
+        std.sys.Fs.close(move file)?
+        if error is .Some(e) { fail std.sys.IoError { kind: e.kind, path } }
+        for i in 0..f.path.len() {
+            if f.path.byte(i) != '/' { continue }
+            let dir: str = f.path[0..i].clone()
+            if dirs.insert(dir.clone()) { std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(std.path.join(staging, dir)))? }
+        }
+    }
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(staging))?
+}
+
+/// Gives `staging` the name of the target, and returns the directory that has the old tree then.
+priv fn swap(target: Target, staging: str) -> str needs { std.sys.Fs } fails { WriteError } {
+    // One step, so there is always a tree at the target.
+    let is_done = try { std.sys.Fs.exchange(staging, target.path)?; true } catch { std.sys.IoError { .. } => false }
+    if is_done { return staging.clone() }
+    // Not each file system can exchange two directories.
+    let aside = new_directory(target.parent, target.name, 0o700) catch { e => { fail target.failed(staging, e) } }
+    std.sys.Fs.rename(target.path, aside) catch { e => {
+        let error = target.failed(staging, e)
+        std.sys.Fs.remove(aside) catch { left => { error.message.push("; the directory $aside is not removed: ${left.kind.message()}") } }
+        fail error
+    } }
+    std.sys.Fs.rename(staging, target.path) catch { e => {
+        let error = target.failed(staging, e)
+        std.sys.Fs.rename(aside, target.path) catch { back => { error.message.push("; the old tree is in $aside: ${back.kind.message()}") } }
+        fail error
+    } }
+    aside
+}
+
+/// The files and directories that a replacement removes, as paths in the target. The first directory
+/// is the target, with an empty path, and each directory comes before the directories in it.
+priv struct OldTree {
+    files: Vec<str>
+    dirs: Vec<str>
+}
+
+/// Finds what is in the target, and refuses each file that is not a part of a JSON tree.
+priv fn old_tree(target: str, stat: std.sys.Stat) -> OldTree needs { std.sys.Fs } fails { WriteError } {
+    if stat.kind != std.sys.FileKind.Dir { fail not_a_directory(target) }
+    let out = OldTree { files: [], dirs: [""] }
+    // The list becomes longer in the loop.
+    let next: u64 = 0
+    while next < out.dirs.len() {
+        let dir = out.dirs[next].clone()
+        next += 1
+        let place = place_in(target, dir)
+        let listing = std.sys.Fs.list_lossless(place) catch { e => { fail io_error(e) } }
+        if !listing.invalid.is_empty() {
+            fail WriteError { problem: .OtherFile, path: place, message: "a file in this directory has a name that is not UTF-8" }
+        }
+        for e in listing.entries {
+            let path: str = if dir.is_empty() { e.name.clone() } else { "$dir/${e.name}" }
+            let is_known = match e.kind {
+                .Dir => !dir.is_empty() || e.name == "pkg" || e.name == "deps",
+                .File => is_tree_file(path),
+                .Symlink | .Other => false,
+            }
+            if !is_known { fail WriteError { problem: .OtherFile, path: std.path.join(target, path), message: "this is not a part of a JSON document tree" } }
+            if e.kind == std.sys.FileKind.Dir { out.dirs.push(path) } else { out.files.push(path) }
+        }
+    }
+    out
+}
+
+priv fn is_tree_file(path: str) -> bool {
+    let .Some(document) = morphir_ir.tree.document(path) else { return false }
+    if document.format != morphir_ir.tree.Format.Json { return false }
+    match morphir_ir.tree.place(document.logical) {
+        .Manifest | .Module { .. } | .Entry { .. } => true,
+        .Unknown | .Outside => false,
+    }
+}
+
+/// Removes exactly the files that the check found. A file that another program made after the check
+/// stays, and its directory too.
+priv fn OldTree.remove(t: OldTree, root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for f in t.files { std.sys.Fs.remove(std.path.join(root, f))? }
+    let left = t.dirs.len()
+    while left > 0 {
+        left -= 1
+        std.sys.Fs.remove(place_in(root, t.dirs[left]))?
+    }
+}
+
+/// The place of a directory of a tree. The empty path is the directory `root`.
+priv fn place_in(root: str, dir: str) -> str { if dir.is_empty() { root.clone() } else { std.path.join(root, dir) } }
+
 /// Writes a file that did not exist. `std.sys.Fs.write` waits for the disk two times for each file,
-/// which takes seconds for a large tree. The rename of the directory makes that unnecessary here.
+/// which takes seconds for a large tree.
 priv fn write_new(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let file = std.sys.Fs.open(path, .CreateNew)?
     let error: Option<std.sys.IoError> = .None
@@ -125,12 +285,12 @@ priv fn write_new(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoE
 }
 
 /// Makes a directory that did not exist, so its removal cannot remove files of another program.
-priv fn new_directory(parent: str, name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn new_directory(parent: str, name: str, mode: u32) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let tries: u64 = 0
     loop {
         let (process, number) = std.sys.Fs.temp_seed(name)
         let path = std.path.join(parent, ".$name.$process-$number-$tries.tmp")
-        std.sys.Fs.create_dir(path) catch {
+        std.sys.Fs.create_dir_mode(path, mode) catch {
             e => {
                 tries += 1
                 if e.kind == std.sys.IoKind.Exists && tries < 8 { continue }
@@ -143,13 +303,15 @@ priv fn new_directory(parent: str, name: str) -> str needs { std.sys.Fs } fails 
 
 priv fn check_target(target: str) needs { std.sys.Fs } fails { WriteError } {
     let stat = std.sys.Fs.lstat(target) catch { e => { if e.kind == std.sys.IoKind.NotFound { return }; fail io_error(e) } }
-    if stat.kind != std.sys.FileKind.Dir {
-        fail WriteError { problem: .TargetInUse, path: target.clone(), message: "this is not a directory" }
-    }
+    if stat.kind != std.sys.FileKind.Dir { fail not_a_directory(target) }
     let present = std.sys.Fs.list(target) catch { e => { fail io_error(e) } }
     if !present.is_empty() {
         fail WriteError { problem: .TargetInUse, path: target.clone(), message: "the directory is not empty" }
     }
+}
+
+priv fn not_a_directory(target: str) -> WriteError {
+    WriteError { problem: .TargetInUse, path: target.clone(), message: "this is not a directory" }
 }
 
 /// Each path must be a different place in the directory. Some file systems do not see the case of

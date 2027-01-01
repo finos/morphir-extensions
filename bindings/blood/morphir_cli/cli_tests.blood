@@ -33,7 +33,7 @@ test "each fixture and each sample is correct" {
             ("$FIXTURES/v2/every-node.json", "Library, version 2.0.0"),
             ("$FIXTURES/v3/example-project.json", "Library, version 3.0.0"),
             ("$FIXTURES/v4/complete-example.canonical.json", "Library, version 4.0.0"),
-            ("$FIXTURES/trees/acme-orders/v3.1/tree", "Library, version 3.0.0"),
+            ("$FIXTURES/trees/acme-orders/v3.1/tree", "Library, version 3.1.0"),
             ("$FIXTURES/trees/acme-orders/v4/tree", "Library, version 4.0.0"),
             ("samples/pricing/model.json", "Library, version 4.0.0"),
         ]
@@ -241,6 +241,8 @@ test "the commands of the README give the text of the README" {
             std.sys.write_text("wrong.json", WRONG)?
             std.sys.write_text("located.json", v4_library(LOCATED))?
             copy(files, "orders.morphir-dist")?
+            write_tree_with("shared.morphir-dist", TYPE)?
+            std.sys.write_text("shared.morphir-dist/README.md", "mine")?
             let count: u64 = 0
             for part in readme.split("```console\n$ morphir-blood ") {
                 count += 1
@@ -251,7 +253,7 @@ test "the commands of the README give the text of the README" {
                 let found = on_disk(words(block[0..end]))
                 std.r#test.assert_eq("README: ${block[0..end]}", "${found.err}${found.out}", "${block[end + 1..block.len()]}")
             }
-            assert count == 7
+            assert count == 9
         }
     }
 }

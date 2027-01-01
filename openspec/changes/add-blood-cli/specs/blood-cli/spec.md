@@ -13,7 +13,8 @@ one.
 ### Requirement: A model can be migrated
 The command `migrate` SHALL read a JSON file or a JSON document tree, convert it to the target version, and write it as one
 file, as a document tree, or to the standard output. The target version is `latest` when the user gives none, and
-`latest` means version 4. A model that already has the major version of the target MUST keep its exact version.
+`latest` means version 4. A model that already has the major version of the target MUST keep its exact version, except that a version 3
+document tree always declares `"3.1.0"`.
 
 #### Scenario: Version 3 file to version 4 file
 - **WHEN** a user runs `migrate morphir-ir.json --output model.json` with a version 3 file
@@ -52,6 +53,14 @@ SHALL write one file. `document-tree` MUST be accepted as another name for `vfs`
 - **WHEN** a user selects `--output-layout vfs` without `--output`
 - **THEN** the command writes nothing and gives exit code 2
 
+#### Scenario: Version without trees
+- **WHEN** a user selects a tree and `--target-version v1` or `v2`
+- **THEN** the command writes nothing and gives exit code 2
+
+#### Scenario: Option for a tree
+- **WHEN** a user gives `--replace` or `--path-budget` and the output is one file
+- **THEN** the command writes nothing, names the option, and gives exit code 2
+
 #### Scenario: Other format
 - **WHEN** the output is one file with the extension `.yaml`, `.yml` or `.ion`
 - **THEN** the command writes nothing, says that it writes only JSON, and gives exit code 2
@@ -88,6 +97,10 @@ Data that the migration rules of the IR drop, such as the second type of a funct
 #### Scenario: Package version
 - **WHEN** a user migrates a tree whose manifest has a `version` to one file
 - **THEN** the command writes no model, its message names `--drop package-version`, and the exit code is 1
+
+#### Scenario: Package version in a tree
+- **WHEN** a user migrates the same tree to a version 4 tree
+- **THEN** the new manifest has the same `version`, and there is no warning
 
 #### Scenario: Package version with the option
 - **WHEN** the user runs the same command with `--drop package-version`

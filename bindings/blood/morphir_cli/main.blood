@@ -9,7 +9,7 @@ const VERSION: str = "0.1.0-dev"
 /// Checks and migrates Morphir models: JSON files and JSON document trees.
 @derive(cli.Command)
 pub enum Command {
-    @cli.Command(help: "Convert a model to another IR version")
+    @cli.Command(help: "Convert a model to another IR version or layout")
     Migrate(Migrate)
     @cli.Command(help: "Check the structure of a model. Types and references are not checked")
     Validate(Validate)

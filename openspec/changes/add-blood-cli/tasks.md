@@ -28,11 +28,11 @@ Bead `morphir-qlfe` (label `repo:morphir-extensions`). The four groups can be on
 
 ## 3. `migrate` to a tree
 
-- [ ] 3.1 Add `replace_directory` to `morphir_ir_fs` (CLI-8); verify on the file system in memory that a file that is not a part of a tree
+- [x] 3.1 Add `replace_directory` to `morphir_ir_fs` (CLI-8); verify on the file system in memory that a file that is not a part of a tree
   is refused, and with a disk error at each step that the old tree stays or the message names its place.
-- [ ] 3.2 Add the choice of the layout, `--path-budget` and `--replace` (CLI-3, CLI-8); verify each scenario of "The layout of the output
+- [x] 3.2 Add the choice of the layout, `--path-budget` and `--replace` (CLI-3, CLI-8); verify each scenario of "The layout of the output
   is predictable" and "A failed command leaves the output as it was".
-- [ ] 3.3 Extend the READMEs of `morphir_cli` and `morphir_ir_fs`; verify that a test runs their commands and examples.
+- [x] 3.3 Extend the READMEs of `morphir_cli` and `morphir_ir_fs`; verify that a test runs their commands and examples.
 
 ## 4. Integration
 

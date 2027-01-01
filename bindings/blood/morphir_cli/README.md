@@ -46,26 +46,36 @@ orders.morphir-dist/deps/morphir/_sdk/@/basics/int.type.json: error[missing_memb
 
 ## Migrate a model
 
-`migrate` converts a model to another IR version and writes it as one JSON file:
+`migrate` converts a model to another IR version, and writes it as one JSON file or as a document tree:
 
 ```console
 $ morphir-blood migrate morphir-ir.json --output model.json
 Migration complete: morphir-ir.json (3.0.0) to model.json (4.0.0)
 ```
 
-Without `--output`, the model goes to the standard output.
+```console
+$ morphir-blood migrate morphir-ir.json --output model.morphir-dist
+Migration complete: morphir-ir.json (3.0.0) to model.morphir-dist (4.0.0)
+```
+
+Without `--output`, the model goes to the standard output as one file.
 
 | Option | Meaning |
 | --- | --- |
-| `-o`, `--output <PATH>` | The file to write. An existing file is replaced |
+| `-o`, `--output <PATH>` | The file or directory to write. An existing file is replaced |
+| `--output-layout <LAYOUT>` | `single-file`, or `vfs` for a document tree. `document-tree` is another name for `vfs`. Without the option, the output is a tree when the path is an existing directory, or ends with `/` or `.morphir-dist` |
+| `--replace` | Replaces the document tree in the output directory. Without the option, the directory must be empty |
+| `--path-budget <LENGTH>` | The longest path in a tree, at least 64. A longer name gets a short file name. The default is the value of the input tree, or 4000. Use 200 for a tree that must also work on Windows |
 | `--target-version <VERSION>` | `latest` (the default, version 4), `v4`, `classic` (version 3), `v3`, `v2` or `v1`, or only the number |
 | `--drop <CONTENT>` | Permits the loss of `source-locations` or `package-version`. You can give it two times |
-| `--no-indent` | Writes the model on one line |
+| `--no-indent` | Writes each JSON document on one line |
 | `--input-format json` | Reads a file with another extension, such as `model.yaml`, as JSON |
 | `--output-format json` | The only format now. Give it, or a name that ends with `.json`: the default can change when the program can write YAML |
 | `--json` | With `--output`, writes the result as JSON. Without `--output`, it changes nothing |
 
 - A model that already has the major version keeps its exact version, for example 3.1.0 with `v3`.
+  A version 3 tree always has version 3.1.0, and versions 1 and 2 have no trees.
+- Only a version 4 tree has a place for the version of the package. For all other outputs, `--drop package-version` is necessary.
 - If the output version cannot hold the model, the program writes nothing and gives the location in
   the model. The location starts with `/modules`, because the JSON of each version is different:
 
@@ -77,7 +87,16 @@ located.json: error[unsupported_attributes_downgrade] at /modules/m/types/t/tpe:
 - Documentation is optional. A type or value without it gets an empty text in versions 1 to 3.
 - A classic model has the type of a function input two times. If the two are different, version 4
   keeps the declared type, and the program gives the warning `input_attributes_dropped`.
-- After an error, the output file has its old content. A symbolic link as output is refused.
+- After an error, the output has its old content, or the message says where the old tree is. A
+  symbolic link as output is refused.
+
+`--replace` removes only the files of a JSON document tree. When the directory has another file, the
+program changes nothing:
+
+```console
+$ morphir-blood migrate morphir-ir.json --output shared.morphir-dist --replace
+shared.morphir-dist/README.md: error[cannot_write]: this is not a part of a JSON document tree
+```
 
 ## Exit codes
 

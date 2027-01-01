@@ -18,7 +18,7 @@ pub fn validate(options: Validate) -> Outcome needs { ModelInput } {
         end: .Done(.Validated {
             input: options.input.clone()
             layout: model.layout
-            version: model.file.version()
+            version: model.layout.version(model.file)
             distribution: kind(model.file)
         })
         diagnostics: model.warnings

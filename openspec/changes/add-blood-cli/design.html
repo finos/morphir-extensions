@@ -146,6 +146,8 @@ the second.</p>
 </table>
 <p>Without <code>--output-layout</code>, the output is a tree when the path is an existing directory, ends with <code>/</code>, or ends with
 <code>.morphir-dist</code>. The guide says only "directory-like"; this rule is in the source of the last Rust CLI.</p>
+<p><code>--replace</code> and <code>--path-budget</code> are refused when the output is one file, because they have no effect there. A user who expected a tree thus sees the
+mistake. Versions 1 and 2 have no trees, so this combination is refused too. A version 3 tree declares 3.1.0 in each case, and the results show this version.</p>
 <p>There is one difference from the guide. Without a format, the Rust CLI writes YAML. We write JSON, because the library has no YAML yet. An output
 <code>model.yaml</code> is refused, so no file has JSON under a YAML name. The plan for YAML decides about the default, and there is no release
 before that.</p>
@@ -241,9 +243,13 @@ mode. The data is on the disk before the rename, because a loss of power must no
 <p>For a tree, the Rust CLI replaced any directory. With <code>--output ~/work --output-layout vfs</code> it would remove everything there. With our rule, only files of a JSON
 document tree can be removed: <code>manifest.json</code>, and <code>module.json</code>, <code>*.type.json</code> and <code>*.value.json</code> under <code>pkg/</code>
 and <code>deps/</code>. The cost is that a tree with a <code>README.md</code> beside the model cannot be replaced; the user must move this file first.</p>
-<p>The replacement needs two renames: the old tree gets a temporary name beside the target, the new tree gets the name of the target, and then the old tree is removed. When the
-second rename fails, the function gives the old tree its name back. If the computer stops between the two renames, the target does not exist, and the old tree is
-beside it. The function <code>replace_directory</code> is in <code>morphir_ir_fs</code>, so other programs have it too.</p>
+<p>The new tree goes to a directory beside the target, and the program waits until it is on the disk. Then the two directories change places in one step
+(<code>std.sys.Fs.exchange</code>, on macOS and Linux), so there is always a complete tree at the target. Not each file system can do this. The function then uses two renames:
+the old tree gets a temporary name beside the target, and the new tree gets the name of the target. When the second rename fails, the function gives the old tree its name
+back. If the computer stops between the two renames, the target does not exist, and the old tree is beside it.</p>
+<p>At the end, the function removes exactly the files that its check found, and not the complete directory. A file that another program made after the check thus stays, and the
+message says where. The new directory has the permissions of the old one, less the bits that the umask of the user removes, so a private tree stays private. The function
+<code>replace_directory</code> is in <code>morphir_ir_fs</code>, so other programs have it too. LCR as a tree has 823 files: a new tree takes 0.10 s, and a replacement 0.16 s.</p>
 <p>Alternative: no <code>--replace</code> in the first version. Scripts would then use <code>rm -rf</code> before the command, which has no check.</p>
 
 <h3 id="cli-9">CLI-9. Tests run without a process, and one short CI step runs the program</h3>

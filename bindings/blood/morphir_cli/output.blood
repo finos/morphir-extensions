@@ -7,14 +7,20 @@ pub struct OutputError {
     pub message: str
 }
 
-/// Writes models. After an error, the output has its old content, or the message says that it is new.
+/// Writes models. After an error, the output has its old content, or the message says what it has.
 pub service ModelOutput {
+    /// True for a directory that exists. A symbolic link is not a directory here.
+    fn is_directory(path: str) -> bool;
     /// Writes one file, or replaces it. The directories above it are made when they do not exist.
     fn write_file(path: str, text: str) fails { OutputError };
+    /// Writes a tree to a directory that does not exist or is empty. With `replace`, the directory can
+    /// have another JSON tree, which is removed.
+    fn write_tree(path: str, files: Vec<morphir_ir.TreeFile>, replace: bool) fails { OutputError };
 }
 
 /// Models on the disk.
 pub layer DiskOutput: ModelOutput needs { std.sys.Fs } {
+    fn is_directory(path: str) -> bool { is_directory(path) }
     fn write_file(path: str, text: str) fails { OutputError } {
         // The write functions of the standard library replace a symbolic link with a file.
         let old: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(path)?) } catch {
@@ -29,13 +35,26 @@ pub layer DiskOutput: ModelOutput needs { std.sys.Fs } {
                 .Other => fail unwritable(path, "this is not a file"),
             }
         }
-        replace(path, text, mode)?
+        replace_file(path, text, mode)?
     }
+    fn write_tree(path: str, files: Vec<morphir_ir.TreeFile>, replace: bool) fails { OutputError } {
+        try {
+            if replace { morphir_ir_fs.replace_directory(path, files)? } else { morphir_ir_fs.write_directory(path, files)? }
+        } catch { e => {
+            // Only a directory can be replaced.
+            let is_used = !replace && e.problem == morphir_ir_fs.WriteProblem.TargetInUse && is_directory(e.path)
+            fail unwritable(e.path, if is_used { "${e.message}; use --replace to replace the document tree in it" } else { e.message.clone() })
+        } }
+    }
+}
+
+priv fn is_directory(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.lstat(path)?.kind == std.sys.FileKind.Dir } catch { std.sys.IoError { .. } => false }
 }
 
 /// Puts the text into a new file beside `path` and then gives it the name `path`. The data is on the
 /// disk before the old file goes away, so a loss of power cannot leave an empty file.
-priv fn replace(path: str, text: str, mode: u32) needs { std.sys.Fs } fails { OutputError } {
+priv fn replace_file(path: str, text: str, mode: u32) needs { std.sys.Fs } fails { OutputError } {
     if std.path.parent_view_in(std.path.host_flavor(), path) is .Some(parent) && !parent.is_empty() {
         std.sys.Fs.make_dir_all("$parent") catch { e => { fail unwritable(path, e.kind.message()) } }
     }

@@ -27,6 +27,14 @@ a file that is not a part of a JSON document tree, and after a failure the old t
 - **WHEN** a program asks for a replacement and the directory has a file `pkg/acme/README.md` or `notes.txt`
 - **THEN** the binding refuses to write, names the file, and changes nothing
 
+#### Scenario: Private tree
+- **WHEN** a program replaces a tree in a directory that only its owner can open
+- **THEN** only the owner can open the new directory
+
+#### Scenario: Loss of power
+- **WHEN** the computer stops at any point of a replacement
+- **THEN** a complete tree, old or new, is at the target, or the complete old tree is beside it
+
 #### Scenario: Replacement fails
 - **WHEN** the disk gives an error during a replacement
 - **THEN** the old tree is at the target, or the error names the directory beside it that has the old tree
