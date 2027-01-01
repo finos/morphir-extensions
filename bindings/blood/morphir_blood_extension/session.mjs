@@ -1,5 +1,5 @@
-// Runs the extension module in a small Extism host, in one session for each protocol version, and
-// writes the generated files.
+// Runs the extension module in a small Extism host, in one session for each protocol version and in one
+// without an offer for model envelopes, and writes the generated files.
 // Usage: node session.mjs <module.wasm> <output folder> [<model.json>...]
 // Without a model, it uses the samples.
 import assert from "node:assert/strict";
@@ -144,6 +144,9 @@ if (models.length === 0) {
 const plain = runSession("0.1", { protocolVersions: ["0.1"], host });
 const enveloped = runSession("0.2.0-draft.1", { protocolVersions: ["0.2.0-draft.1", "0.1"], host, modelTransport });
 assert.deepEqual(enveloped, plain, "the two protocol versions give the same files");
+// The .NET CLI starts with this offer when it has a document tree.
+const noOffer = runSession("0.2.0-draft.1", { protocolVersions: ["0.2.0-draft.2", "0.2.0-draft.1"], host, modelAccess: {} });
+assert.deepEqual(noOffer, plain, "a session without an offer for envelopes gives the same files");
 for (const [name, result] of plain) {
   for (const { path, content, binary } of result.artifacts) {
     assert.equal(binary, false);
@@ -185,9 +188,9 @@ function runSession(version, offer) {
   assert.equal(tooDeep.error.code, -32700);
 
   const small = '{"formatVersion":4,"distribution":{"Library":{"packageName":"a","dependencies":{},"def":{"modules":{}}}}}';
-  if (version === "0.1") {
+  if (!offer.modelTransport) {
     assert.equal(agreed, undefined);
-    assert.equal(plugin.generateModel(4, small).error.code, -32013, "a session on 0.1 has no envelopes");
+    assert.equal(plugin.generateModel(4, small).error.code, -32013, "a session without an offer has no envelopes");
   } else {
     assert.deepEqual(agreed, { tuples: [tuple("4.0.0"), tuple("3.0.0")], limits: { ...claimed.limits, maxDepth: 128 }, guarantees: [] });
     // A damaged envelope gives an error and no files.
