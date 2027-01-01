@@ -247,6 +247,9 @@ jobs:
       - name: Blood extension build, import check, session and output
         run: mise run blood:extension
 
+      - name: Blood CLI build and run on the samples
+        run: mise run blood:cli
+
       - name: Morphir Compatibility Kit
         run: mise run blood:mck
 

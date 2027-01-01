@@ -38,11 +38,11 @@ Bead `morphir-qlfe` (label `repo:morphir-extensions`). The four groups can be on
 
 - [ ] 4.1 Add the task `blood:cli`, which builds the program and runs both commands on all samples, and make it a step of the
   job "Blood binding" (CLI-9); verify that the step takes less than 30 seconds in CI.
-- [ ] 4.2 Extend `blood:lcr` with `migrate` to version 4, to a tree and back, and `validate`; verify that the last file equals the
+- [x] 4.2 Extend `blood:lcr` with `migrate` to version 4, to a tree and back, and `validate`; verify that the last file equals the
   first migrated file, except for the order of the modules.
-- [ ] 4.3 Compare the results for all samples and LCR with the .NET CLI by hand (`model verify`, `model convert`), and measure time and memory; verify that the
+- [x] 4.3 Compare the results for all samples and LCR with the .NET CLI by hand (`model verify`, `model convert`), and measure time and memory; verify that the
   results are in the design and the pull request, with the CLI version.
-- [ ] 4.4 Run `blood:check`, `blood:test`, `blood:cli`, `blood:wasm`, `blood:mck`, `blood:extension`, `blood:lcr` and
+- [x] 4.4 Run `blood:check`, `blood:test`, `blood:cli`, `blood:wasm`, `blood:mck`, `blood:extension`, `blood:lcr` and
   `mise run openspec:verify`; verify that all pass.
 
 ## Workflow follow-up

@@ -87,11 +87,14 @@ A guest may import only `extism:host/env`. `rust:wasm` fails on any other import
 ### Blood binding
 
 `bindings/blood/` is one [Blood](https://github.com/anomalyco/blood) workspace
-(OpenSpec changes `add-blood-ir-binding` and `add-blood-extension`):
+(OpenSpec changes `add-blood-ir-binding`, `add-blood-extension`, `add-blood-document-trees`
+and `add-blood-cli`):
 
 | Package | Purpose |
 | --- | --- |
 | `morphir_ir` | The library: reads, writes and converts IR versions 1 to 4 |
+| `morphir_ir_fs` | Document trees in directories, for `morphir_ir` |
+| `morphir_cli` | The command line program `morphir-blood`: `migrate` and `validate` |
 | `morphir_mck_adapter` | Adapter for the Morphir Compatibility Kit |
 | `morphir_wasm_check` | WebAssembly self-test at the depth limit |
 | `morphir_blood_extension` | The extension `morphir-blood`, target `blood`: an Extism guest on MEP `0.2.0-draft.1` and `0.1` |
@@ -113,7 +116,8 @@ MISE_ENV=blood mise run blood:mck     # Morphir Compatibility Kit
 MISE_ENV=blood mise run blood:wasm    # needs clang and wasm-ld of one LLVM version
 MISE_ENV=blood mise run blood:module        # build only; needs the same tools
 MISE_ENV=blood mise run blood:extension     # build, import check, Node session; needs the same tools
-MISE_ENV=blood mise run blood:lcr           # the LCR example, after a generator change; uses the network
+MISE_ENV=blood mise run blood:cli           # build the CLI and run it on the samples
+MISE_ENV=blood mise run blood:lcr           # the LCR example, after a generator or CLI change; uses the network
 MISE_ENV=blood mise run blood:sdk-sources   # after a change in morphir_sdk
 MISE_ENV=blood mise run blood:sdk-spec      # after a change of the morphir-elm commit; uses the network
 ```

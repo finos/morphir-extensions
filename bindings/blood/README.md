@@ -30,8 +30,9 @@ MISE_ENV=blood mise run blood:test    # unit tests
 MISE_ENV=blood mise run blood:mck     # Morphir Compatibility Kit
 MISE_ENV=blood mise run blood:wasm    # WebAssembly build, import check and depth limit
 MISE_ENV=blood mise run blood:extension   # build and run the extension, and check its output
+MISE_ENV=blood mise run blood:cli     # build the CLI and run it on the samples
 MISE_ENV=blood mise run blood:samples # write the generated code of the samples again
-MISE_ENV=blood mise run blood:lcr     # generate and check a large example; needs the network
+MISE_ENV=blood mise run blood:lcr     # generate, check and migrate a large example; needs the network
 ```
 
 `blood:wasm`, `blood:extension`, `blood:samples` and `blood:lcr` also need `clang` and `wasm-ld` of the same LLVM version, 18 or later:

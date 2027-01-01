@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-#MISE description="Generate Blood code from the Liquidity Coverage Ratio example of finos/morphir, and check it"
+#MISE description="Generate Blood code from the Liquidity Coverage Ratio example of finos/morphir, check it, and migrate the example with the Blood CLI"
 # This task needs the network, and it is not a part of the pull request checks. Run it by hand after
-# a change of the generator. The release workflow runs it on the module of the release.
+# a change of the generator or of the CLI. The release workflow runs it on the module of the release.
 . "$(dirname "$0")/_env.sh"
 . "$(dirname "$0")/_wasm.sh"
 . "$(dirname "$0")/_extension.sh"
+. "$(dirname "$0")/_cli.sh"
 commit=367eb194fe5782c897327019a0c84a73aecbf06b
 sha256=e874f932c794ed68e01fab7da8e91e70b377fcaffd3bf4a1cf48997d845320d8
 model="$out/lcr.json"
@@ -19,3 +20,9 @@ build_extension
 rm -rf "$out/lcr"
 node morphir_blood_extension/session.mjs "$module" "$out/lcr" "$model"
 check_output "$out/lcr"
+build_cli
+rm -rf "$cli_out/lcr"
+mkdir "$cli_out/lcr"
+# 20 inputs of the example have two different types. Each gives a long warning.
+round_trip "$model" "$cli_out/lcr" 2>"$cli_out/lcr/warnings.txt" || { cat "$cli_out/lcr/warnings.txt" >&2; exit 1; }
+grep -v input_attributes_dropped "$cli_out/lcr/warnings.txt"
