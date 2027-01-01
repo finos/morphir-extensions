@@ -183,8 +183,16 @@ session. When <code>morphir.shutdown</code> fails after a complete answer, this 
 </tbody>
 </table>
 <p>The .NET CLI has a memory limit of 256 MiB. For <code>morphir-avro</code>, a model of 3.5 MB needs 190 MB, so a model of 5 MB would probably reach that limit. By the same calculation, 1 GiB is sufficient for about 18 MB.</p>
-<p>The .NET CLI also limits the number of instructions, to 5,000,000,000. The LCR example reaches that limit with <code>morphir-avro</code> and with <code>morphir-openapi</code>, so the .NET CLI
-<code>0.5.0-alpha.7</code> cannot generate code for it. The limit of this program is a time, and the two extensions finish.</p>
+<p>The .NET CLI also limits the number of instructions, to 5,000,000,000. The LCR example reaches that limit, so the .NET CLI <code>0.5.0-alpha.7</code> cannot generate
+code for it. We measured the necessary instructions with Extism 1.42.0:</p>
+<table>
+<thead><tr><th>Extension</th><th><code>generate</code> (MEP 0.1)</th><th><code>generateModel</code> (used by the .NET CLI)</th></tr></thead>
+<tbody>
+<tr><td><code>morphir-avro</code> 0.4.0</td><td>3.4 billion</td><td>6.5 billion, in 0.44 s</td></tr>
+<tr><td><code>morphir-openapi</code> 0.5.0</td><td>3.1 billion</td><td>6.2 billion, in 0.41 s</td></tr>
+</tbody>
+</table>
+<p>So this program limits only the time, and not the number of instructions.</p>
 <p>The cache would make the start faster, 8 to 20 ms in place of 77 to 186 ms. But the SDK accepts only the path of a settings file of Wasmtime, so the program would have to write such a file. We propose a setting for the
 directory in the SDK. When it is there, a later change can use a directory in the Morphir home.</p>
 
@@ -239,7 +247,7 @@ error: slow 1.0.0 did not answer `morphir.backend.generate` in 60 seconds; --tim
 <tbody>
 <tr><td>The program grows from 2.6 MB to about 13 MB</td><td>It stays one file without other files. 5 MB compressed</td></tr>
 <tr><td>A defect in Wasmtime or in the C file of the SDK lets an extension leave its memory</td><td>The README says to use only extensions of authors that the user trusts. Nobody has audited the SDK</td></tr>
-<tr><td>CI needs more time: a download of 12 to 14 MB and C code</td><td>No new job. We measure the job in the pull request. The limit for the added time is one minute; above it, the archive goes in the cache of CI</td></tr>
+<tr><td>CI needs more time: a download of 12 to 14 MB and C code</td><td>No new job. We measure the job in the pull request. The limit for the added time is one minute; above it, the archive goes in the cache of CI. Result: 134 s, and the last three runs on <code>main</code> took 99 to 144 s, so no cache is necessary</td></tr>
 <tr><td>The CLI does not build on Linux ARM64 any more</td><td>Accepted for the first release. The roadmap of the SDK has it in 0.9. The library and the extension still build there</td></tr>
 <tr><td>A new extension accepts only MEP 0.2</td><td>The message names both versions. See <a href="#ext-3">EXT-3</a></td></tr>
 <tr><td>Generated code of an extension can itself be harmful</td><td>No host can find this. The log and the result have the SHA-256 of the module</td></tr>

@@ -24,7 +24,7 @@ Bead `morphir-t2x9` (label `repo:morphir-extensions`). The three groups can be o
 
 ## 3. Integration
 
-- [ ] 3.1 Extend `blood:cli`: generate one sample with the module `morphir-blood` of the same source and compare it with the output of the program; verify that the CI job
+- [x] 3.1 Extend `blood:cli`: generate one sample with the module `morphir-blood` of the same source and compare it with the output of the program; verify that the CI job
   takes at most one minute more than before.
 - [x] 3.2 Extend `blood:lcr`, which runs outside pull requests: generate the example with the module `morphir-blood`, and with the released `morphir-avro` 0.4.0 and `morphir-openapi` 0.5.0 at a fixed SHA-256;
   verify 101 equal files, 103 Avro files and the diagnostic `JSC004`.
