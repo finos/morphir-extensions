@@ -7,12 +7,20 @@
 build_cli
 "$cli" --version
 "$cli" --help >/dev/null
+# The lock of an installation must not go to the home of the user.
+export MORPHIR_HOME="$cli_out/home"
 work="$(mktemp -d "$cli_out/samples.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 for model in samples/*/model.json; do
     to="$work/$(basename "$(dirname "$model")")"
     mkdir "$to"
     round_trip "$model" "$to"
+    # The committed output is also the output of the extension, so the two programs agree. It has no
+    # `morphir_sdk`, which is the same for all samples.
+    "$cli" generate "$model" --out-dir "$to/out" --output "$to/code"
+    diff -r -x morphir_sdk "$(dirname "$model")/output" "$to/out/generate/blood.dest"
+    diff -r "$to/out/generate/blood.dest" "$to/code"
+    installs_nothing "$to/model.morphir-dist" --out-dir "$to/out" --output "$to/code"
 done
 for model in samples/schema/model.json morphir_ir/fixtures/v3/example-project.json; do
     "$cli" migrate "$model" --output "$work/v4.json"
@@ -26,6 +34,11 @@ expect_exit 1 migrate samples/values/model.json --target-version v3
 expect_exit 2 validate "$work/none.json"
 expect_exit 2 validate --unknown
 expect_exit 2 migrate samples/schema/model.json --output "$work"
+echo '{"formatVersion":"3.1.0","distribution":["Specs",[["p"]],[],{"modules":[]}]}' >"$work/specs.json"
+expect_exit 1 generate "$work/specs.json" --out-dir "$work/out"
+mkdir "$work/mine"
+echo mine >"$work/mine/workspace.blood"
+expect_exit 2 generate samples/schema/model.json --out-dir "$work/out" --output "$work/mine"
 if [ "$("$cli" validate "$work/wrong.json" --json 2>/dev/null | wc -l | tr -d ' ')" != 1 ]; then
     echo "The JSON result is not one line." >&2
     exit 1

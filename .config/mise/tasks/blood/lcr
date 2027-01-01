@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Generate Blood code from the Liquidity Coverage Ratio example of finos/morphir, check it, and migrate the example with the Blood CLI"
+#MISE description="Generate Blood code from the Liquidity Coverage Ratio example of finos/morphir, check it, and compare and migrate the example with the Blood CLI"
 # This task needs the network, and it is not a part of the pull request checks. Run it by hand after
 # a change of the generator or of the CLI. The release workflow runs it on the module of the release.
 . "$(dirname "$0")/_env.sh"
@@ -26,3 +26,9 @@ mkdir "$cli_out/lcr"
 # 20 inputs of the example have two different types. Each gives a long warning.
 round_trip "$model" "$cli_out/lcr" 2>"$cli_out/lcr/warnings.txt" || { cat "$cli_out/lcr/warnings.txt" >&2; exit 1; }
 grep -v input_attributes_dropped "$cli_out/lcr/warnings.txt"
+# The command line program and the extension must give the same files.
+MORPHIR_HOME="$cli_out/home"
+export MORPHIR_HOME
+"$cli" generate "$model" --out-dir "$cli_out/lcr/out" --output "$cli_out/lcr/code"
+diff -r -x package.lock -x .blood "$out/lcr/lcr" "$cli_out/lcr/out/generate/blood.dest"
+installs_nothing "$model" --out-dir "$cli_out/lcr/out" --output "$cli_out/lcr/code"

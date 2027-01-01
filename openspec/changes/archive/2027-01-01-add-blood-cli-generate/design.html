@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>add-blood-cli-generate: design</title>
+<meta name="color-scheme" content="light dark">
+<style>
+:root { color-scheme: light dark; --bg: #fafafa; --fg: #18212f; --muted: #526071;
+  --line: #cbd5e1; --panel: #eef2f6; --link: #075caa; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #111827; --fg: #e5e7eb; --muted: #b0bdce;
+    --line: #475569; --panel: #1e293b; --link: #8cc8ff; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg);
+  font: 1rem/1.6 system-ui, sans-serif; }
+main { max-width: 70rem; margin: auto; padding: clamp(1rem, 4vw, 3rem); }
+h1, h2, h3 { line-height: 1.25; overflow-wrap: anywhere; }
+h2 { margin-top: 2rem; border-bottom: 1px solid var(--line); padding-bottom: .4rem; }
+a { color: var(--link); }
+a:focus-visible { outline: 3px solid var(--link); outline-offset: 3px; }
+.meta { color: var(--muted); }
+.toc, pre, details { background: var(--panel); border: 1px solid var(--line);
+  border-radius: .4rem; padding: 1rem; }
+code { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+pre { overflow-x: auto; } pre code { overflow-wrap: normal; }
+table { border-collapse: collapse; width: 100%; }
+th, td { border: 1px solid var(--line); padding: .6rem; text-align: left;
+  overflow-wrap: anywhere; }
+svg { max-width: 100%; height: auto; }
+@media print { main { max-width: none; padding: 0; } pre, tr { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<main>
+<h1>add-blood-cli-generate: design</h1>
+<p class="meta">OpenSpec change | 2027-01-01 | GEN-1 to GEN-8 approved by Damian</p>
+
+<nav class="toc" aria-label="Contents">
+<ul>
+<li><a href="#context">Context</a></li>
+<li><a href="#goals">Goals and non-goals</a></li>
+<li><a href="#decisions">Decisions</a></li>
+<li><a href="#risks">Risks and trade-offs</a></li>
+<li><a href="#migration">Migration plan</a></li>
+</ul>
+</nav>
+
+<h2 id="context">Context</h2>
+<p>See <a href="proposal.md">proposal.md</a> for the reason. This page follows one developer, who writes a Blood program <code>app</code> that uses the
+prices of a Morphir model:</p>
+<pre><code class="language-console">$ morphir-blood generate pricing.json
+Generated Blood code: pricing.json (4.0.0) to .morphir/out/generate/blood.dest (23 files)
+
+$ cat workspace.blood                       # the file of the developer
+Workspace {
+    members: ["app", ".morphir/out/generate/blood.dest/*"]
+    toolchain: "0.0.28"
+}
+$ blood pkg lock &amp;&amp; blood run app.main</code></pre>
+<p>Another developer wants the code at a visible place, and in Git:</p>
+<pre><code class="language-console">$ morphir-blood generate pricing.json --output generated
+Generated Blood code: pricing.json (4.0.0) to .morphir/out/generate/blood.dest (23 files)
+Installed in generated: 1 written, 22 unchanged, 0 removed</code></pre>
+<p>finos/morphir defines where a task writes, in <code>docs/design/out-directory.md</code> (status: implemented). Each task has a directory
+<code>&lt;task&gt;.dest</code>, a record <code>&lt;task&gt;.json</code> and a lock <code>&lt;task&gt;.lock</code> in <code>.morphir/out</code>, and <code>-o</code> copies the result to
+another place. The other CLIs follow it in part:</p>
+<table>
+<thead><tr><th>CLI</th><th>Output of <code>generate</code></th><th>List of its files</th></tr></thead>
+<tbody>
+<tr><td>Rust (source removed in November 2026)</td><td><code>generate/&lt;target&gt;.dest</code>, and a copy with <code>-o</code></td><td>In the record</td></tr>
+<tr><td>.NET, with an extension and a compiled document tree</td><td>The same</td><td>In the record</td></tr>
+<tr><td>.NET, other runs</td><td>Only <code>--output</code></td><td><code>.morphir-generated.json</code> in the output</td></tr>
+<tr><td>MoonBit</td><td>A directory <code>compile.dest</code> in <code>--output</code></td><td>None. It replaces its directory</td></tr>
+<tr><td>Python</td><td>Only <code>--output-dir</code>, which must be new or empty</td><td>None</td></tr>
+</tbody>
+</table>
+<p>We ran the third row with .NET 0.5.0-alpha.7. The others are from the documentation or the source.</p>
+<p>A prototype with Blood 0.0.28 called the generator from the CLI. It is not a part of this change. It showed:</p>
+<ul>
+<li>The output is equal to the output of the extension for three samples and for LCR, and equal for versions 1, 2, 3 and a tree of the same model.</li>
+<li>LCR (3.5 MB, 101 files) takes 0.06 s and 78 MB. The program grows from 2.0 MB to 2.5 MB.</li>
+<li>A workspace of the developer can have <code>generated/*</code> or <code>.morphir/out/generate/blood.dest/*</code> as members, although that directory has its own
+<code>workspace.blood</code>. Both forms pass <code>blood check</code>, and the program of the developer calls the generated code.</li>
+<li>The lock file stays correct after a change of the generated code. A test of the developer in a generated package runs.</li>
+</ul>
+
+<h2 id="goals">Goals and non-goals</h2>
+<p><strong>Goals:</strong> one program from the model to Blood code; the same bytes as the extension; the directories and records of the Morphir ecosystem; a second run is safe, also after a failure;
+the type of the command shows what it can change.</p>
+<p><strong>Non-goals:</strong> other languages and extensions as backends, which depend on the Wasmtime test; options of the generator, because it has none; a selection of modules;
+<code>--dry-run</code>; a call of <code>blood pkg lock</code> by the program; <code>morphir.toml</code>;
+the IR of an earlier <code>compile</code> as input, because this CLI has no <code>compile</code>.</p>
+
+<h2 id="decisions">Decisions</h2>
+<p><strong>Decided by agents and approved by Damian on 2027-01-01:</strong> GEN-1 to GEN-8. Damian asked for the use of <code>.morphir/out</code> (GEN-4).</p>
+
+<h3 id="gen-1">GEN-1. The name and the options of the other CLIs</h3>
+<table>
+<thead><tr><th>Option</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>&lt;INPUT&gt;</code></td><td>A file or the directory of a tree, as for <code>validate</code> and <code>migrate</code></td></tr>
+<tr><td><code>-o</code>, <code>--output</code></td><td>Also install the code in this directory. See <a href="#gen-5">GEN-5</a></td></tr>
+<tr><td><code>--replace</code></td><td>With <code>--output</code>, replace files that are not in the list. See <a href="#gen-5">GEN-5</a></td></tr>
+<tr><td><code>--out-dir</code></td><td>The out directory. See <a href="#gen-4">GEN-4</a></td></tr>
+<tr><td><code>--target</code></td><td><code>blood</code>, which is the default</td></tr>
+<tr><td><code>--input-format</code></td><td>Only <code>json</code> now</td></tr>
+<tr><td><code>--json</code></td><td>See <a href="#gen-7">GEN-7</a></td></tr>
+</tbody>
+</table>
+<p><code>--target</code> has only one value now. We accept it, because scripts for the .NET and MoonBit CLIs give it. It has a default, because this is the CLI of Blood. When
+extensions give more targets, the default can stay.</p>
+<p><code>--replace</code> without <code>--output</code> is refused, because it has no effect there. <code>migrate</code> has the same rule.</p>
+<p>Alternative: <code>gen</code>, as in morphir-elm. All newer CLIs have <code>generate</code>.</p>
+
+<h3 id="gen-2">GEN-2. A direct call of the generator</h3>
+<p>The command calls <code>morphir_blood_gen.from_file</code> with the model that <code>ModelInput</code> read. The function converts each version to version 4. The extension accepts only versions 3
+and 4, because its protocol claims only those.</p>
+<p>The design of <code>add-blood-cli</code> expected a service for backends here. With one backend, such a service has no second user, and we do not know yet
+what an extension needs: a path, a time limit, or access to the disk. The Wasmtime test gives the answer. To add the service later changes one call.</p>
+
+<h3 id="gen-3">GEN-3. A service only for generated code</h3>
+<pre><code class="language-blood">/// The output of the task `generate/blood`. It changes only files that it owns.
+service CodeOutput {
+    /// Writes the output and the record, and then installs the files if `to` has a directory.
+    fn publish(files: Vec&lt;morphir_blood_gen.SourceFile&gt;, to: Option&lt;Install&gt;) -&gt; Published fails { CodeError };
+    /// Records that the run gave no code.
+    fn failed() fails { CodeError };
+    /// Replaces the log of the last run.
+    fn log(text: str) fails { CodeError };
+}
+
+fn generate(options: Generate) -&gt; Outcome needs { ModelInput, CodeOutput }</code></pre>
+<p>The type says that <code>generate</code> reads a model and writes generated code. It cannot replace a model, because it does not have <code>ModelOutput</code>.
+The rule "only files that it owns" has one place, the layer for the disk, and no command can go around it. Only this layer and <code>main</code> know the
+environment and the clock.</p>
+<p>The generator runs before <code>publish</code>. It needs no file, so no lock is necessary while it works.</p>
+
+<h3 id="gen-4">GEN-4. The output is a task in <code>.morphir/out</code></h3>
+<pre><code class="language-console">.morphir/out/generate/
+  blood.dest/workspace.blood          # the code; each run removes the old content first
+  blood.dest/pricing/quotes.blood
+  blood.json                          # the record
+  blood.log                           # the time and the messages of the last run
+  blood.lock                          # two runs take turns</code></pre>
+<pre><code class="language-json">{
+  "schema": 1,
+  "task": "generate/blood",
+  "module": "",
+  "inputs": [],
+  "value": ["pricing/package.blood", "pricing/quotes.blood", "workspace.blood"],
+  "installed": { "/work/shop/generated": ["pricing/package.blood", "pricing/quotes.blood", "workspace.blood"] },
+  "completedAt": "2027-01-01T10:00:00Z"
+}</code></pre>
+<p>This is the schema of finos/morphir, which the .NET CLI writes too. Before a run removes <code>blood.dest</code>, it changes the old record to a tombstone: a record with
+<code>"tombstone": true</code> and an empty <code>value</code>, which keeps <code>installed</code>. A run that fails leaves the tombstone; the first run of a task leaves only its log when it fails. Thus no tool uses the code of an older
+model by mistake, and the next run still knows its installed files.</p>
+<p>Mill writes a log beside the output and the record of a task. The specification follows Mill, but it does not name a log yet, so
+<code>blood.log</code> is an addition. It has the text that the user sees, after one line with the time, the version and the input. Thus also a first run that fails shows that it
+happened. The log is replaced in one step and needs no lock: when two runs end at the same time, it has the text of one of them.</p>
+<p>The out directory is <code>--out-dir</code>, or <code>MORPHIR_OUT_DIR</code>, or <code>.morphir/out</code> in the current directory. The specification also reads
+<code>out_dir</code> and the workspace members from <code>morphir.toml</code>. This CLI reads no configuration yet, and the standard library of Blood has no TOML reader. When there is
+such a file in the current directory or above it, the program gives a warning that names <code>--out-dir</code>. A later change adds the configuration for all commands.</p>
+<p>Alternative: <code>--output</code> as the only output, with the list <code>.morphir-generated.json</code> in it, as in most runs of .NET. Then the output has a file that is not
+code, and the places are different from those of the specification.</p>
+
+<h3 id="gen-5">GEN-5. <code>--output</code> installs, and the record says which files belong to the program</h3>
+<p>The directory of the developer has three kinds of files after some days:</p>
+<pre><code class="language-console">generated/
+  workspace.blood              # generated
+  pricing/quotes.blood         # generated
+  pricing/my_tests.blood       # the developer
+  package.lock  .blood/        # the command blood</code></pre>
+<table>
+<thead><tr><th>File at the place of a generated file</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td>Does not exist</td><td>Written</td></tr>
+<tr><td>Has the same bytes</td><td>Not touched, and in the list afterward</td></tr>
+<tr><td>Different, in the list</td><td>Replaced</td></tr>
+<tr><td>Different, not in the list</td><td>The command stops before the first change and names each such file. With <code>--replace</code>: replaced</td></tr>
+<tr><td>In the list, not generated any more</td><td>Removed, and its directory if that is empty</td></tr>
+</tbody>
+</table>
+<p>The specification refuses each file that is not in the list, also an equal one. We add two rules, because the list is in <code>.morphir/out</code>, which is usually not in Git.
+When a team has the generated code in Git, a new clone has the files and no list:</p>
+<ul>
+<li>An equal file is accepted. It already is the generated text, so this changes nothing for the user.</li>
+<li>After a change of the model, some files are different. <code>--replace</code> permits their replacement. It never removes a file that is not in the list, so the user must
+remove the file of a lost module by hand.</li>
+</ul>
+<p>Both rules accept more than the specification. The form of the record does not change, so other tools can read it.</p>
+<p>A change of the user in an installed file is lost in the next run, as in the other CLIs. Each generated module says "Do not edit", and the result names the file as
+written.</p>
+<p>The directory of <code>--output</code> can be a symbolic link, and the list has the real path. A link below it is refused, and also a path in the list that is absolute or has
+<code>..</code>. When the file system ignores the case of letters, the comparison of paths does too: on macOS, <code>Quotes.blood</code> and <code>quotes.blood</code> are usually one file.</p>
+
+<h3 id="gen-6">GEN-6. The list is never too short</h3>
+<p>While the program holds the lock of the task and the lock of the directory, the order is:</p>
+<ol>
+<li>Check all places in the directory. Nothing has changed there yet.</li>
+<li>Write the record with the old and the new paths in <code>installed</code>, and wait until it is on the disk.</li>
+<li>Write each new or different file to a temporary file beside its place, and rename it.</li>
+<li>Remove the old files, and the directories that are empty then.</li>
+<li>Write the record with only the new paths.</li>
+</ol>
+<p>A directory with files of two owners cannot change in one step. When the command stops in step 3 or 4, the directory has old and new files. The message says so, and the same
+command repairs it, because step 2 put each file that the program wrote into the list.</p>
+<p>The specification removes the new files after an error, and writes the list at the end. When the program is stopped between the two, the list misses files, and the next run refuses them.
+Our order does not have this case.</p>
+<p>The lock of the directory is <code>locks/install/&lt;hash&gt;.lock</code> in the Morphir home (<code>MORPHIR_HOME</code>, or <code>~/.morphir</code>), as in the specification. Two projects that
+install in one directory thus take turns. The name of the lock file follows the .NET CLI: the first 32 digits of the SHA-256 of the path, in small
+letters when the file system ignores the case. Without a home directory, the lock is in <code>install-locks</code> of the out directory, and the program gives the warning
+<code>install_lock_not_shared</code>.</p>
+<p>Result of the comparison with the .NET CLI 0.5.0-alpha.7 on macOS: both CLIs used one out directory and the target <code>blood</code> in turns. Each kept the list of the
+other, replaced a changed file that the other installed, and used the same lock file. The .NET CLI also accepted our tombstone. The .NET CLI writes a record only for a
+document tree and an extension that agrees to MEP 0.2.0-draft.2 or draft.1. Our extension refuses its first offer, so a throwaway program between the two changed the offer.</p>
+<p>The first installation of the Liquidity Coverage Ratio example (101 files) takes 1.0 s on macOS, because each file must be on the disk, and the next one 0.13 s. The output is equal to the output of the
+extension. A run without an installation takes 0.13 s and 78 MB.</p>
+
+<h3 id="gen-7">GEN-7. Results</h3>
+<pre><code class="language-json">{
+  "profile": "morphir/command-result", "contractVersion": "0.1.0",
+  "command": "generate", "state": "succeeded", "exitCode": 0,
+  "result": {
+    "input": "pricing.json", "inputLayout": "single-file", "inputVersion": "4.0.0",
+    "target": "blood",
+    "output": ".morphir/out/generate/blood.dest",
+    "paths": ["pricing/package.blood", "pricing/quotes.blood", "workspace.blood"],
+    "installed": {
+      "directory": "generated",
+      "writtenPaths": ["pricing/quotes.blood"],
+      "unchangedPaths": ["pricing/package.blood", "workspace.blood"],
+      "removedPaths": []
+    }
+  },
+  "diagnostics": []
+}</code></pre>
+<p><code>installed</code> is there only with <code>--output</code>. The names <code>writtenPaths</code> and <code>removedPaths</code> are those of the MoonBit generators with this
+profile. A problem of the generator has the name of a definition and no JSON Pointer, so a diagnostic gets the optional member <code>definition</code>:</p>
+<pre><code class="language-console">$ morphir-blood generate orders.json --output generated
+orders.json: error[unsupported_type]: acme/orders:domain#line has a problem in the field `price`: …
+orders.json: error[unsupported_sdk_function]: acme/orders:domain#total …
+2 problems; no code was generated</code></pre>
+<p>The new error code is <code>cannot_generate</code>, with exit code 1, because the model is the problem. Files of the user, links and wrong lists give <code>cannot_write</code> and
+exit code 2. In these cases the code is complete in <code>blood.dest</code>, and the message says so.</p>
+
+<h3 id="gen-8">GEN-8. The committed samples prove that both programs agree</h3>
+<p><code>blood:extension</code> already compares the WASM module with <code>samples/*/output</code>. <code>blood:cli</code> compares the CLI with the same files, so the two are equal
+without a run of both in one task. A second installation of each sample must report no written file. The output of LCR is compared with the extension in <code>blood:lcr</code>, outside
+pull requests.</p>
+<p><code>blood check</code> of the output stays in <code>blood:extension</code>, because equal bytes need only one check. The step <code>blood:cli</code> takes 12 s in CI with
+<code>generate</code>, and its limit is 30 s.</p>
+
+<h2 id="risks">Risks and trade-offs</h2>
+<table>
+<thead><tr><th>Risk</th><th>Mitigation</th></tr></thead>
+<tbody>
+<tr><td>A user loses a change in an installed file</td><td>The header says "Do not edit", the result names the file, and the README says where own code goes</td></tr>
+<tr><td>A user moves the project or removes <code>.morphir</code>, and the list does not fit the directory any more</td><td>Equal files are accepted, and the message for different files names
+<code>--replace</code></td></tr>
+<tr><td>A project with <code>morphir.toml</code> gets its output at another place than with the other CLIs</td><td>The program gives a warning. <code>--out-dir</code> selects the place</td></tr>
+<tr><td>Two models that are generated from one directory use one task, so the second run replaces <code>blood.dest</code> of the first</td><td>The specification has one task for each
+project and target. <code>--out-dir</code> separates two models</td></tr>
+<tr><td>Our record is different from what other tools expect</td><td>We compare it with the .NET CLI by hand before the merge</td></tr>
+<tr><td>An update of the CLI changes the generated code of a project</td><td>The result shows each written file, and Git shows the difference</td></tr>
+</tbody>
+</table>
+
+<h2 id="migration">Migration plan</h2>
+<p>The change adds a command. <code>migrate</code>, <code>validate</code> and the extension keep their behavior. To go back, use an earlier commit.</p>
+
+</main>
+</body>
+</html>

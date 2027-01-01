@@ -14,8 +14,16 @@ priv fn write_tree_with(root: str, type_text: str) needs { std.sys.Fs } fails { 
 
 const TYPE: str = r#"{"formatVersion":4,"name":"t","def":{"Public":{"doc":"","TypeAliasDefinition":{"typeParams":[],"typeExp":{"Unit":{}}}}}}"#
 
-/// Runs a command line with the files of the caller.
-priv fn on_disk(args: Vec<str>) -> Outcome needs { std.sys.Fs } { provide { DiskInput, DiskOutput } { run(args) } }
+/// Runs a command line with the files of the caller. The command must not be `generate`.
+priv fn on_disk(args: Vec<str>) -> Outcome needs { std.sys.Fs } { provide { DiskInput, DiskOutput, NoCode } { run(args) } }
+
+/// The other commands write no code, so each write is an error.
+priv layer NoCode: CodeOutput {
+    fn out_directory(option: Option<str>) -> OutDirectory { OutDirectory { path: "" } }
+    fn publish(out: str, files: Vec<morphir_blood_gen.SourceFile>, install: Option<Install>) -> Generated fails { PublishError } { fail PublishError { problems: [unwritable(out, "use `in_world`")], state: "" } }
+    fn failed(out: str) -> Vec<Diagnostic> fails { OutputError } { fail unwritable(out, "use `in_world`") }
+    fn log(out: str, text: str) fails { OutputError } { fail unwritable(out, "use `in_world`") }
+}
 
 priv fn words(line: str) -> Vec<str> {
     let out: Vec<str> = []
@@ -236,10 +244,15 @@ test "the commands of the README give the text of the README" {
             }
             out
         }
-        provide { std.sys.MemFs } {
+        let pricing = std.sys.Fs.read_text("samples/pricing/model.json")?
+        provide { std.sys.MemFs, std.sys.Env.Fixed(with_home()?), std.sys.Clock.Fixed, std.sys.Stdio.Null } {
             std.sys.write_text("morphir-ir.json", model)?
             std.sys.write_text("wrong.json", WRONG)?
             std.sys.write_text("located.json", v4_library(LOCATED))?
+            std.sys.write_text("pricing.json", pricing)?
+            std.sys.Fs.make_dir_all("mine")?
+            std.sys.write_text("mine/workspace.blood", "mine")?
+            std.sys.write_text("wrong-types.json", modules([("a", ""), good("b"), ("c", "")]))?
             copy(files, "orders.morphir-dist")?
             write_tree_with("shared.morphir-dist", TYPE)?
             std.sys.write_text("shared.morphir-dist/README.md", "mine")?
@@ -250,10 +263,10 @@ test "the commands of the README give the text of the README" {
                 if count == 1 { continue }
                 let block: str = part[0..(part.find("```") ?? part.len())]
                 let end = block.find("\n") ?? 0
-                let found = on_disk(words(block[0..end]))
+                let found = in_world(words(block[0..end]))
                 std.r#test.assert_eq("README: ${block[0..end]}", "${found.err}${found.out}", "${block[end + 1..block.len()]}")
             }
-            assert count == 9
+            assert count == 14
         }
     }
 }

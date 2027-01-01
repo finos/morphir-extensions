@@ -1,12 +1,13 @@
 /// `morphir_cli`: the Morphir Blood CLI, the command `morphir-blood`. Only `main` and the layers use
-/// the file system.
+/// the file system, the environment and the clock.
 Package {
     name: "morphir_cli"
     src: "."
     entry: "morphir_cli.main"
-    caps: [.Fs, .Stdio, .Env]
+    caps: [.Fs, .Stdio, .Env, .Clock]
     deps: [
         Dep { name: "morphir_ir" }
         Dep { name: "morphir_ir_fs" }
+        Dep { name: "morphir_blood_gen" }
     ]
 }

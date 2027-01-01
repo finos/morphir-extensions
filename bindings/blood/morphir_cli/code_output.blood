@@ -1,0 +1,221 @@
+/// How a command writes generated code.
+namespace morphir_cli
+
+/// The place for the output of all tasks.
+pub struct OutDirectory {
+    pub path: str
+    /// A configuration file that could select another place. This version does not read it.
+    pub unread: Option<str> = .None
+}
+
+/// The code of a run that succeeded.
+pub struct Generated {
+    /// The directory with the code.
+    pub output: str
+    /// The files in this directory, in the order of their names.
+    pub paths: Vec<str>
+    pub installation: Option<Installation>
+    pub warnings: Vec<Diagnostic>
+}
+
+/// Why the code is not at all places that the user wants.
+pub struct PublishError {
+    /// At least one.
+    pub problems: Vec<OutputError>
+    /// What the places have now. It is empty when the message of the problem is sufficient.
+    pub state: str
+}
+
+/// The output of the task `generate/blood`. It changes only files that the task owns, so a command with
+/// this service cannot change a model.
+pub service CodeOutput {
+    /// Finds the place. `option` is the directory that the user gave.
+    fn out_directory(option: Option<str>) -> OutDirectory;
+    /// Replaces the code of the last run, and then installs it.
+    fn publish(out: str, files: Vec<morphir_blood_gen.SourceFile>, install: Option<Install>) -> Generated fails { PublishError };
+    /// Removes the code of the last run, because the model changed and gives no code.
+    fn failed(out: str) -> Vec<Diagnostic> fails { OutputError };
+    /// Replaces the log of the last run. It gets a first line with the time and the version of the program.
+    fn log(out: str, text: str) fails { OutputError };
+}
+
+/// Code on the disk. The standard error output tells the user that the program waits for another run.
+pub layer DiskCode: CodeOutput needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio } {
+    fn out_directory(option: Option<str>) -> OutDirectory {
+        if option is .Some(path) { return OutDirectory { path: "$path" } }
+        if std.sys.Env.var_non_empty("MORPHIR_OUT_DIR") is .Some(path) { return OutDirectory { path } }
+        OutDirectory { path: ".morphir/out", unread: configuration(std.sys.home_dir()) }
+    }
+    fn publish(out: str, files: Vec<morphir_blood_gen.SourceFile>, install: Option<Install>) -> Generated fails { PublishError } {
+        let task = Task.new(out)
+        try {
+            if install is .Some(i) { task.check_install(i.directory)? }
+            std.sys.Fs.make_dir_all(task.parent) catch { e => { fail unwritable(task.parent, e.kind.message()) } }
+            locked<Generated, PublishError>(task.lock) { => publish(task, files, install)? }?
+        } catch {
+            OutputError { path, message } => { fail PublishError { problems: [unwritable(path, message)], state: "" } }
+            PublishError { problems, state } => { fail PublishError { problems, state: "$state; the generated code is in ${task.output}" } }
+        }
+    }
+    fn failed(out: str) -> Vec<Diagnostic> fails { OutputError } {
+        let task = Task.new(out)
+        // A first run that fails leaves no files.
+        if !is_there(task.record) && !is_there(task.output) { return [] }
+        locked<Vec<Diagnostic>, OutputError>(task.lock) { => start(task)?.warnings }?
+    }
+    // This needs no lock: the new file gets its name in one step.
+    fn log(out: str, text: str) fails { OutputError } { replace_file(Task.new(out).log, "${now()} morphir-blood $VERSION $text", 0o666)? }
+}
+
+/// The paths of the task in an out directory.
+priv struct Task {
+    out: str
+    parent: str
+    output: str
+    record: str
+    lock: str
+    log: str
+}
+
+priv fn Task.new(out: str) -> Task {
+    let base = std.path.join(out, TASK)
+    let parent: str = if std.path.parent_view_in(std.path.host_flavor(), base) is .Some(p) { "$p" } else { "." }
+    Task { out: out.clone(), parent, output: "$base.dest", record: "$base.json", lock: "$base.lock", log: "$base.log" }
+}
+
+/// What the last run left for the next one.
+priv struct Start {
+    installed: Vec<Installed>
+    warnings: Vec<Diagnostic>
+}
+
+/// The next run removes everything in the output, so an installation cannot be there.
+priv fn Task.check_install(t: Task, directory: str) needs { std.sys.Fs } fails { OutputError } {
+    let output = std.sys.Fs.resolve(t.output) catch {
+        // The out directory does not exist yet.
+        std.sys.IoError { kind: .NotFound, .. } => { return }
+        std.sys.IoError { kind, .. } => { fail unwritable(t.output, kind.message()) }
+    }
+    let target = std.sys.Fs.resolve(directory) catch { e => { fail unwritable(directory, e.kind.message()) } }
+    if "${target.lower()}/".starts_with("${output.lower()}/") { fail unwritable(directory, "each run removes the files in ${t.output}; use another directory") }
+}
+
+priv fn publish(task: Task, files: Vec<morphir_blood_gen.SourceFile>, install: Option<Install>) -> Generated needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio } fails { OutputError, PublishError } {
+    let (record, warnings) = write_code(task, files)?
+    let installation: Option<Installation> = .None
+    if install is .Some(i) {
+        let place = Place.new(i.directory, record.installed)?
+        let (locks, is_shared) = lock_directory(task)
+        if !is_shared {
+            warnings.push(Diagnostic {
+                severity: .Warning, code: "install_lock_not_shared", file: i.directory.clone(), path: ""
+                message: "there is no Morphir home for the lock of this directory, so do not install from another project at the same time; MORPHIR_HOME selects the home"
+            })
+        }
+        std.sys.Fs.make_dir_all(locks) catch { e => { fail unwritable(locks, e.kind.message()) } }
+        installation = .Some(locked<Installation, PublishError>(place.lock(locks)) { => place.install(task, record, files, i.replace)? }?)
+    }
+    Generated { output: task.output.clone(), paths: record.value.clone(), installation, warnings }
+}
+
+/// The directory for the locks of installations, and if all projects use it.
+priv fn lock_directory(task: Task) -> (str, bool) needs { std.sys.Env } {
+    if std.sys.Env.var_non_empty("MORPHIR_HOME") is .Some(home) { return (std.path.join(home, "locks/install"), true) }
+    if std.sys.home_dir() is .Some(home) { return (std.path.join(home, ".morphir/locks/install"), true) }
+    (std.path.join(task.out, "install-locks"), false)
+}
+
+/// Replaces the code and the record of the last run.
+priv fn write_code(task: Task, files: Vec<morphir_blood_gen.SourceFile>) -> (Record, Vec<Diagnostic>) needs { std.sys.Fs, std.sys.Clock } fails { OutputError } {
+    let old = start(task)?
+    let tree: Vec<morphir_ir.TreeFile> = files.map { f => morphir_ir.TreeFile { path: f.path.clone(), text: f.text.clone() } }
+    let value = sorted(files.map { f => f.path.clone() })
+    morphir_ir_fs.write_directory(task.output, tree) catch { e => { fail unwritable(e.path, e.message) } }
+    let record = Record { value, installed: old.installed, completed_at: .Some(now()), is_tombstone: false }
+    write_record(task, record)?
+    (record, old.warnings)
+}
+
+/// Changes the record to a tombstone and removes the code of the last run. The record comes first, so after
+/// an error no complete record names a file that is not there.
+priv fn start(task: Task) -> Start needs { std.sys.Fs } fails { OutputError } {
+    let found = Start { installed: [], warnings: [] }
+    if is_there(task.record) {
+        let bytes = std.sys.Fs.read(task.record) catch { e => { fail unwritable(task.record, e.kind.message()) } }
+        if read_record(bytes) is .Some(old) {
+            write_record(task, old.tombstone())?
+            found.installed = old.installed
+        } else {
+            std.sys.Fs.remove(task.record) catch { e => { fail unwritable(task.record, e.kind.message()) } }
+            found.warnings.push(Diagnostic {
+                severity: .Warning, code: "record_not_read", file: task.record.clone(), path: ""
+                message: "this was not a record of the task $TASK, so it is removed; the program does not know the files of earlier runs"
+            })
+        }
+    }
+    if is_there(task.output) {
+        // A link can lead to files that do not belong to the task.
+        if !is_directory(task.output) { fail unwritable(task.output, "this is not a directory") }
+        std.sys.Fs.remove_tree(task.output) catch { e => { fail unwritable(task.output, e.kind.message()) } }
+    }
+    found
+}
+
+priv fn write_record(task: Task, record: Record) needs { std.sys.Fs } fails { OutputError } { replace_file(task.record, record.text(), 0o666)? }
+
+/// The time in the form of a record, without a part of a second.
+priv fn now() -> str needs { std.sys.Clock } {
+    let second: i64 = 1000000000
+    let time = std.sys.Clock.wall()
+    std.time.format_rfc3339(std.time.Timestamp { ns: time.ns / second * second })
+}
+
+/// True also for a symbolic link that leads to nothing.
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.lstat(path)?; true } catch { std.sys.IoError { kind, .. } => kind != std.sys.IoKind.NotFound }
+}
+
+/// Does the work while no other run of the task can change its files. The lock file stays.
+priv fn locked<R, E>(path: str, work: || -> R fails E) -> R needs { std.sys.Fs, std.sys.Stdio } fails { OutputError, E } {
+    let is_busy = std.sys.Fs.with_lock(path, .ExclusiveNonBlocking) { => false } catch { e => {
+        if e.kind != std.sys.IoKind.WouldBlock { fail unwritable(path, e.kind.message()) }
+        true
+    } }
+    if is_busy { std.sys.Stdio.eprintln("Another run writes to the same place. Waiting for $path.") }
+    std.sys.Fs.with_lock(path, .Exclusive, work) catch {
+        std.sys.IoError { kind, .. } => { fail unwritable(path, kind.message()) }
+        _ => ?
+    }
+}
+
+/// The configuration file of the project: in the current directory, or in the nearest directory above it.
+priv fn configuration(home: Option<str>) -> Option<str> needs { std.sys.Fs } {
+    let current = std.sys.Fs.resolve(".") catch { std.sys.IoError { .. } => { return .None } }
+    configuration_from(current, home)
+}
+
+priv fn configuration_from(current: str, home: Option<str>) -> Option<str> needs { std.sys.Fs } {
+    let dir = current.clone()
+    while true {
+        if configuration_in(dir, home) is .Some(name) { return .Some(if dir == current { name } else { std.path.join(dir, name) }) }
+        let parent: str = if std.path.parent_view_in(std.path.host_flavor(), dir) is .Some(p) { "$p" } else { "" }
+        if parent.is_empty() || parent == dir { break }
+        dir = parent
+    }
+    .None
+}
+
+/// The three places that Morphir knows, each for TOML and YAML. In the home directory, `.morphir` has the
+/// settings of the user, which cannot select an out directory.
+priv fn configuration_in(dir: str, home: Option<str>) -> Option<str> needs { std.sys.Fs } {
+    let is_home = if home is .Some(h) { h == dir } else { false }
+    for name in ["morphir", ".morphir/morphir", ".config/morphir/config"] {
+        if is_home && name.starts_with(".morphir") { continue }
+        for extension in ["toml", "yaml"] {
+            let file: str = "$name.$extension"
+            let found = std.sys.Fs.exists(std.path.join(dir, file)) catch { std.sys.IoError { .. } => false }
+            if found { return .Some(file) }
+        }
+    }
+    .None
+}

@@ -1,0 +1,236 @@
+/// Installs generated code in a directory that also has files of the user.
+///
+/// The record of the task has the list of the files that the program installed. Only this list permits
+/// the program to replace or remove a file. The list is written before the files change, so it is never too
+/// short, also when the program stops in the middle.
+namespace morphir_cli
+
+/// Where the user wants the code.
+pub struct Install {
+    pub directory: str
+    /// Permits to replace a different file that is not in the list.
+    pub replace: bool
+}
+
+/// What an installation did. All paths are in the directory, in the order of their names.
+@derive(Eq, Show)
+pub struct Installation {
+    /// The directory as the user gave it.
+    pub directory: str
+    pub written: Vec<str>
+    /// Files that had the correct content already.
+    pub unchanged: Vec<str>
+    pub removed: Vec<str>
+}
+
+/// The directory of an installation.
+struct Place {
+    /// The name for messages, as the user gave it.
+    shown: str
+    /// The full path without symbolic links. It is the name in the record.
+    real: str
+}
+
+/// The changes that an installation needs.
+priv struct Plan {
+    write: Vec<Change>
+    unchanged: Vec<str>
+    remove: Vec<str>
+}
+
+priv struct Change {
+    path: str
+    text: str
+    mode: u32
+}
+
+/// Finds the directory. A record can have the same directory with other letters, when the file system
+/// ignores their case; then this name stays.
+fn Place.new(directory: str, installed: Vec<Installed>) -> Place needs { std.sys.Fs } fails { OutputError } {
+    let real = std.sys.Fs.resolve(directory) catch { e => { fail unwritable(directory, e.kind.message()) } }
+    for i in installed { if i.directory == real { return Place { shown: directory.clone(), real } } }
+    for i in installed { if is_same_entry(i.directory, real) { return Place { shown: directory.clone(), real: i.directory.clone() } } }
+    Place { shown: directory.clone(), real }
+}
+
+/// Two names for one file or directory: they differ only in the case of letters. A hard link has another
+/// name, so it is a different file here.
+priv fn is_same_entry(a: str, b: str) -> bool needs { std.sys.Fs } {
+    if a.lower() != b.lower() { return false }
+    try {
+        let id = std.sys.Fs.lstat(a)?.file_id()
+        id is .Some(_) && id == std.sys.Fs.lstat(b)?.file_id()
+    } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn Place.error(p: Place, path: str, message: str) -> OutputError { unwritable(std.path.join(p.shown, path), message) }
+
+/// What is at a path of the directory.
+priv enum Found {
+    Missing
+    File { stat: std.sys.Stat }
+    /// Something else, which is not a file of the program.
+    Other { error: OutputError }
+    /// The program must not go there, or does not know what is there.
+    Blocked { error: OutputError }
+}
+
+/// Looks at each part of the path, because a link in the middle leads out of the directory.
+priv fn Place.find(p: Place, path: str) -> Found needs { std.sys.Fs } {
+    for i in 1..path.len() + 1 {
+        let is_last = i == path.len()
+        if !is_last && path.byte(i) != '/' { continue }
+        let part: str = path[0..i].clone()
+        let stat = std.sys.Fs.lstat(std.path.join(p.real, part)) catch { e => {
+            return if e.kind == std.sys.IoKind.NotFound { .Missing } else { .Blocked { error: p.error(part, e.kind.message()) } }
+        } }
+        match stat.kind {
+            .Symlink => { return .Blocked { error: p.error(part, "this is a symbolic link, which can lead out of the directory") } }
+            .Dir => { if is_last { return .Other { error: p.error(part, "this is a directory, and the code has a file with this name") } } }
+            .File => { return if is_last { .File { stat } } else { .Other { error: p.error(part, "this is a file, and the code has a directory with this name") } } }
+            .Other => { return .Other { error: p.error(part, "this is not a file") } }
+        }
+    }
+    .Missing
+}
+
+/// A path that stays in the directory on each system.
+priv fn is_inside(path: str) -> bool {
+    if path.contains("\\") || path.contains(":") || path.contains("\0") { return false }
+    for s in path.split("/") { if s.is_empty() || s == "." || s == ".." { return false } }
+    true
+}
+
+/// Finds all changes and all problems. It changes nothing.
+priv fn Place.plan(p: Place, files: Vec<morphir_blood_gen.SourceFile>, listed: Vec<str>, replace: bool) -> Plan needs { std.sys.Fs } fails { PublishError } {
+    let out = Plan { write: [], unchanged: [], remove: [] }
+    let problems: Vec<OutputError> = []
+    for path in listed {
+        if !is_inside(path) { problems.push(p.error(path, "the record of the last run has this path, which is not in the directory")) }
+    }
+    if !problems.is_empty() { fail p.refused(problems) }
+    // The name in the list for each path in small letters.
+    let names: Map<str, str> = Map.new()
+    for path in listed { names.insert(path.lower(), path.clone()) }
+    let generated: Map<str, str> = Map.new()
+    for f in files {
+        generated.insert(f.path.lower(), f.path.clone())
+        match p.find(f.path) {
+            .Missing => out.write.push(Change { path: f.path.clone(), text: f.text.clone(), mode: 0o666 }),
+            .File { stat } => {
+                let real = std.path.join(p.real, f.path)
+                let old = std.sys.Fs.read(real) catch { e => { problems.push(p.error(f.path, e.kind.message())); continue } }
+                let new: [u8] = f.text
+                if old[..] == new { out.unchanged.push(f.path.clone()); continue }
+                let name = names.get(f.path.lower()) ?? ""
+                let is_listed = name == f.path || is_same_entry(std.path.join(p.real, name), real)
+                if !is_listed && !replace {
+                    problems.push(p.error(f.path, "this file is different from the generated file, and the program did not install it; use --replace to replace it"))
+                    continue
+                }
+                out.write.push(Change { path: f.path.clone(), text: f.text.clone(), mode: stat.mode.to_u32() & 0o777 })
+            }
+            .Other { error } | .Blocked { error } => problems.push(error.clone()),
+        }
+    }
+    for path in listed {
+        let name = generated.get(path.lower()) ?? ""
+        if name == path || is_same_entry(std.path.join(p.real, name), std.path.join(p.real, path)) { continue }
+        match p.find(path) {
+            .File { .. } => out.remove.push(path.clone()),
+            .Blocked { error } => problems.push(error.clone()),
+            // The user removed the file, or has something else there.
+            .Missing | .Other { .. } => {}
+        }
+    }
+    if !problems.is_empty() { fail p.refused(problems) }
+    out
+}
+
+/// One link can be in the way of many files, so equal problems become one.
+priv fn Place.refused(p: Place, problems: Vec<OutputError>) -> PublishError {
+    let out: Vec<OutputError> = []
+    let seen: Set<str> = Set.new()
+    for e in problems { if seen.insert(e.path.clone()) { out.push(e.clone()) } }
+    PublishError { problems: out, state: "nothing changed in ${p.shown}" }
+}
+
+/// Writes and removes the files of the plan. The record must have all old and new paths already.
+priv fn Place.change(p: Place, plan: Plan) needs { std.sys.Fs } fails { PublishError } {
+    try {
+        for c in plan.write { replace_file(std.path.join(p.real, c.path), c.text, c.mode)? }
+        for path in plan.remove { p.remove(path)? }
+    } catch { e => {
+        fail PublishError { problems: [unwritable(e.path.replace(p.real, p.shown), e.message)], state: "${p.shown} can have old and new files now; run the same command again" }
+    } }
+}
+
+/// Removes a file, and the directories above it that are empty then.
+priv fn Place.remove(p: Place, path: str) needs { std.sys.Fs } fails { OutputError } {
+    let real = std.path.join(p.real, path)
+    std.sys.Fs.remove(real) catch { e => { if e.kind != std.sys.IoKind.NotFound { fail unwritable(real, e.kind.message()) } } }
+    let end = path.len()
+    while end > 0 {
+        end -= 1
+        if path.byte(end) != '/' { continue }
+        let dir = std.path.join(p.real, path[0..end].clone())
+        let left = std.sys.Fs.list_lossless(dir) catch { e => { fail unwritable(dir, e.kind.message()) } }
+        if !left.entries.is_empty() || !left.invalid.is_empty() { return }
+        std.sys.Fs.remove(dir) catch { e => { fail unwritable(dir, e.kind.message()) } }
+    }
+}
+
+/// Installs the files. `save` writes the list of installed files to the record.
+fn Place.install(p: Place, task: Task, record: Record, files: Vec<morphir_blood_gen.SourceFile>, replace: bool) -> Installation needs { std.sys.Fs } fails { PublishError } {
+    let listed = record.installed_in(p.real)
+    let plan = p.plan(files, listed, replace)?
+    let paths = sorted(files.map { f => f.path.clone() })
+    let is_changed = !plan.write.is_empty() || !plan.remove.is_empty()
+    if is_changed {
+        let all = paths.clone()
+        for path in listed { if !paths.contains(path) { all.push(path.clone()) } }
+        save(task, record.with_installed(p.real, sorted(all)), "nothing changed in ${p.shown}")?
+        p.change(plan)?
+    }
+    if is_changed || sorted(listed) != paths {
+        save(task, record.with_installed(p.real, paths), "the files in ${p.shown} are complete, but the record is not; run the same command again")?
+    }
+    Installation {
+        directory: p.shown.clone()
+        written: sorted(plan.write.map { c => c.path.clone() })
+        unchanged: sorted(plan.unchanged)
+        removed: sorted(plan.remove)
+    }
+}
+
+priv fn save(task: Task, record: Record, state: str) needs { std.sys.Fs } fails { PublishError } {
+    write_record(task, record) catch { e => { fail PublishError { problems: [e.clone()], state: state.clone() } } }
+}
+
+priv fn sorted(paths: Vec<str>) -> Vec<str> {
+    let out = paths.clone()
+    out.sort()
+    out
+}
+
+/// The lock file for a directory. All projects of a user share it. The name is the one of the .NET CLI, which
+/// uses small letters when the file system ignores their case.
+fn Place.lock(p: Place, locks: str) -> str needs { std.sys.Fs } {
+    let key: str = if ignores_case(p.real) { p.real.lower() } else { p.real.clone() }
+    let hex: Vec<u8> = []
+    let digest = std.crypto.sha256(key)
+    for i in 0..16 { hex.push_hex(digest[i].to_u64(), 2, .Lower) }
+    std.path.join(locks, "${std.text.from_utf8(hex) ?? ""}.lock")
+}
+
+/// Looks for the nearest existing directory with other letters.
+priv fn ignores_case(path: str) -> bool needs { std.sys.Fs } {
+    let dir = path.clone()
+    while !is_there(dir) {
+        let parent: str = if std.path.parent_view_in(std.path.host_flavor(), dir) is .Some(p) { "$p" } else { "" }
+        if parent.is_empty() || parent == dir { return false }
+        dir = parent
+    }
+    let other = if dir.upper() == dir { dir.lower() } else { dir.upper() }
+    other != dir && is_same_entry(dir, other)
+}
