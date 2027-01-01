@@ -1,0 +1,74 @@
+namespace morphir_extension_host
+
+priv const APPLICATION: str = r#"{"formatVersion":4,"distribution":{"Application":{"packageName":"p","dependencies":{},"def":{"modules":{}},"entryPoints":{}}}}"#
+priv const SPECS: str = r#"{"formatVersion":"3.1.0","distribution":["Specs",[["p"]],[],{"modules":[]}]}"#
+
+/// An empty Library in a version.
+priv fn library(version: morphir_ir.FormatVersion) -> morphir_ir.File fails { morphir_ir.Refusal } {
+    morphir_ir.convert_to(morphir_ir.read(V4)?.file, version)?.file
+}
+
+test "each model gets a version that the extension accepts" {
+    // The table of the decision EXT-4: the model, and its version for 3 and 4, only 3, and only 4.
+    let rows: Vec<((u64, u64), str, str, str)> = [
+        ((1, 0), "4.0.0", "3.0.0", "4.0.0"), ((2, 0), "4.0.0", "3.0.0", "4.0.0"), ((3, 0), "3.0.0", "3.0.0", "4.0.0"),
+        ((3, 1), "3.1.0", "3.1.0", "4.0.0"), ((4, 0), "4.0.0", "3.0.0", "4.0.0"),
+    ]
+    for (own, both, only_3, only_4) in rows {
+        let model = library(morphir_ir.FormatVersion { major: own.0, minor: own.1 })?
+        let cases: Vec<(Vec<str>, str)> = [
+            (["3", "4"], both.clone()), (["4", "3"], both.clone()), (["4.0.0", "3.0.0"], both.clone()), (["3"], only_3.clone()), (["4"], only_4.clone())
+        ]
+        for (accepted, want) in cases {
+            let sent = model_for(model, accepted)?
+            std.r#test.assert_eq("$own for $accepted", sent.file.version().text(), want)
+            assert sent.warnings.is_empty()
+        }
+    }
+}
+
+test "the newest version that this library has" {
+    let model = library(morphir_ir.FormatVersion { major: 1 })?
+    assert model_for(model, ["5", "x", "", "3", "2"])?.file.version().major == 3
+    assert model_for(model, ["5", "1"])?.file == model
+    let none: Result<SentModel, Problem> = try model_for(model, ["5"])
+    assert none == .Err(Problem.NoVersion { versions: ["5"] })
+}
+
+test "a Specs distribution needs 3.1" {
+    let specs = morphir_ir.read(SPECS)?.file
+    let newer = model_for(specs, ["4"])?.file
+    assert newer.version().text() == "4.0.0" && model_for(newer, ["3"])?.file == specs
+}
+
+test "a model that does not fit is not sent" {
+    let only_3 = START.replace("[\"3\",\"4\"]", "[\"3\"]")
+    let request = request_for(APPLICATION)?
+    let found: (bool, bool, str) = try {
+        let _ = next(.Initialize, std.bytes.of_str(only_3), request)?
+        (true, false, "the model was sent")
+    } catch { e => (e.has_model, e.problem is .ModelDoesNotFit { .. }, e.message("")) }
+    assert !found.0 && found.1
+    std.r#test.assert_contains("message", found.2, "morphir-avro 0.4.0 needs version 3 of the Morphir IR, and the model does not fit: ")
+}
+
+/// The model with the order that a tree gives to its modules.
+priv fn in_order(model: morphir_ir.File) -> morphir_ir.File fails { morphir_ir.Refusal, morphir_ir.TreeRefusal } {
+    morphir_ir.read_tree_files(morphir_ir.write_tree(model, morphir_ir.TreeOptions {})?, morphir_ir.ReadOptions {})?.file
+}
+
+test "a file and a tree give the same model" {
+    provide { std.sys.Host } {
+        let model = morphir_ir.read(std.sys.Fs.read_text("samples/pricing/model.json")?)?.file
+        let files = morphir_ir.write_tree(model, morphir_ir.TreeOptions {})?
+        let tree = morphir_ir.read_tree_files(files, morphir_ir.ReadOptions {})?.file
+        // Only the order of the modules can be different.
+        assert model_for(tree, ["4"])?.file == in_order(model_for(model, ["4"])?.file)?
+        let manifest = files.map { f => morphir_ir.TreeFile { path: f.path.clone(), text: if f.path == "manifest.json" { f.text.replace("\"distribution\":", "\"version\":\"1.2.0\",\"distribution\":") } else { f.text.clone() } } }
+        let versioned = morphir_ir.read_tree_files(manifest, morphir_ir.ReadOptions {})?.file
+        assert versioned.package_version() == .Some("1.2.0")
+        let sent = model_for(versioned, ["4"])?
+        assert sent.file == tree && sent.warnings.len() == 1
+        assert sent.warnings[0].code == .PackageVersionDropped && sent.warnings[0].message == "the extension does not get the package version 1.2.0"
+    }
+}

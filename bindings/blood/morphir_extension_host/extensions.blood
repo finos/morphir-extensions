@@ -1,0 +1,156 @@
+/// Runs Morphir extensions: a program gives a model and gets files and diagnostics.
+///
+/// ```
+/// let answer = morphir_extension_host.Extensions.generate(extension, request)?
+/// if answer.files is .Some(files) { for f in files { save(f.path, f.content) } }
+/// ```
+///
+/// The result is only values. An extension cannot write a file, and no path comes to the caller before
+/// it is checked.
+namespace morphir_extension_host
+
+/// An extension as the user gave it.
+pub struct ExtensionFile {
+    /// For messages, as long as the extension did not tell its name.
+    pub path: str
+    /// The bytes of the WebAssembly module.
+    pub module: Vec<u8>
+}
+
+/// What the extension must do.
+pub struct Request {
+    pub model: morphir_ir.File
+    pub target: str
+    pub options: Vec<Setting> = []
+    /// The version of the program that runs the extension.
+    pub host_version: str
+    /// The limit for each call.
+    pub timeout_seconds: u64 = 60
+}
+
+/// An option for the extension. When two have the same name, the last one is valid.
+@derive(Eq, Show)
+pub struct Setting {
+    pub name: str
+    /// JSON.
+    pub value: str
+}
+
+/// The name that an extension gives itself.
+@derive(Eq, Show)
+pub struct Extension {
+    pub id: str
+    pub version: str
+}
+
+/// A complete session.
+@derive(Eq, Show)
+pub struct Answer {
+    pub extension: Extension
+    /// The version of the model that the extension got.
+    pub model_version: morphir_ir.FormatVersion
+    /// What the extension did not get from the model.
+    pub model_warnings: Vec<morphir_ir.Warning>
+    /// There are no files when the extension cannot generate code from this model. The diagnostics say
+    /// why.
+    pub files: Option<Vec<OutputFile>>
+    pub diagnostics: Vec<Diagnostic>
+    /// The problem at the end of the session. The files are complete also then.
+    pub end_problem: Option<str> = .None
+}
+
+/// A generated file. The path is relative, has `/` between its names, and is a correct path on each
+/// operating system.
+@derive(Eq, Show)
+pub struct OutputFile {
+    pub path: str
+    pub content: Vec<u8>
+}
+
+@derive(Copy, Eq, Show)
+pub enum Severity { Error, Warning, Info, Hint }
+
+/// A message of the extension about the model or an option. The texts can have control characters.
+@derive(Eq, Show)
+pub struct Diagnostic {
+    pub severity: Severity
+    pub code: Option<str> = .None
+    pub message: str
+}
+
+/// Why there is no answer.
+@derive(Eq, Show)
+pub struct ExtensionError {
+    /// The extension, after it told its name.
+    pub extension: Option<Extension> = .None
+    /// True when the extension got the model before the problem.
+    pub has_model: bool = false
+    pub problem: Problem
+}
+
+@derive(Eq, Show)
+pub enum Problem {
+    /// The file is not a module that can be an extension. None of its code ran.
+    NotAnExtension { reason: str }
+    /// The extension has other versions of the Morphir Extension Protocol.
+    NoProtocol { versions: Vec<str> }
+    /// The extension generates no code.
+    NoBackend
+    NoTarget { target: str, targets: Vec<str> }
+    /// The extension accepts no version of the IR that this library can write.
+    NoVersion { versions: Vec<str> }
+    /// The model does not fit in the only version that the extension accepts.
+    ModelDoesNotFit { version: morphir_ir.FormatVersion, refusal: morphir_ir.Refusal }
+    /// The code of the extension stopped, or reached the limit of its memory.
+    Stopped { method: str, reason: str }
+    TimedOut { method: str, seconds: u64 }
+    /// The extension tried to use the network.
+    Network { url: str }
+    /// The extension answered with a JSON-RPC error.
+    Refused { method: str, code: i64, message: str }
+    /// The answer does not have the form that the protocol defines.
+    BrokenProtocol { method: str, reason: str }
+    /// A file of the answer has a path that is not permitted, or content that is not correct.
+    BadFile { reason: str }
+}
+
+/// Runs extensions.
+pub service Extensions {
+    /// Runs one session: the start, one generation, and the end. It does not repeat a call that fails.
+    fn generate(extension: ExtensionFile, request: Request) -> Answer fails { ExtensionError };
+}
+
+/// The name for messages, such as `morphir-avro 0.4.0`.
+pub fn Extension.text(e: Extension) -> str { "${e.id} ${e.version}" }
+
+/// The problem in one sentence, without a period. `path` is the file of the extension.
+pub fn ExtensionError.message(e: ExtensionError, path: str) -> str {
+    let name: str = if e.extension is .Some(x) { x.text() } else { path.clone() }
+    match e.problem {
+        .NotAnExtension { reason } => "$name is not an extension for this program: $reason",
+        .NoProtocol { versions } => "$name has version ${listed(versions, "and")} of the Morphir Extension Protocol, and this program has $PROTOCOL",
+        .NoBackend => "$name generates no code",
+        .NoTarget { target, targets } => "$name has no target `$target`; it has ${listed(targets, "and")}",
+        .NoVersion { versions } => "$name accepts version ${listed(versions, "or")} of the Morphir IR, and this program cannot write it",
+        .ModelDoesNotFit { version, refusal } => "$name needs version ${version.major} of the Morphir IR, and the model does not fit: ${refusal.message}",
+        .Stopped { method, reason } => "$name stopped in `$method`: $reason",
+        .TimedOut { method, seconds } => "$name did not answer `$method` in ${counted(seconds, "second")}",
+        .Network { url } => "$name tried to send a request to $url, and an extension has no network",
+        .Refused { method, code, message } => "$name answered `$method` with the error $code: $message",
+        .BrokenProtocol { method, reason } => "$name broke the Morphir Extension Protocol in the answer to `$method`: $reason",
+        .BadFile { reason } => "$name returned files that cannot be written: $reason",
+    }
+}
+
+priv fn counted(n: u64, thing: str) -> str { if n == 1 { "1 $thing" } else { "$n ${thing}s" } }
+
+/// `a`, `b` and `c`.
+priv fn listed(items: [str], last: str) -> str {
+    if items.is_empty() { return "nothing" }
+    let out: str = ""
+    for i in 0..items.len() {
+        if i > 0 { out.push(if i + 1 == items.len() { " $last " } else { ", " }) }
+        out.push("`${items[i]}`")
+    }
+    out
+}

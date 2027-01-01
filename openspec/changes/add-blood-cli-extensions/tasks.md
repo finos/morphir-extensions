@@ -4,14 +4,14 @@ Bead `morphir-t2x9` (label `repo:morphir-extensions`). The three groups can be o
 
 ## 1. Run an extension
 
-- [ ] 1.1 Add the package `morphir_extension_host` with the pure session of MEP 0.1 (EXT-3) and its error type; verify each scenario of "The protocol is MEP 0.1" and "A refusal
+- [x] 1.1 Add the package `morphir_extension_host` with the pure session of MEP 0.1 (EXT-3) and its error type; verify each scenario of "The protocol is MEP 0.1" and "A refusal
   of the model is different from a failure of the extension", and wrong answers, with tests that give the answers as text.
-- [ ] 1.2 Select the version of the model and convert it (EXT-4); verify each cell of the table in the design with a test, and each scenario of "The extension gets a version that it
+- [x] 1.2 Select the version of the model and convert it (EXT-4); verify each cell of the table in the design with a test, and each scenario of "The extension gets a version that it
   accepts".
-- [ ] 1.3 Check the files of an answer (EXT-6); verify each row of the table in the design, and that the answers for all samples pass.
-- [ ] 1.4 Add the layer `Wasm` with extism-blood-sdk 0.7.0 (EXT-2, EXT-5); verify with small test modules that a loop, too much memory, an HTTP request, a WASI import, a text file and a module
+- [x] 1.3 Check the files of an answer (EXT-6); verify each row of the table in the design, and that the answers for all samples pass.
+- [x] 1.4 Add the layer `Wasm` with extism-blood-sdk 0.7.0 (EXT-2, EXT-5); verify with small test modules that a loop, too much memory, an HTTP request, a WASI import, a text file and a module
   without `handle` each give the error of the design.
-- [ ] 1.5 Write the README of the package; verify that it says what an extension can do, and which files the first build downloads.
+- [x] 1.5 Write the README of the package; verify that it says what an extension can do, and which files the first build downloads.
 
 ## 2. `generate --extension`
 

@@ -1,0 +1,61 @@
+/// The rules for the files that an extension returns. The program gives a path to the file system only
+/// after all paths of the answer passed.
+namespace morphir_extension_host
+
+/// Refuses the complete list when one path is not safe or not usable on Linux, macOS or Windows.
+fn check_files(files: [OutputFile]) fails { Problem } {
+    for f in files {
+        if path_problem(f.path) is .Some(reason) { fail Problem.BadFile { reason: "`${f.path}` $reason" } }
+    }
+    // A file system can ignore the case of letters, so the comparison ignores it also on Linux.
+    let known: Map<str, u64> = Map.new<str, u64>()
+    for i in 0..files.len() {
+        let key = folded(files[i].path)
+        if known.lookup(key) is .Some(other) {
+            fail Problem.BadFile { reason: "`${files[other].path}` and `${files[i].path}` are one file on some computers" }
+        }
+        known.insert(key, i)
+    }
+    for f in files {
+        let key = folded(f.path)
+        for i in 0..key.len() {
+            if key.byte(i) != '/' { continue }
+            if known.lookup(key[0..i]) is .Some(other) {
+                fail Problem.BadFile { reason: "`${files[other].path}` is a file, and `${f.path}` needs a directory with this name" }
+            }
+        }
+    }
+}
+
+/// Why a name cannot be one file or directory. The target of a generation has the same rules, because
+/// it becomes a file name.
+pub fn name_problem(name: str) -> Option<str> {
+    if name.is_empty() { return .Some("has an empty name") }
+    if name == "." || name == ".." { return .Some("has the name `$name`") }
+    for c in name.chars() {
+        if c < 0x20 || (c >= 0x7f && c < 0xa0) { return .Some("has a control character") }
+        for bad in "/\\:*?\"<>|".chars() {
+            if c == bad {
+                let shown: str = ""
+                shown.push_char(c)
+                return .Some("has the character `$shown`")
+            }
+        }
+    }
+    if name.ends_with(".") || name.ends_with(" ") { return .Some("has a name that ends with a period or a space") }
+    if morphir_ir.tree.is_device(name.split(".")[0].trim()) { return .Some("has a name that Windows reserves") }
+    .None
+}
+
+priv fn path_problem(path: str) -> Option<str> {
+    if path.is_empty() { return .Some("is empty") }
+    if path.starts_with("/") { return .Some("is not relative") }
+    for name in path.split("/") { if name_problem(name) is .Some(reason) { return .Some(reason) } }
+    .None
+}
+
+priv fn folded(path: str) -> str {
+    let out: str = ""
+    for c in path.chars() { out.push_char(std.text.fold_char(c)) }
+    out
+}

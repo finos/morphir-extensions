@@ -51,6 +51,36 @@ pub fn File.version(f: File) -> FormatVersion { f.version }
 
 pub fn File.distribution(f: File) -> view Distribution { f.distribution }
 
+/// The version that this file gets in another major version. A file that already has the major
+/// version keeps its exact version, and 3.1 is the first classic version with a Specs distribution.
+pub fn File.version_in(f: File, major: u64) -> FormatVersion {
+    if f.version.major == major { return f.version }
+    let is_specs = match f.distribution {
+        .Classic { body } => body is .Specs { .. },
+        .V4 { body } => body.contents is .Specs { .. },
+    }
+    FormatVersion { major, minor: if major == 3 && is_specs { 1 } else { 0 } }
+}
+
+/// The version of the package. Only a version 4 document tree has a place for it.
+pub fn File.package_version(f: File) -> Option<str> {
+    match f.distribution {
+        .Classic { .. } => .None,
+        .V4 { body } => body.package_version.clone(),
+    }
+}
+
+/// The same file without the version of the package.
+pub fn File.without_package_version(f: File) -> File {
+    match f.distribution {
+        .Classic { .. } => f.clone(),
+        .V4 { body } => File {
+            version: f.version
+            distribution: .V4 { body: morphir_ir.v4.Distribution { package: body.package.clone(), contents: body.contents.clone() } }
+        },
+    }
+}
+
 /// Reads JSON text with the default options.
 pub fn read(text: str) -> ReadResult fails { Refusal } { read_with(text, ReadOptions {})? }
 

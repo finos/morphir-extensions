@@ -67,7 +67,7 @@ Installed in schemas: 2 written, 0 unchanged, 0 removed</code></pre>
 <tbody>
 <tr><td><code>morphir-avro</code> 0.4.0</td><td>150 ms</td><td>1.6 ms</td><td>2 files</td></tr>
 <tr><td><code>morphir-openapi</code> 0.5.0</td><td>123 ms</td><td>1.7 ms</td><td>1 file</td></tr>
-<tr><td><code>morphir-blood</code> 0.1.0</td><td>77 ms</td><td>4.7 ms</td><td>23 files</td></tr>
+<tr><td><code>morphir-blood</code> 0.1.0</td><td>77 ms</td><td>4.7 ms</td><td>22 files</td></tr>
 <tr><td><code>morphir-python</code> 0.6.0</td><td>174 ms</td><td>2.3 ms</td><td>A correct refusal: <code>PY004</code>, no documentation in modules</td></tr>
 <tr><td><code>morphir-rust</code> 0.4.0</td><td>186 ms</td><td>2.3 ms</td><td>A correct refusal: <code>RS_REFERENCE</code>, no binding for <code>Decimal</code></td></tr>
 <tr><td><code>morphir-gleam</code> 0.4.0</td><td>-</td><td>-</td><td>Not an Extism module: <code>the plug-in needs the function `input_len` of `morphir_bytes_v1`</code></td></tr>
@@ -154,7 +154,7 @@ session. When <code>morphir.shutdown</code> fails after a complete answer, this 
 <tr><td>4</td><td>4</td><td>3, or a refusal when the model does not fit</td><td>4</td></tr>
 </tbody>
 </table>
-<p>The conversions are those of <code>migrate</code>, with the same warnings and refusals. The program writes the JSON of the model from its own data and does not copy the text of the file, so a file and a tree give the same message.</p>
+<p>The conversions are those of <code>migrate</code>, with the same warnings and refusals. The program writes the JSON of the model from its own data and does not copy the text of the file, so a file and a tree give the same model. Only the order of the modules can be different: a tree has them in the order of their directories.</p>
 <p>Alternative: always version 4. Then a version 3 model gets a conversion that the extension does not need, and its diagnostics name things that the file of the user does not have.</p>
 
 <h3 id="ext-5">EXT-5. No rights, and two limits</h3>
@@ -180,6 +180,7 @@ directory in the SDK. When it is there, a later change can use a directory in th
 <tbody>
 <tr><td>Absolute, or outside the directory</td><td><code>/etc/passwd</code>, <code>C:/x</code>, <code>../x</code>, <code>a/./b</code>, <code>a//b</code></td></tr>
 <tr><td><code>\</code>, <code>:</code>, a control character, or a name that Windows reserves</td><td><code>a\b</code>, <code>a:b</code>, <code>nul.avsc</code></td></tr>
+<tr><td>Other characters and ends that Windows does not accept: <code>* ? " &lt; &gt; |</code>, and a period or a space at the end of a name</td><td><code>a?.avsc</code>, <code>a./b</code></td></tr>
 <tr><td>Two equal paths, also with other letters</td><td><code>Quote.avsc</code> and <code>quote.avsc</code></td></tr>
 <tr><td>A file where another file needs a directory</td><td><code>a</code> and <code>a/b</code></td></tr>
 </tbody>

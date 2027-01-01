@@ -1,0 +1,56 @@
+namespace morphir_extension_host
+
+priv fn checked(paths: [str]) -> str {
+    let files: Vec<OutputFile> = []
+    for p in paths { files.push(OutputFile { path: p.clone(), content: [] }) }
+    let all: str = try { check_files(files)?; "ok" } catch { p => ExtensionError { problem: p }.message("x") }
+    all.replace("x returned files that cannot be written: ", "")
+}
+
+test "a path that is not safe" {
+    let cases = [
+        ("", "`` is empty"),
+        ("/etc/passwd", "`/etc/passwd` is not relative"),
+        ("../notes.txt", "`../notes.txt` has the name `..`"),
+        ("a/../../x", "`a/../../x` has the name `..`"),
+        ("a/./b", "`a/./b` has the name `.`"),
+        ("a//b", "`a//b` has an empty name"),
+        ("a/", "`a/` has an empty name"),
+        ("C:/x", "`C:/x` has the character `:`"),
+        ("C:\\notes.txt", "`C:\\notes.txt` has the character `:`"),
+        ("a\\b", "`a\\b` has the character `\\`"),
+        ("a/b?", "`a/b?` has the character `?`"),
+        ("a\nb", "`a\nb` has a control character"),
+        ("nul.avsc", "`nul.avsc` has a name that Windows reserves"),
+        ("a/COM1/b", "`a/COM1/b` has a name that Windows reserves"),
+        ("con .x.txt", "`con .x.txt` has a name that Windows reserves"),
+        ("a./b", "`a./b` has a name that ends with a period or a space"),
+        ("a/b ", "`a/b ` has a name that ends with a period or a space"),
+    ]
+    for (path, want) in cases { std.r#test.assert_eq(path, checked(["ok.txt", path.clone()]), want) }
+}
+
+test "two names for one file" {
+    assert checked(["a/Quote.avsc", "a/quote.avsc"]) == "`a/Quote.avsc` and `a/quote.avsc` are one file on some computers"
+    assert checked(["a", "b", "a"]) == "`a` and `a` are one file on some computers"
+    assert checked(["É.txt", "é.txt"]) == "`É.txt` and `é.txt` are one file on some computers"
+}
+
+test "a file in the place of a directory" {
+    assert checked(["a", "a/b"]) == "`a` is a file, and `a/b` needs a directory with this name"
+    assert checked(["x/A/b/c", "x/a"]) == "`x/a` is a file, and `x/A/b/c` needs a directory with this name"
+    assert checked(["a", "ab/c", "a.b", "a-b/a"]) == "ok"
+}
+
+test "usual paths, and the output for each sample" {
+    assert checked([]) == "ok"
+    assert checked(["pricing/quotes/Quote.avsc", ".gitignore", "a b/c-d_e.f.g", "nullable.avsc", "données/é.txt"]) == "ok"
+    provide { std.sys.Host } {
+        for sample in std.sys.Fs.list("samples")? {
+            let made = morphir_blood_gen.from_json(std.sys.Fs.read_text("samples/${sample.name}/model.json")?)
+            let paths = made.files.map { f => f.path.clone() }
+            assert !paths.is_empty()
+            std.r#test.assert_eq(sample.name, checked(paths), "ok")
+        }
+    }
+}

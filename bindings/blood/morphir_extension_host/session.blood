@@ -1,0 +1,286 @@
+/// A session of the Morphir Extension Protocol 0.1, without the extension: from the last answer comes the
+/// next message or the result. Pure, so the tests need no WebAssembly.
+///
+/// The session sends no notifications, because extensions in Rust answer them with an error.
+namespace morphir_extension_host
+
+const PROTOCOL: str = "0.1"
+
+/// The error code for "no common version of the protocol".
+priv const VERSION_MISMATCH: i64 = -32011
+
+/// The message that waits for its answer.
+@derive(Eq, Show)
+enum Stage {
+    Initialize
+    Generate { extension: Extension, version: morphir_ir.FormatVersion, warnings: Vec<morphir_ir.Warning> }
+    Shutdown { answer: Answer }
+}
+
+@derive(Eq, Show)
+enum Step {
+    Send { stage: Stage, message: str }
+    Done { answer: Answer }
+}
+
+fn Stage.method(s: Stage) -> Method { match s { .Initialize => .Initialize, .Generate { .. } => .Generate, .Shutdown { .. } => .Shutdown } }
+
+@derive(Copy, Eq, Show)
+enum Method { Initialize, Generate, Shutdown }
+
+fn Method.text(m: Method) -> str {
+    match m { .Initialize => "morphir.initialize", .Generate => "morphir.backend.generate", .Shutdown => "morphir.shutdown" }
+}
+
+priv fn Method.id(m: Method) -> u64 { match m { .Initialize => 1, .Generate => 2, .Shutdown => 3 } }
+
+/// The first message.
+fn begin(request: Request) -> Step {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.key("protocolVersions")
+    w.begin_array()
+    w.str(PROTOCOL)
+    w.end_array()
+    w.key("host")
+    w.begin_object()
+    w.field_str("kind", "cli")
+    w.field_str("name", "morphir-blood")
+    w.field_str("version", request.host_version)
+    w.end_object()
+    w.end_object()
+    send(.Initialize, w.finish())
+}
+
+/// The step after an answer.
+fn next(stage: Stage, reply: [u8], request: Request) -> Step fails { ExtensionError } {
+    match stage {
+        .Initialize => {
+            let started = read_start(reply) catch { p => { fail ExtensionError { problem: p } } }
+            let model = agree(started, request) catch { p => { fail ExtensionError { extension: .Some(started.extension.clone()), problem: p } } }
+            let params = generate_params(model.file, request) catch { r => {
+                fail ExtensionError { extension: .Some(started.extension.clone()), problem: .ModelDoesNotFit { version: model.file.version(), refusal: r } }
+            } }
+            send(.Generate { extension: started.extension.clone(), version: model.file.version(), warnings: model.warnings.clone() }, params)
+        }
+        .Generate { extension, version, warnings } => {
+            let result = read_result(reply) catch { p => { return .Done { answer: stopped(stage, p)? } } }
+            send(.Shutdown { answer: Answer {
+                extension: extension.clone(), model_version: version, model_warnings: warnings.clone()
+                files: result.files.clone(), diagnostics: result.diagnostics.clone()
+            } }, "{}")
+        }
+        .Shutdown { answer } => {
+            try { check_end(reply)? } catch { p => { return .Done { answer: stopped(stage, p)? } } }
+            .Done { answer: answer.clone() }
+        }
+    }
+}
+
+/// The end of a session in which a call failed. After a complete answer, the files are still good.
+fn stopped(stage: Stage, problem: Problem) -> Answer fails { ExtensionError } {
+    match stage {
+        .Initialize => fail ExtensionError { problem: problem.clone() },
+        .Generate { extension, .. } => fail ExtensionError { extension: .Some(extension.clone()), has_model: true, problem: problem.clone() },
+        .Shutdown { answer } => {
+            let message = ExtensionError { extension: .Some(answer.extension.clone()), has_model: true, problem: problem.clone() }.message("")
+            Answer { end_problem: .Some(message), ..answer.clone() }
+        }
+    }
+}
+
+priv fn send(move stage: Stage, params: str) -> Step {
+    let message = "{\"jsonrpc\":\"2.0\",\"id\":${stage.method().id()},\"method\":\"${stage.method().text()}\",\"params\":$params}"
+    .Send { stage, message }
+}
+
+priv fn generate_params(model: morphir_ir.File, request: Request) -> str fails { morphir_ir.Refusal } {
+    let out = morphir_ir.codec.Out.new()
+    out.open_object()
+    out.key("ir")
+    out.raw(morphir_ir.write(model)?)
+    out.key("target")
+    out.str(request.target)
+    out.key("options")
+    out.open_object()
+    for i in 0..request.options.len() {
+        let option = request.options[i]
+        let is_replaced = false
+        for later in request.options[i + 1..] { if later.name == option.name { is_replaced = true } }
+        if is_replaced { continue }
+        out.key(option.name)
+        out.raw(option.value)
+    }
+    out.close_object()
+    out.close_object()
+    out.finish()
+}
+
+/// What an extension tells at the start.
+priv struct Started {
+    extension: Extension
+    protocol: str
+    /// It is empty when the extension generates no code.
+    backend: Option<Backend>
+}
+
+priv struct Backend {
+    targets: Vec<str>
+    versions: Vec<str>
+}
+
+priv fn read_start(reply: [u8]) -> Started fails { Problem } {
+    let doc = parsed(.Initialize, reply)?
+    let m = Method.Initialize
+    let result = result_of(m, doc.root())?
+    let extension = object(m, result, "extension")?
+    Started {
+        extension: Extension { id: text(m, extension, "id")?, version: text(m, extension, "version")? }
+        protocol: text(m, result, "protocolVersion")?
+        backend: read_backend(m, object(m, result, "capabilities")?)?
+    }
+}
+
+priv fn read_backend(m: Method, capabilities: std.json.DocNode) -> Option<Backend> fails { Problem } {
+    let .Some(backend) = capabilities.get("backend") else { return .None }
+    if backend.is_null() { return .None }
+    if !backend.is_object() { fail broken(m, "`backend` is not an object") }
+    let can_generate = flag(m, backend, "generate")? ?? fail broken(m, "`backend` has no `generate`")
+    if !can_generate { return .None }
+    .Some(Backend { targets: texts(m, backend, "targets")?, versions: texts(m, backend, "irVersions")? })
+}
+
+/// Checks that the extension can do the work, and gives the model that it gets.
+priv fn agree(started: Started, request: Request) -> SentModel fails { Problem } {
+    if started.protocol != PROTOCOL { fail Problem.NoProtocol { versions: [started.protocol.clone()] } }
+    let .Some(backend) = started.backend else { fail Problem.NoBackend }
+    if !backend.targets.contains(request.target) {
+        fail Problem.NoTarget { target: request.target.clone(), targets: backend.targets.clone() }
+    }
+    model_for(request.model, backend.versions)?
+}
+
+/// What the extension made from the model.
+priv struct Generation {
+    files: Option<Vec<OutputFile>>
+    diagnostics: Vec<Diagnostic>
+}
+
+/// An answer with `success` and an error is not a success: its files can be wrong.
+priv fn read_result(reply: [u8]) -> Generation fails { Problem } {
+    let m = Method.Generate
+    let doc = parsed(m, reply)?
+    let result = result_of(m, doc.root())?
+    let success = flag(m, result, "success")? ?? fail broken(m, "it has no `success`")
+    let diagnostics: Vec<Diagnostic> = []
+    if list(m, result, "diagnostics")? is .Some(items) {
+        let it = items.elems()
+        while it.next(items) is .Some(item) { diagnostics.push(read_diagnostic(m, item)?) }
+    }
+    for d in diagnostics { if d.severity == .Error { success = false } }
+    if !success { return Generation { files: .None, diagnostics } }
+    let files: Vec<OutputFile> = []
+    if list(m, result, "artifacts")? is .Some(items) {
+        let it = items.elems()
+        while it.next(items) is .Some(item) { files.push(read_file(m, item)?) }
+    }
+    check_files(files)?
+    Generation { files: .Some(files), diagnostics }
+}
+
+priv fn read_diagnostic(m: Method, n: std.json.DocNode) -> Diagnostic fails { Problem } {
+    if !n.is_object() { fail broken(m, "a diagnostic is not an object") }
+    let severity: Severity = match text(m, n, "severity")? {
+        "error" => .Error,
+        "warning" => .Warning,
+        "info" => .Info,
+        "hint" => .Hint,
+        other => fail broken(m, "a diagnostic has the unknown severity `$other`"),
+    }
+    let code: Option<str> = match n.get("code") {
+        .None => .None,
+        .Some(c) => if c.is_null() { .None } else { .Some(text(m, n, "code")?) },
+    }
+    Diagnostic { severity, code, message: text(m, n, "message")? }
+}
+
+priv fn read_file(m: Method, n: std.json.DocNode) -> OutputFile fails { Problem } {
+    if !n.is_object() { fail broken(m, "an item of `artifacts` is not an object") }
+    let path = text(m, n, "path")?
+    let content = text(m, n, "content")?
+    let is_binary = flag(m, n, "binary")? ?? false
+    let bytes: Vec<u8> = if is_binary {
+        std.enc.base64_decode_vec(content, .Standard) catch { _ => { fail Problem.BadFile { reason: "the content of `$path` is not correct base64" } } }
+    } else { std.bytes.of_str(content) }
+    OutputFile { path, content: bytes }
+}
+
+priv fn check_end(reply: [u8]) fails { Problem } {
+    let doc = parsed(.Shutdown, reply)?
+    let _ = result_of(.Shutdown, doc.root())?
+}
+
+/// The members that the program does not know have no effect, as MEP requires.
+priv fn parsed(m: Method, reply: [u8]) -> std.json.Doc from { reply } fails { Problem } {
+    std.json.Doc.parse_bytes(reply) catch { e => { fail broken(m, "it is not correct JSON: ${e.format_in(reply)}") } }
+}
+
+priv fn result_of(m: Method, root: std.json.DocNode) -> std.json.DocNode from { root } fails { Problem } {
+    if !root.is_object() { fail broken(m, "it is not an object") }
+    let version = root.get("jsonrpc") ?? fail broken(m, "it has no `jsonrpc`")
+    if version.as_str() != Option.Some("2.0") { fail broken(m, "`jsonrpc` is not `2.0`") }
+    let error = root.get("error")
+    let id = root.get("id") ?? fail broken(m, "it has no `id`")
+    // An extension that cannot read a message answers with the id `null` and an error.
+    if id.as_u64() != Option.Some(m.id()) && !(id.is_null() && error is .Some(_)) { fail broken(m, "it has another `id`") }
+    if error is .Some(e) {
+        if root.get("result") is .Some(_) { fail broken(m, "it has a `result` and an `error`") }
+        fail failure(m, e)?
+    }
+    let result = root.get("result") ?? fail broken(m, "it has no `result`")
+    if !result.is_object() { fail broken(m, "`result` is not an object") }
+    result
+}
+
+priv fn failure(m: Method, e: std.json.DocNode) -> Problem fails { Problem } {
+    if !e.is_object() { fail broken(m, "`error` is not an object") }
+    let number = e.get("code") ?? fail broken(m, "`error` has no `code`")
+    let code = number.as_i64() ?? fail broken(m, "`code` is not an integer")
+    let message = text(m, e, "message")?
+    if m == .Initialize && code == VERSION_MISMATCH && e.get("data") is .Some(data) && data.get("extensionVersions") is .Some(_) {
+        return .NoProtocol { versions: texts(m, data, "extensionVersions")? }
+    }
+    .Refused { method: m.text(), code, message }
+}
+
+priv fn object(m: Method, n: std.json.DocNode, key: str) -> std.json.DocNode from { n } fails { Problem } {
+    let member = n.get(key) ?? fail broken(m, "it has no `$key`")
+    if !member.is_object() { fail broken(m, "`$key` is not an object") }
+    member
+}
+
+priv fn text(m: Method, n: std.json.DocNode, key: str) -> str fails { Problem } {
+    let member = n.get(key) ?? fail broken(m, "it has no `$key`")
+    member.as_str() ?? fail broken(m, "`$key` is not text")
+}
+
+priv fn texts(m: Method, n: std.json.DocNode, key: str) -> Vec<str> fails { Problem } {
+    let items = list(m, n, key)? ?? fail broken(m, "it has no `$key`")
+    let out: Vec<str> = []
+    let it = items.elems()
+    while it.next(items) is .Some(item) { out.push(item.as_str() ?? fail broken(m, "`$key` has an item that is not text")) }
+    out
+}
+
+priv fn list(m: Method, n: std.json.DocNode, key: str) -> Option<std.json.DocNode> from { n } fails { Problem } {
+    let .Some(member) = n.get(key) else { return .None }
+    if !member.is_array() { fail broken(m, "`$key` is not a list") }
+    .Some(member)
+}
+
+priv fn flag(m: Method, n: std.json.DocNode, key: str) -> Option<bool> fails { Problem } {
+    let .Some(member) = n.get(key) else { return .None }
+    .Some(member.as_bool() ?? fail broken(m, "`$key` is not true or false"))
+}
+
+priv fn broken(m: Method, reason: str) -> Problem { .BrokenProtocol { method: m.text(), reason: reason.clone() } }
