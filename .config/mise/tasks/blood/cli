@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+#MISE description="Build the Blood CLI and run its commands on the samples"
+# The unit tests call the commands without a process. This task checks the program: the command
+# line, the exit codes, the two outputs and the disk.
+. "$(dirname "$0")/_env.sh"
+. "$(dirname "$0")/_cli.sh"
+build_cli
+"$cli" --version
+"$cli" --help >/dev/null
+work="$(mktemp -d "$cli_out/samples.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+for model in samples/*/model.json; do
+    to="$work/$(basename "$(dirname "$model")")"
+    mkdir "$to"
+    round_trip "$model" "$to"
+done
+for model in samples/schema/model.json morphir_ir/fixtures/v3/example-project.json; do
+    "$cli" migrate "$model" --output "$work/v4.json"
+    "$cli" migrate "$work/v4.json" --target-version v3 --output "$work/v3.json"
+    same_model "$model" "$work/v3.json"
+done
+echo '{"formatVersion":4,"distribution":{"Library":{}}}' >"$work/wrong.json"
+expect_exit 1 validate "$work/wrong.json"
+# Its values have no inferred types, and version 3 needs them.
+expect_exit 1 migrate samples/values/model.json --target-version v3
+expect_exit 2 validate "$work/none.json"
+expect_exit 2 validate --unknown
+expect_exit 2 migrate samples/schema/model.json --output "$work"
+if [ "$("$cli" validate "$work/wrong.json" --json 2>/dev/null | wc -l | tr -d ' ')" != 1 ]; then
+    echo "The JSON result is not one line." >&2
+    exit 1
+fi
+echo "The CLI is correct for $(ls -d samples/*/ | wc -l | tr -d ' ') samples."

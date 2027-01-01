@@ -9,6 +9,7 @@ in WebAssembly.
 | --- | --- |
 | [`morphir_ir/`](morphir_ir/README.md) | The library |
 | [`morphir_ir_fs/`](morphir_ir_fs/README.md) | Document trees in directories, for the library |
+| [`morphir_cli/`](morphir_cli/README.md) | The command line program `morphir-blood`, which checks and migrates models. There is no release |
 | `morphir_mck_adapter/` | The adapter for the Morphir Compatibility Kit. For tests only |
 | `morphir_wasm_check/` | A WebAssembly module that tests the library at the depth limit. For tests only |
 | [`morphir_blood_extension/`](morphir_blood_extension/README.md) | A Morphir extension that generates Blood code. Its release tags are `extension/blood/v*` |
@@ -29,8 +30,9 @@ MISE_ENV=blood mise run blood:test    # unit tests
 MISE_ENV=blood mise run blood:mck     # Morphir Compatibility Kit
 MISE_ENV=blood mise run blood:wasm    # WebAssembly build, import check and depth limit
 MISE_ENV=blood mise run blood:extension   # build and run the extension, and check its output
+MISE_ENV=blood mise run blood:cli     # build the CLI and run it on the samples
 MISE_ENV=blood mise run blood:samples # write the generated code of the samples again
-MISE_ENV=blood mise run blood:lcr     # generate and check a large example; needs the network
+MISE_ENV=blood mise run blood:lcr     # generate, check and migrate a large example; needs the network
 ```
 
 `blood:wasm`, `blood:extension`, `blood:samples` and `blood:lcr` also need `clang` and `wasm-ld` of the same LLVM version, 18 or later:

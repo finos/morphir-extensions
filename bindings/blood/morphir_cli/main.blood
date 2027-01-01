@@ -1,0 +1,65 @@
+/// The Morphir Blood CLI: reads and checks Morphir models from the command line.
+namespace morphir_cli
+
+const NAME: str = "morphir-blood"
+
+/// There is no release yet.
+const VERSION: str = "0.1.0-dev"
+
+/// Checks and migrates Morphir models: JSON files and JSON document trees.
+@derive(cli.Command)
+pub enum Command {
+    @cli.Command(help: "Convert a model to another IR version or layout")
+    Migrate(Migrate)
+    @cli.Command(help: "Check the structure of a model. Types and references are not checked")
+    Validate(Validate)
+}
+
+/// The program: it gives the commands their access to the disk, and prints what they return.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    deliver(provide { DiskInput, DiskOutput } { run(std.os.args()) })
+}
+
+/// Prints an outcome and gives the exit code.
+priv fn deliver(done: Outcome) -> u8 needs { std.sys.Stdio } {
+    print(done) catch { e => {
+        // For example a full disk behind `>`. The standard error output can still work.
+        std.sys.Stdio.eprintln("error: the output cannot be written: ${e.kind.message()}")
+        ErrorCode.CannotWrite.exit_code()
+    } }
+}
+
+priv fn print(done: Outcome) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_err_bytes(done.err)?
+    std.sys.Stdio.write_out(done.out)?
+    done.code
+}
+
+/// Does one command line. `args` does not have the name of the program.
+pub fn run(args: Vec<str>) -> Outcome needs { ModelInput, ModelOutput } {
+    let command = cli.parse_versioned<Command>(NAME, VERSION, args.clone()) catch { u => { return usage(u, wants_json(args)) } }
+    match command {
+        .Migrate(options) => migrate(options),
+        .Validate(options) => validate(options),
+    }
+}
+
+/// Finds `--json` in a command line that the parser refused.
+priv fn wants_json(args: Vec<str>) -> bool {
+    for a in args {
+        if a == "--" { return false }
+        if a == "--json" { return true }
+    }
+    false
+}
+
+/// The help, the version, or a problem with the command line.
+priv fn usage(move u: cli.Usage, json: bool) -> Outcome {
+    let end: End = match u.kind {
+        .Help { .. } => .Done(.Help { text: u.message.clone() }),
+        .Version => .Done(.Version { text: "$NAME $VERSION" }),
+        .Completion { .. } => .Done(.Help { text: u.message.clone() }),
+        .Error { .. } => .Failed { error: .Syntax, message: u.message.clone() },
+    }
+    Report { command: NAME, end, diagnostics: [] }.outcome(json)
+}

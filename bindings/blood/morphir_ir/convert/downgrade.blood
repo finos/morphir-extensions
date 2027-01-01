@@ -98,11 +98,11 @@ priv fn Down.no_annotations(mut c: Down, items: Vec<morphir_ir.v4.Annotation>) f
     fail c.only_v4("annotations")
 }
 
-/// The documentation of an entry, which each classic entry must have.
-priv fn Down.doc(c: Down, doc: Option<str>) -> str fails { morphir_ir.Refusal } {
+/// The documentation of a classic entry. As in the classic reader, it is empty when there is none.
+priv fn down_doc(doc: Option<str>) -> str {
     match doc {
         .Some(text) => text.clone(),
-        .None => fail c.r.refuse(.UnsupportedDocumentationDowngrade, "the entry has no documentation, and a classic entry must have it; an empty text is sufficient"),
+        .None => "",
     }
 }
 
@@ -437,7 +437,7 @@ priv fn Down.module_specification(mut c: Down, m: morphir_ir.v4.ModuleSpecificat
     let in_types = c.r.enter("types")
     for e in m.types {
         let item = c.r.enter(e.name.text())
-        types.push(morphir_ir.classic.SpecificationEntry { name: c.name(e.name)?, doc: c.doc(e.doc)?, value: c.type_specification(e.value)? })
+        types.push(morphir_ir.classic.SpecificationEntry { name: c.name(e.name)?, doc: down_doc(e.doc), value: c.type_specification(e.value)? })
         c.r.leave(item)
     }
     c.r.leave(in_types)
@@ -447,7 +447,7 @@ priv fn Down.module_specification(mut c: Down, m: morphir_ir.v4.ModuleSpecificat
         let item = c.r.enter(e.name.text())
         c.no_annotations(e.value.annotations)?
         let value = morphir_ir.classic.ValueSpecification { inputs: c.named_types("inputs", e.value.inputs)?, output: c.tpe("output", e.value.output)? }
-        values.push(morphir_ir.classic.SpecificationEntry { name: c.name(e.name)?, doc: c.doc(e.doc)?, value })
+        values.push(morphir_ir.classic.SpecificationEntry { name: c.name(e.name)?, doc: down_doc(e.doc), value })
         c.r.leave(item)
     }
     c.r.leave(in_values)
@@ -498,7 +498,7 @@ priv fn Down.module(mut c: Down, m: morphir_ir.v4.ModuleDefinition) -> morphir_i
     let in_types = c.r.enter("types")
     for e in m.types {
         let item = c.r.enter(e.name.text())
-        types.push(morphir_ir.classic.DefinitionEntry { name: c.name(e.name)?, access: e.access, doc: c.doc(e.doc)?, value: c.type_definition(e.value)? })
+        types.push(morphir_ir.classic.DefinitionEntry { name: c.name(e.name)?, access: e.access, doc: down_doc(e.doc), value: c.type_definition(e.value)? })
         c.r.leave(item)
     }
     c.r.leave(in_types)
@@ -506,7 +506,7 @@ priv fn Down.module(mut c: Down, m: morphir_ir.v4.ModuleDefinition) -> morphir_i
     let in_values = c.r.enter("values")
     for e in m.values {
         let item = c.r.enter(e.name.text())
-        values.push(morphir_ir.classic.DefinitionEntry { name: c.name(e.name)?, access: e.access, doc: c.doc(e.doc)?, value: c.value_definition(e.value)? })
+        values.push(morphir_ir.classic.DefinitionEntry { name: c.name(e.name)?, access: e.access, doc: down_doc(e.doc), value: c.value_definition(e.value)? })
         c.r.leave(item)
     }
     c.r.leave(in_values)

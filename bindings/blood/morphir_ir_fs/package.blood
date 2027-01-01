@@ -1,5 +1,5 @@
-/// `morphir_ir_fs`: document trees of `morphir_ir` in directories. The only package of the binding
-/// that uses the file system; the caller gives the access to it.
+/// `morphir_ir_fs`: document trees of `morphir_ir` in directories. The caller gives the
+/// access to the file system.
 Package {
     name: "morphir_ir_fs"
     src: "."

@@ -47,6 +47,19 @@ priv fn write_problem(root: str, files: Vec<morphir_ir.TreeFile>) -> str needs {
     "ok"
 }
 
+priv fn replace_problem(root: str, files: Vec<morphir_ir.TreeFile>) -> str needs { std.sys.Fs } {
+    replace_directory(root, files) catch { e => { return "${e.problem} ${e.path}: ${e.message}" } }
+    "ok"
+}
+
+/// Another tree than [[tree]], with a different module.
+priv fn new_tree() -> Vec<morphir_ir.TreeFile> {
+    [
+        morphir_ir.TreeFile { path: "manifest.json", text: r#"{"formatVersion":4,"distribution":"Library","package":"p","pathBudget":4000}"# },
+        morphir_ir.TreeFile { path: "pkg/p/n/module.json", text: r#"{"formatVersion":4,"path":"n","types":[],"values":[]}"# },
+    ]
+}
+
 /// The files directly in a directory.
 priv fn names(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let out: Vec<str> = std.sys.Fs.list(dir)?.map { e => e.name.clone() }
@@ -180,6 +193,153 @@ test "a write that fails gives no part of the tree" {
     }
 }
 
+test "a replacement gives exactly the files of the new tree" {
+    provide { std.sys.MemFs } {
+        for root in ["/w/t", "/w/t/"] {
+            assert replace_problem(root, tree()) == "ok"
+            assert provide { Directory("/w/t") } { outcome() } == from_memory(tree())
+            std.sys.Fs.make_dir_all("/w/t/deps/empty")?
+            assert replace_problem(root, new_tree()) == "ok"
+            assert provide { Directory("/w/t") } { outcome() } == from_memory(new_tree())
+            assert names("/w")? == "t" && names("/w/t")? == "manifest.json pkg" && names("/w/t/pkg/p")? == "n"
+        }
+        std.sys.Fs.make_dir_all("/w/empty")?
+        assert replace_problem("/w/empty", tree()) == "ok"
+        assert replace_problem("/new/a", tree()) == "ok"
+        assert names("/w")? == "empty t" && names("/new")? == "a"
+    }
+}
+
+test "a replacement refuses a directory with other files" {
+    let other = "this is not a part of a JSON document tree"
+    provide { std.sys.MemFs } {
+        for file in [
+            "notes.txt", "module.json", "docs/manifest.json", "pkg/p/README.md", "pkg/p/m/x.json", "pkg/p/m/t.type.yaml",
+            "pkg/manifest.json", "deps/a/@/b/.type.json", ".git/config",
+        ] {
+            write_directory("/w/t", tree())?
+            let path = "/w/t/$file"
+            let dir: str = if std.path.parent_view_in(std.path.host_flavor(), path) is .Some(p) { "$p" } else { "" }
+            std.sys.Fs.make_dir_all(dir)?
+            std.sys.write_text(path, "mine")?
+            // The name of a directory that cannot be in a tree is sufficient.
+            let shown: str = if file == "docs/manifest.json" { "/w/t/docs" } else if file == ".git/config" { "/w/t/.git" } else { path.clone() }
+            std.r#test.assert_eq(file, replace_problem("/w/t", new_tree()), "WriteProblem.OtherFile $shown: $other")
+            assert std.sys.Fs.read_text(path)? == "mine" && std.sys.Fs.exists("/w/t/pkg/p/m/t.type.json")?
+            assert names("/w")? == "t"
+            std.sys.Fs.remove_tree("/w/t")?
+        }
+        write_directory("/w/t", tree())?
+        std.sys.Fs.symlink("/w/t", "/w/link")?
+        assert replace_problem("/w/link", new_tree()) == "WriteProblem.TargetInUse /w/link: this is not a directory"
+        assert replace_problem("/w/t/manifest.json", new_tree()) == "WriteProblem.TargetInUse /w/t/manifest.json: this is not a directory"
+        std.sys.Fs.symlink("/w", "/w/t/pkg/p/m/x.type.json")?
+        assert replace_problem("/w/t", new_tree()) == "WriteProblem.OtherFile /w/t/pkg/p/m/x.type.json: $other"
+        assert replace_problem("..", new_tree()).starts_with("WriteProblem.BadPath")
+    }
+}
+
+/// The disk of the caller, on a file system that cannot exchange two directories.
+priv layer NoExchange: std.sys.Fs needs { std.sys.Fs } {
+    fn exchange(_from: str, to: str) fails { std.sys.IoError } { fail std.sys.IoError { kind: .Other { code: 45 }, path: to.clone() } }
+    ..
+}
+
+test "a replacement that fails keeps the old tree" {
+    let failed: Vec<u64> = [0, 0]
+    let rest: Vec<u64> = [0, 0]
+    for slow in 0u64..2 {
+        for i in 1u64..100 {
+            for kind in 0u64..3 {
+                let f = match kind {
+                    0 => std.sim.SimFsFaults { eio_at: i, ..NO_FAULTS },
+                    1 => std.sim.SimFsFaults { meta_eio_at: i, ..NO_FAULTS },
+                    _ => std.sim.SimFsFaults { short_write_at: i, ..NO_FAULTS },
+                }
+                provide { std.sim.SimDisk(), std.sys.SimFs } {
+                    write_directory("/w/t", tree())?
+                    std.sim.Disk.faults(f)
+                    let found = if slow == 0 { replace_problem("/w/t", new_tree()) } else {
+                        provide { NoExchange } { replace_problem("/w/t", new_tree()) }
+                    }
+                    std.sim.Disk.faults(NO_FAULTS)
+                    let is_new = found == "ok" || found.contains("the directory has the new tree")
+                    assert provide { Directory("/w/t") } { outcome() } == from_memory(if is_new { new_tree() } else { tree() })
+                    // Each directory that stays has its name in the message.
+                    for name in names("/w")?.split(" ") { assert name == "t" || found.contains("$name") }
+                    if found != "ok" {
+                        assert found.starts_with("WriteProblem.Io /w")
+                        failed[slow] += 1
+                        if is_new { rest[slow] += 1 }
+                    }
+                }
+            }
+        }
+    }
+    assert failed[0] >= 20 && failed[1] > failed[0]
+    assert rest[0] > 0 && rest[1] > 0
+}
+
+/// A computer that loses its power before the operation `left` that changes the disk. No later
+/// operation succeeds.
+priv layer PowerLoss(move left: std.sync.Atomic<i64>, seed: u64): std.sys.Fs needs { std.sys.Fs, std.sim.Disk } {
+    fn exchange(from_path: str, to: str) fails { std.sys.IoError } { tick(left, seed)?; std.sys.Fs.exchange(from_path, to)? }
+    fn rename(from_path: str, to: str) fails { std.sys.IoError } { tick(left, seed)?; std.sys.Fs.rename(from_path, to)? }
+    fn remove(path: str) fails { std.sys.IoError } { tick(left, seed)?; std.sys.Fs.remove(path)? }
+    fn remove_tree(path: str) fails { std.sys.IoError } { tick(left, seed)?; std.sys.Fs.remove_tree(path)? }
+    fn create_dir_mode(path: str, mode: u32) fails { std.sys.IoError } { tick(left, seed)?; std.sys.Fs.create_dir_mode(path, mode)? }
+    fn make_dir_all(path: str) fails { std.sys.IoError } { tick(left, seed)?; std.sys.Fs.make_dir_all(path)? }
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } { tick(left, seed)?; std.sys.Fs.write_all(fd, bytes)? }
+    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } { tick(left, seed)?; std.sys.Fs.sync(fd, how)? }
+    fn sync_dir_os(dir: std.path.OsPath) fails { std.sys.IoError } { tick(left, seed)?; std.sys.Fs.sync_dir_os(dir)? }
+    ..
+}
+
+priv fn tick(left: std.sync.Atomic<i64>, seed: u64) needs { std.sim.Disk } fails { std.sys.IoError } {
+    let before = left.fetch_sub(1, .SeqCst)
+    if before == 1 { std.sim.Disk.crash(seed) }
+    if before <= 1 { fail std.sys.IoError { kind: .Other { code: 5 }, path: "" } }
+}
+
+/// Puts the tree of the caller on the disk completely.
+priv fn settle() needs { std.sys.Fs } fails { WriteError, std.sys.IoError } {
+    write_directory("/w/t", tree())?
+    flush("/w/t", tree())?
+    for dir in ["/w", "/"] { std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))? }
+}
+
+test "a loss of power during a replacement leaves a complete tree" {
+    let old = from_memory(tree())
+    let new = from_memory(new_tree())
+    for slow in [false, true] {
+        let count_old: u64 = 0
+        let count_new: u64 = 0
+        let count_aside: u64 = 0
+        for left in 1i64..60 {
+            for seed in 0u64..8 {
+                provide { std.sim.SimDisk(), std.sys.SimFs } {
+                    settle()?
+                    if slow {
+                        provide { NoExchange, PowerLoss(std.sync.Atomic.new(left), seed) } { let _ = replace_problem("/w/t", new_tree()) }
+                    } else {
+                        provide { PowerLoss(std.sync.Atomic.new(left), seed) } { let _ = replace_problem("/w/t", new_tree()) }
+                    }
+                    let now = provide { Directory("/w/t") } { outcome() }
+                    if now == old { count_old += 1 } else if now == new { count_new += 1 } else {
+                        // Between the two renames, the old tree is beside the target.
+                        assert slow && !std.sys.Fs.exists("/w/t")?
+                        let is_there = false
+                        for name in names("/w")?.split(" ") { if provide { Directory("/w/$name") } { outcome() } == old { is_there = true } }
+                        assert is_there
+                        count_aside += 1
+                    }
+                }
+            }
+        }
+        assert count_old > 0 && count_new > 0 && (count_aside > 0) == slow
+    }
+}
+
 test "a real directory" {
     provide { std.sys.Host } {
         let temp = std.r#test.TempDir.with_prefix("morphir-ir-fs")?
@@ -194,6 +354,20 @@ test "a real directory" {
             std.sys.Fs.make_dir_all(empty)?
             assert write_problem(empty, tree()) == "ok"
             assert names(base)? == "a empty"
+            assert replace_problem(root, new_tree()) == "ok"
+            assert provide { Directory(root.clone()) } { outcome() } == from_memory(new_tree())
+            assert replace_problem(root, tree()) == "ok"
+            assert names(std.path.join(base, "a"))? == "tree"
+            // A private directory stays private.
+            let private = std.path.join(base, "private")
+            std.sys.Fs.create_dir_mode(private, 0o700)?
+            assert write_problem(std.path.join(private, "tree"), tree()) == "ok"
+            assert replace_problem(std.path.join(private, "tree"), new_tree()) == "ok"
+            let closed = std.path.join(base, "closed")
+            std.sys.Fs.create_dir_mode(closed, 0o700)?
+            std.sys.write_text(std.path.join(closed, "manifest.json"), "{}")?
+            assert replace_problem(closed, tree()) == "ok"
+            assert (std.sys.Fs.stat(closed)?.mode & 0o777) == 0o700
             std.sys.Fs.symlink("manifest.json", std.path.join(root, "pkg/link"))?
             provide { Directory(root.clone()) } { outcome() }
         } catch { e => "$e" }
@@ -211,6 +385,9 @@ test "the example of the README" {
         let files = morphir_ir.write_tree(result.file, morphir_ir.TreeOptions {})?
         morphir_ir_fs.write_directory("orders-copy", files)?
 
+        assert provide { Directory("orders-copy") } { outcome() } == provide { Directory("orders") } { outcome() }
+
+        morphir_ir_fs.replace_directory("orders-copy", files)?
         assert provide { Directory("orders-copy") } { outcome() } == provide { Directory("orders") } { outcome() }
     }
 }

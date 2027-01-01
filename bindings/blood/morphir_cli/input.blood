@@ -1,0 +1,138 @@
+/// How a command gets a model.
+namespace morphir_cli
+
+/// The two forms of a model on the disk.
+@derive(cli.Value, Copy, Eq, Show)
+pub enum Layout {
+    SingleFile
+    @cli.Value(name: "vfs", alias: "document-tree")
+    Tree
+}
+
+/// The name of the layout in options and JSON results.
+pub fn Layout.text(l: Layout) -> str {
+    match l { .SingleFile => "single-file", .Tree => "vfs" }
+}
+
+/// The version that a model declares in this layout. Each version 3 tree declares 3.1, but the library
+/// gives a Library from such a tree the version 3.0, which is sufficient for its content.
+pub fn Layout.version(l: Layout, file: morphir_ir.File) -> morphir_ir.FormatVersion {
+    if l == Layout.Tree && file.version().major == 3 { morphir_ir.tree.CLASSIC } else { file.version() }
+}
+
+/// A model with the warnings of its reader.
+pub struct Model {
+    pub file: morphir_ir.File
+    pub layout: Layout
+    /// The path budget of a tree.
+    pub path_budget: Option<u64> = .None
+    pub warnings: Vec<Diagnostic>
+}
+
+/// Why there is no model. `problems` has at least one entry.
+pub struct LoadError {
+    pub error: ErrorCode
+    pub problems: Vec<Diagnostic>
+}
+
+/// Reads models. It has no operation that changes something, so a command that needs only this
+/// service cannot change or delete a file.
+pub service ModelInput {
+    /// Reads a file, or a document tree when `path` is a directory. With `any_name`, a file with the
+    /// extension of another format is read as JSON too.
+    fn load(path: str, any_name: bool) -> Model fails { LoadError };
+}
+
+/// Models on the disk.
+pub layer DiskInput: ModelInput needs { std.sys.Fs } {
+    fn load(path: str, any_name: bool) -> Model fails { LoadError } {
+        let stat = std.sys.Fs.stat(path) catch { e => { fail unreadable(path, e.kind.message()) } }
+        if stat.kind == std.sys.FileKind.Dir { return load_tree(path)? }
+        if !any_name && has_other_format(path) { fail unreadable(path, "this version reads only JSON") }
+        load_file(path)?
+    }
+}
+
+/// True for a name that says that the file has a format which this version does not know.
+priv fn has_other_format(path: str) -> bool {
+    let name = path.lower()
+    for other in [".yaml", ".yml", ".ion"] { if name.ends_with(other) { return true } }
+    false
+}
+
+priv fn load_file(path: str) -> Model needs { std.sys.Fs } fails { LoadError } {
+    let bytes = std.sys.Fs.read(path) catch { e => { fail unreadable(path, e.kind.message()) } }
+    let result = morphir_ir.read_with(bytes, morphir_ir.ReadOptions {}) catch {
+        r => { fail LoadError { error: .InvalidModel, problems: [problem(path, r.path, r)] } }
+    }
+    let warnings: Vec<Diagnostic> = result.warnings.map { w => warning(path, w.path, w) }
+    Model { file: result.file, layout: .SingleFile, warnings }
+}
+
+priv fn load_tree(root: str) -> Model needs { std.sys.Fs } fails { LoadError } {
+    let result = provide { morphir_ir_fs.Directory(root.clone()) } { morphir_ir.read_tree(morphir_ir.ReadOptions {}) catch {
+        morphir_ir.SourceError { path, message } => {
+            fail unreadable(if path == root { path.clone() } else { std.path.join(root, path) }, message)
+        }
+        morphir_ir.TreeRefusal { problems } => {
+            let out: Vec<Diagnostic> = []
+            for r in problems {
+                let (file, pointer) = place(root, r.path)
+                out.push(problem(file, pointer, r))
+            }
+            fail LoadError { error: .InvalidModel, problems: out }
+        }
+    } }
+    let warnings: Vec<Diagnostic> = []
+    for w in result.warnings {
+        let (file, pointer) = place(root, w.path)
+        warnings.push(warning(file, pointer, w))
+    }
+    Model { file: result.file, layout: .Tree, path_budget: .Some(result.path_budget), warnings }
+}
+
+/// The file on the disk and the JSON Pointer for a location in a tree, such as
+/// `pkg/acme/orders/domain/order.type#/def`. The location has no extension, so this looks for the file.
+priv fn place(root: str, location: str) -> (str, str) needs { std.sys.Fs } {
+    // Without `#`, the location is a file that is not there.
+    let hash = location.find("#") ?? location.len()
+    let logical: str = location[0..hash]
+    let pointer: str = if hash < location.len() { "${location[hash + 1..location.len()]}" } else { "" }
+    for extension in ["json", "yaml", "yml"] {
+        let file = std.path.join(root, "$logical.$extension")
+        let is_there = std.sys.Fs.exists(file) catch { std.sys.IoError { .. } => false }
+        if is_there { return (file, pointer) }
+    }
+    (std.path.join(root, "$logical.json"), pointer)
+}
+
+priv fn unreadable(path: str, message: str) -> LoadError {
+    LoadError { error: .CannotRead, problems: [Diagnostic {
+        severity: .Error, code: ErrorCode.CannotRead.text(), message: message.clone(), file: path.clone(), path: ""
+    }] }
+}
+
+priv fn problem(file: str, pointer: str, r: morphir_ir.Refusal) -> Diagnostic {
+    Diagnostic { severity: .Error, code: r.code.text(), message: r.message.clone(), file: file.clone(), path: pointer.clone(), position: r.position }
+}
+
+priv fn warning(file: str, pointer: str, w: morphir_ir.Warning) -> Diagnostic {
+    Diagnostic { severity: .Warning, code: w.code.text(), message: w.message.clone(), file: file.clone(), path: pointer.clone() }
+}
+
+/// The report of a command that got no model.
+pub fn LoadError.report(e: LoadError, command: str) -> Report {
+    let message: str = match e.error {
+        .InvalidModel => summary(e.problems),
+        _ => "${e.problems[0].file}: ${e.problems[0].message}",
+    }
+    Report { command: command.clone(), end: .Failed { error: e.error, message }, diagnostics: e.problems.clone() }
+}
+
+priv fn summary(problems: Vec<Diagnostic>) -> str {
+    let files: Set<str> = Set.new()
+    for p in problems { files.insert(p.file.clone()) }
+    let p: str = if problems.len() == 1 { "1 problem" } else { "${problems.len()} problems" }
+    let f: str = if files.len() == 1 { "1 file" } else { "${files.len()} files" }
+    "$p in $f"
+}

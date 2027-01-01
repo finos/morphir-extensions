@@ -155,13 +155,23 @@ test "the downgrade refuses annotations" {
     assert strict(specs("{\"types\":{},\"values\":{\"f\":{\"doc\":\"\",${note},\"inputs\":{},\"output\":{\"Unit\":{}}}}}")) == "unsupported_v4_downgrade /modules/m/values/f/annotations"
 }
 
-test "the downgrade needs types and documentation" {
+test "the downgrade needs types" {
     assert strict(function("{\"Unit\":{}}")) == "missing_inferred_type /modules/m/values/f/body"
     let lambda = "{\"Lambda\":{${attributes("")},\"pattern\":{\"WildcardPattern\":{}},\"body\":{\"Unit\":{${attributes("")}}}}}"
     assert strict(function(lambda)) == "missing_inferred_type /modules/m/values/f/body/pattern"
-    let undocumented = function("{\"Unit\":{${attributes("")}}}").replace("\"doc\":\"\",", "")
-    assert strict(undocumented) == "unsupported_documentation_downgrade /modules/m/values/f"
-    assert strict(alias("\"a\"").replace("\"doc\":\"\",", "")) == "unsupported_documentation_downgrade /modules/m/types/t"
+}
+
+test "an entry without documentation gets an empty text, without a warning" {
+    let models = [
+        function("{\"Unit\":{${attributes("")}}}"),
+        alias("\"a\""),
+        specs("{\"types\":{\"t\":{\"doc\":\"\",\"OpaqueTypeSpecification\":{}}},\"values\":{\"f\":{\"doc\":\"\",\"inputs\":{},\"output\":{\"Unit\":{}}}}}"),
+    ]
+    for documented in models {
+        let undocumented = documented.replace("\"doc\":\"\",", "")
+        assert undocumented != documented
+        assert lossless(morphir_ir.read(undocumented)?.file, V31)? == lossless(morphir_ir.read(documented)?.file, V31)?
+    }
 }
 
 test "the downgrade refuses attributes and names without a classic form" {

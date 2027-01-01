@@ -31,7 +31,6 @@ pub enum Code {
     SpecsBefore31
     UnsupportedV4Downgrade
     UnsupportedAttributesDowngrade
-    UnsupportedDocumentationDowngrade
     UnsupportedPackageVersion
     MissingInferredType
     LegacySpelling
@@ -71,7 +70,6 @@ pub fn Code.text(c: Code) -> str {
         .SpecsBefore31 => "specs_before_3_1",
         .UnsupportedV4Downgrade => "unsupported_v4_downgrade",
         .UnsupportedAttributesDowngrade => "unsupported_attributes_downgrade",
-        .UnsupportedDocumentationDowngrade => "unsupported_documentation_downgrade",
         .UnsupportedPackageVersion => "unsupported_package_version",
         .MissingInferredType => "missing_inferred_type",
         .LegacySpelling => "legacy_spelling",

@@ -79,7 +79,7 @@ location of the first node that does not fit.
 
 #### Scenario: Entry without documentation
 - **WHEN** a version 4 type or value entry has no documentation
-- **THEN** the binding refuses with `unsupported_documentation_downgrade`
+- **THEN** the conversion succeeds, the classic entry has an empty documentation text, and there is no warning
 
 #### Scenario: Application
 - **WHEN** a program converts a version 4 Application to a classic version
