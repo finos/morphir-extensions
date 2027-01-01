@@ -50,22 +50,30 @@ test "the agreement has the shared tuples in the order of the host and the lower
     let found = answer(hello(r#"["0.1","0.2.0-draft.1"]"#, offer(TUPLES, LIMITS)), .New)
     let t = Transport { ir_versions: ["4.0.0", "3.0.0"], limits: Limits { encoded: 8192, decoded: 4096, depth: 1024, nodes: 256 } }
     assert found.session == Session.Ready { model: .Some(t.clone()) }
-    assert found.text == "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":${initialized(.Some(t))}}"
+    assert found.text == "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":${initialized(MODEL_PROTOCOL, .Some(t))}}"
     assert found.text.contains("\"protocolVersion\":\"0.2.0-draft.1\"")
     assert found.text.contains(r#""limits":{"maxEncodedBytes":8192,"maxDecodedBytes":4096,"maxDepth":1024,"maxNodes":256},"guarantees":[]"#)
     let same = answer(r#"{"jsonrpc":"2.0","id":1,"method":"morphir.extension.capabilities"}"#, found.session).text
     assert found.text.contains(same.strip_prefix(r#"{"jsonrpc":"2.0","id":1,"result":"#)?.strip_suffix("}")?)
 }
 
-test "the version with envelopes needs an offer for them" {
-    let plain = answer(hello(r#"["0.2.0-draft.1","0.1"]"#, "null"), .New)
-    assert plain.session == Session.Ready { model: .None }
-    assert plain.text.contains("\"protocolVersion\":\"0.1\"") && !plain.text.contains("modelTransport")
-    let none = answer(hello(r#"["0.2.0-draft.1"]"#, "null"), .New)
-    assert none.session == Session.New
-    assert none.text.contains("\"code\":-32011") && none.text.contains(r#""extensionVersions":["0.1"]"#)
+test "a host without an offer gets a session without model methods" {
+    // `null` is the same as no member.
+    for no_offer in ["null", "null,\"modelAccess\":{\"tuples\":[]}"] {
+        let both = answer(hello(r#"["0.2.0-draft.1","0.1"]"#, no_offer), .New)
+        assert both.session == Session.Ready { model: .None }
+        assert both.text.contains("\"protocolVersion\":\"0.1\"") && !both.text.contains("modelTransport")
+        // The .NET CLI offers this for a document tree. It then sends the model in a new session.
+        let draft = answer(hello(r#"["0.2.0-draft.2","0.2.0-draft.1"]"#, no_offer), .New)
+        assert draft.session == Session.Ready { model: .None }
+        assert draft.text.contains("\"protocolVersion\":\"0.2.0-draft.1\"") && !draft.text.contains("modelTransport")
+        assert send(envelope(EMPTY, "4.0.0", ""), draft.session).text.contains("\"code\":-32013")
+        let plain = answer("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"morphir.backend.generate\",\"params\":{\"ir\":$EMPTY,\"target\":\"blood\"}}", draft.session)
+        assert plain.text.contains("\"success\":true")
+    }
     let other = answer(hello(r#"["0.2.0-draft.2"]"#, offer(TUPLES, LIMITS)), .New)
-    assert other.text.contains(r#""extensionVersions":["0.2.0-draft.1","0.1"]"#)
+    assert other.session == Session.New
+    assert other.text.contains("\"code\":-32011") && other.text.contains(r#""extensionVersions":["0.2.0-draft.1","0.1"]"#)
     let old = answer(hello(r#"["0.1"]"#, offer(TUPLES, LIMITS)), .New)
     assert old.session == Session.Ready { model: .None }
 }

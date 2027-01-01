@@ -99,8 +99,7 @@ priv fn respond(root: std.json.DocNode, session: Session) -> Reply fails { Failu
         "morphir.initialize" => {
             let params = params_of(root)?
             check_host(params)?
-            let model = agreement(params)?
-            Reply { result: initialized(model), session: .Ready { model } }
+            initialize(params)?
         }
         "morphir.ping" => Reply { result: "{\"ok\":true}", session: session.clone() },
         "morphir.extension.info" => Reply { result: extension_info(), session: session.clone() },
@@ -184,15 +183,14 @@ priv fn selected_version(params: std.json.DocNode, own: [str]) -> str fails { Fa
     }
 }
 
-/// Selects the protocol version. The version with model envelopes needs an offer for them.
-priv fn agreement(params: std.json.DocNode) -> Option<Transport> fails { Failure } {
+/// Starts a session. MEP does not require an offer for model envelopes. Without one, the preferred
+/// version is the one that has only plain IR, and the session has no model methods.
+priv fn initialize(params: std.json.DocNode) -> Reply fails { Failure } {
     let offer = params.get("modelTransport")
-    if offer is .None || offer is .Some(n) && n.is_null() {
-        let _ = selected_version(params, [PLAIN_PROTOCOL])?
-        return .None
-    }
-    if selected_version(params, PROTOCOL_VERSIONS)? != MODEL_PROTOCOL { return .None }
-    .Some(agree(member(params, "modelTransport")?)?)
+    let no_offer = offer is .None || offer is .Some(n) && n.is_null()
+    let version = selected_version(params, if no_offer { [PLAIN_PROTOCOL, MODEL_PROTOCOL] } else { PROTOCOL_VERSIONS })?
+    let model: Option<Transport> = if no_offer || version != MODEL_PROTOCOL { .None } else { .Some(agree(member(params, "modelTransport")?)?) }
+    Reply { result: initialized(version, model), session: .Ready { model } }
 }
 
 priv fn check_host(params: std.json.DocNode) fails { Failure } {

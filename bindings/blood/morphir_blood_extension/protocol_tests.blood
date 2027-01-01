@@ -27,7 +27,7 @@ test "the version is that of the package" {
 test "initialize starts the session on a version that both know" {
     let found = answer(request("morphir.initialize", HOST), .New)
     assert found.session == Session.Ready { model: .None }
-    assert found.text == success(initialized(.None))
+    assert found.text == success(initialized(PLAIN_PROTOCOL, .None))
     assert found.text.contains("\"protocolVersion\":\"0.1\"")
 }
 
@@ -35,7 +35,7 @@ test "initialize without a common version" {
     let found = answer(request("morphir.initialize", r#"{"protocolVersions":["9"],"host":{"name":"test","version":"1"}}"#), .New)
     assert found.session == Session.New
     assert found.text.contains("\"code\":-32011")
-    assert found.text.contains(r#""data":{"hostVersions":["9"],"extensionVersions":["0.1"]}"#)
+    assert found.text.contains(r#""data":{"hostVersions":["9"],"extensionVersions":["0.1","0.2.0-draft.1"]}"#)
 }
 
 test "initialize with parameters that are not valid" {

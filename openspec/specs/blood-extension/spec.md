@@ -29,12 +29,20 @@ imports only functions of `extism:host/env`.
 The module SHALL claim MEP `0.2.0-draft.1` and `0.1`, IR versions `3` and `4`, and a
 `morphir.backend.generateModel` tuple in `morphir-json` for each of IR `3.0.0` and
 `4.0.0`. It SHALL answer `morphir.backend.generate` with plain Morphir IR JSON on both
-protocol versions.
+protocol versions. It SHALL accept a host that does not offer `modelTransport`, and it
+SHALL then grant no model operation and prefer MEP `0.1`.
 
 #### Scenario: Host that offers only MEP 0.1
 - **WHEN** a host initializes the session with `["0.1"]` and sends a plain IR version 3
   file
 - **THEN** the session runs on `0.1` and the result holds the generated files
+
+#### Scenario: Host that offers MEP 0.2.0-draft.1 without model envelopes
+- **WHEN** a host initializes the session with `["0.2.0-draft.2", "0.2.0-draft.1"]` and
+  without `modelTransport`
+- **THEN** the session runs on `0.2.0-draft.1`, its capabilities have no
+  `modelTransport`, generate with plain IR works, and `morphir.backend.generateModel`
+  fails with the error code `-32013`
 
 #### Scenario: Model envelope of IR version 3
 - **WHEN** a host agrees on the `3.0.0` tuple and sends a model envelope

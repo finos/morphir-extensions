@@ -194,6 +194,10 @@ The module is an Extism guest. It has one export for the host, `handle`, and it 
 session on `0.2.0-draft.1` can also send it in an envelope with `morphir.backend.generateModel`. The
 envelope has the length and the SHA-256 of the model. Both give the same files.
 
+`generateModel` needs an agreement: the host sends the member `modelTransport` in `morphir.initialize`, and
+the answer has the same member. A host that does not send it gets a session without `generateModel`, on
+`0.1` if the host knows that version and on `0.2.0-draft.1` if not.
+
 | Problem | Answer |
 | --- | --- |
 | The envelope is damaged, is too large, or does not agree with the session | A request error with the reason, for example `model admission refused: digest_mismatch` |

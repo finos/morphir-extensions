@@ -36,6 +36,12 @@ Each extension has its own version and release tag `extension/<short-id>/v<versi
   standard library. `fromISO` refuses a text without a day, such as `2018-09`, and the
   differences count full months and years.
 
+### Fixed
+
+- `morphir-blood` 0.2.0, not released yet: the extension accepts a host that offers MEP `0.2.0-draft.1`
+  without `modelTransport`. Before, it answered with the error `-32011`, so the .NET CLI 0.5.0-alpha.7
+  could not generate Blood code from a document tree.
+
 ### Changed
 
 - The Blood binding uses Blood 0.0.28.

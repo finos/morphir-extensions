@@ -64,12 +64,11 @@ fn claims() -> str {
     out.finish()
 }
 
-/// The result of `morphir.initialize`. A session with an agreement on model envelopes uses the
-/// protocol version that has them.
-fn initialized(model: Option<Transport>) -> str {
+/// The result of `morphir.initialize`. `model` is the agreement on model envelopes, if there is any.
+fn initialized(version: str, model: Option<Transport>) -> str {
     let out = morphir_ir.codec.Out.new()
     out.open_object()
-    text_member(mut out, "protocolVersion", if model is .Some(_) { MODEL_PROTOCOL } else { PLAIN_PROTOCOL })
+    text_member(mut out, "protocolVersion", version)
     out.key("extension")
     out.raw(extension_info())
     out.key("capabilities")
