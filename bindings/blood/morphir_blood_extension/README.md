@@ -8,7 +8,7 @@ Extension Protocol (MEP), version `0.2.0-draft.1` or `0.1`.
 | --- | --- |
 | Target | `blood` |
 | Input | A Library in an IR file of version 3 or 4 |
-| Output | A Blood workspace for Blood 0.0.28 |
+| Output | A Blood workspace for Blood 0.0.30 |
 
 [`samples/`](../samples) has models with their output. For example,
 [`samples/pricing/model.json`](../samples/pricing/model.json) becomes

@@ -2,7 +2,7 @@
 namespace morphir_blood_gen
 
 /// The Blood version that the output is tested with.
-const TOOLCHAIN: str = "0.0.28"
+const TOOLCHAIN: str = "0.0.30"
 
 /// One run: what the generator knows of the Library, and the problems that it found. An error is
 /// the only kind of diagnostic here.

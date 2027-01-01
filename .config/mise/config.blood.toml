@@ -1,6 +1,6 @@
 # Blood binding (bindings/blood/). Use with MISE_ENV=blood so that other jobs do
 # not install Blood. bindings/blood/workspace.blood pins the same version.
 [tools]
-"github:anomalyco/blood" = "0.0.28"
+"github:anomalyco/blood" = "0.0.30"
 # The Morphir Compatibility Kit runner for blood:mck.
 "github:finos/morphir" = "0.4.0-beta.12"

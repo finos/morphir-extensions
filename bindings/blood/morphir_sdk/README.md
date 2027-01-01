@@ -38,7 +38,7 @@ the value of the group of that item.
 ## Decimal numbers
 
 `Decimal` is a struct with a number of the official Blood package
-[`decimal`](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/decimal) in the field `value`. Such a
+[`decimal`](https://github.com/anomalyco/blood/tree/v0.0.30/pkg/decimal) in the field `value`. Such a
 number has 96 bits: each number with 28 digits is possible, and some with 29. At most 28 digits are
 after the point.
 
