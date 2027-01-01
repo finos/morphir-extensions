@@ -113,6 +113,8 @@ The model can have each version and layout that `validate` accepts.
 
 | Option | Meaning |
 | --- | --- |
+| `-o`, `--output <DIRECTORY>` | Also installs the code in this directory |
+| `--replace` | With `--output`, replaces different files that the program did not install |
 | `--target blood` | The language of the code. `blood` is the only one, and the default |
 | `--out-dir <DIRECTORY>` | The out directory. Without the option, it is the value of the environment variable `MORPHIR_OUT_DIR`, or `.morphir/out` in the current directory |
 | `--input-format json` | Reads a file with another extension, such as `model.yaml`, as JSON |
@@ -128,6 +130,8 @@ The files are in the
 | `generate/blood.log` | The time and the messages of the last run, also when it failed |
 | `generate/blood.lock` | Two runs at the same time use it: the second run waits for the first |
 
+### Use the code from the out directory
+
 Do not put `.morphir/out` into Git. To call the code from your own package, for example `shop`, name the
 generated packages in the `workspace.blood` of your project:
 
@@ -142,6 +146,53 @@ Workspace {
 }
 ```
 
+### Install the code in your project
+
+With `--output`, the program also puts the code into a directory of your project, for example because you want
+to have it in Git:
+
+```console
+$ morphir-blood generate pricing.json --output generated
+Generated Blood code: pricing.json (4.0.0) to .morphir/out/generate/blood.dest (23 files)
+Installed in generated: 23 written, 0 unchanged, 0 removed
+```
+
+The next run writes only the files that are different:
+
+```console
+$ morphir-blood generate pricing.json --output generated
+Generated Blood code: pricing.json (4.0.0) to .morphir/out/generate/blood.dest (23 files)
+Installed in generated: 0 written, 23 unchanged, 0 removed
+```
+
+To use all installed packages, write `members: ["shop", "generated/*"]` in the `workspace.blood` of your project.
+
+The record `generate/blood.json` has the list of the installed files. The program changes and removes only these
+files, so you can have your own files in the directory, such as `generated/pricing/my_tests.blood`:
+
+| File in the directory | Result of a run |
+| --- | --- |
+| In the list, and different from the generated file | Replaced. A change that you made by hand is lost |
+| In the list, and not generated any more | Removed, and its directory if that is empty then |
+| Not in the list, and equal to the generated file | Stays, and goes into the list |
+| Not in the list, and different from the generated file | The program changes nothing in the directory. With `--replace`, it replaces the file |
+| Your own file at another place | Stays |
+
+```console
+$ morphir-blood generate pricing.json --output mine
+mine/workspace.blood: error[cannot_write]: this file is different from the generated file, and the program did not install it; use --replace to replace it
+1 problem; nothing changed in mine; the generated code is in .morphir/out/generate/blood.dest
+```
+
+- In a new clone, the list does not exist, because `.morphir/out` is not in Git. If the model did not change, run
+  the command as always. If it changed, use `--replace` one time. Then remove by hand the files of
+  modules that are not in the model any more.
+- If a run stops before its end, the directory can have old and new files. Run the same command again.
+- The directory can be a symbolic link. A link in the directory at the place of a generated file is refused.
+- Two projects can install in one directory. They take turns with a lock in `MORPHIR_HOME`, or `~/.morphir`.
+
+### Problems in the model
+
 If a part of the model cannot become code, the run names each problem that it finds and writes no code:
 
 ```console
@@ -152,7 +203,7 @@ wrong-types.json: error[unsupported_type]: p:c#t has a problem in its target: `m
 ```
 
 - After such a run, the code of the earlier run is not there any more, because it does not agree with the
-  model. A model with a wrong structure changes only the log, and a file that cannot be read changes nothing.
+  model. Installed files stay as they are. A model with a wrong structure changes only the log, and a file that cannot be read changes nothing.
 - This version does not read `morphir.toml` or another configuration file of Morphir. It gives the warning
   `configuration_not_read` when there is such a file and you did not select an out directory.
 
@@ -183,7 +234,7 @@ The document has the profile `morphir/command-result` of the
 | --- | --- |
 | `command` | `validate`, `migrate`, `generate`, or `morphir-blood` for the help, the version and a wrong command line |
 | `state`, `exitCode` | `succeeded` with 0, or `failed` with 1 or 2 |
-| `result` | Only after success. For `validate`: `input`, `layout` (`single-file` or `vfs`), `version`, `distribution` (`Library`, `Specs` or `Application`) and `checks`, which is always `["structure"]`. For `migrate`: `input`, `output`, `inputVersion`, `outputVersion`, `inputLayout`, `outputLayout` and `fileCount`. For `generate`: `input`, `inputLayout`, `inputVersion`, `target`, `output` (the directory of the code) and `paths` (its files) |
+| `result` | Only after success. For `validate`: `input`, `layout` (`single-file` or `vfs`), `version`, `distribution` (`Library`, `Specs` or `Application`) and `checks`, which is always `["structure"]`. For `migrate`: `input`, `output`, `inputVersion`, `outputVersion`, `inputLayout`, `outputLayout` and `fileCount`. For `generate`: `input`, `inputLayout`, `inputVersion`, `target`, `output` (the directory of the code) and `paths` (its files). With `--output`, also `installed`, with `directory`, `writtenPaths`, `unchangedPaths` and `removedPaths` |
 | `error` | Only after a failure: a `message` and a `code`, which is `syntax`, `cannot_read`, `invalid_model`, `cannot_convert`, `cannot_generate` or `cannot_write` |
 | `diagnostics` | The problems and warnings. Each has `severity`, `code`, `message`, `file` and `path`, and also `line` and `column` when the file is not JSON, or `definition` when the problem is in a definition, such as `p:a#t` |
 

@@ -14,16 +14,25 @@ pub struct Generated {
     pub output: str
     /// The files in this directory, in the order of their names.
     pub paths: Vec<str>
+    pub installation: Option<Installation>
     pub warnings: Vec<Diagnostic>
 }
 
-/// The output of the task `generate/blood`. It changes only the files of this task, so a command with
+/// Why the code is not at all places that the user wants.
+pub struct PublishError {
+    /// At least one.
+    pub problems: Vec<OutputError>
+    /// What the places have now. It is empty when the message of the problem is sufficient.
+    pub state: str
+}
+
+/// The output of the task `generate/blood`. It changes only files that the task owns, so a command with
 /// this service cannot change a model.
 pub service CodeOutput {
     /// Finds the place. `option` is the directory that the user gave.
     fn out_directory(option: Option<str>) -> OutDirectory;
-    /// Replaces the code of the last run.
-    fn publish(out: str, files: Vec<morphir_blood_gen.SourceFile>) -> Generated fails { OutputError };
+    /// Replaces the code of the last run, and then installs it.
+    fn publish(out: str, files: Vec<morphir_blood_gen.SourceFile>, install: Option<Install>) -> Generated fails { PublishError };
     /// Removes the code of the last run, because the model changed and gives no code.
     fn failed(out: str) -> Vec<Diagnostic> fails { OutputError };
     /// Replaces the log of the last run. It gets a first line with the time and the version of the program.
@@ -37,10 +46,16 @@ pub layer DiskCode: CodeOutput needs { std.sys.Fs, std.sys.Env, std.sys.Clock, s
         if std.sys.Env.var_non_empty("MORPHIR_OUT_DIR") is .Some(path) { return OutDirectory { path } }
         OutDirectory { path: ".morphir/out", unread: configuration(std.sys.home_dir()) }
     }
-    fn publish(out: str, files: Vec<morphir_blood_gen.SourceFile>) -> Generated fails { OutputError } {
+    fn publish(out: str, files: Vec<morphir_blood_gen.SourceFile>, install: Option<Install>) -> Generated fails { PublishError } {
         let task = Task.new(out)
-        std.sys.Fs.make_dir_all(task.parent) catch { e => { fail unwritable(task.parent, e.kind.message()) } }
-        locked<Generated, OutputError>(task.lock) { => publish(task, files)? }?
+        try {
+            if install is .Some(i) { task.check_install(i.directory)? }
+            std.sys.Fs.make_dir_all(task.parent) catch { e => { fail unwritable(task.parent, e.kind.message()) } }
+            locked<Generated, PublishError>(task.lock) { => publish(task, files, install)? }?
+        } catch {
+            OutputError { path, message } => { fail PublishError { problems: [unwritable(path, message)], state: "" } }
+            PublishError { problems, state } => { fail PublishError { problems, state: "$state; the generated code is in ${task.output}" } }
+        }
     }
     fn failed(out: str) -> Vec<Diagnostic> fails { OutputError } {
         let task = Task.new(out)
@@ -54,6 +69,7 @@ pub layer DiskCode: CodeOutput needs { std.sys.Fs, std.sys.Env, std.sys.Clock, s
 
 /// The paths of the task in an out directory.
 priv struct Task {
+    out: str
     parent: str
     output: str
     record: str
@@ -64,7 +80,7 @@ priv struct Task {
 priv fn Task.new(out: str) -> Task {
     let base = std.path.join(out, TASK)
     let parent: str = if std.path.parent_view_in(std.path.host_flavor(), base) is .Some(p) { "$p" } else { "." }
-    Task { parent, output: "$base.dest", record: "$base.json", lock: "$base.lock", log: "$base.log" }
+    Task { out: out.clone(), parent, output: "$base.dest", record: "$base.json", lock: "$base.lock", log: "$base.log" }
 }
 
 /// What the last run left for the next one.
@@ -73,18 +89,51 @@ priv struct Start {
     warnings: Vec<Diagnostic>
 }
 
-priv fn publish(task: Task, files: Vec<morphir_blood_gen.SourceFile>) -> Generated needs { std.sys.Fs, std.sys.Clock } fails { OutputError } {
-    let old = start(task)?
-    let tree: Vec<morphir_ir.TreeFile> = []
-    let paths: Vec<str> = []
-    for f in files {
-        tree.push(morphir_ir.TreeFile { path: f.path.clone(), text: f.text.clone() })
-        paths.push(f.path.clone())
+/// The next run removes everything in the output, so an installation cannot be there.
+priv fn Task.check_install(t: Task, directory: str) needs { std.sys.Fs } fails { OutputError } {
+    let output = std.sys.Fs.resolve(t.output) catch {
+        // The out directory does not exist yet.
+        std.sys.IoError { kind: .NotFound, .. } => { return }
+        std.sys.IoError { kind, .. } => { fail unwritable(t.output, kind.message()) }
     }
-    paths.sort()
+    let target = std.sys.Fs.resolve(directory) catch { e => { fail unwritable(directory, e.kind.message()) } }
+    if "${target.lower()}/".starts_with("${output.lower()}/") { fail unwritable(directory, "each run removes the files in ${t.output}; use another directory") }
+}
+
+priv fn publish(task: Task, files: Vec<morphir_blood_gen.SourceFile>, install: Option<Install>) -> Generated needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio } fails { OutputError, PublishError } {
+    let (record, warnings) = write_code(task, files)?
+    let installation: Option<Installation> = .None
+    if install is .Some(i) {
+        let place = Place.new(i.directory, record.installed)?
+        let (locks, is_shared) = lock_directory(task)
+        if !is_shared {
+            warnings.push(Diagnostic {
+                severity: .Warning, code: "install_lock_not_shared", file: i.directory.clone(), path: ""
+                message: "there is no Morphir home for the lock of this directory, so do not install from another project at the same time; MORPHIR_HOME selects the home"
+            })
+        }
+        std.sys.Fs.make_dir_all(locks) catch { e => { fail unwritable(locks, e.kind.message()) } }
+        installation = .Some(locked<Installation, PublishError>(place.lock(locks)) { => place.install(task, record, files, i.replace)? }?)
+    }
+    Generated { output: task.output.clone(), paths: record.value.clone(), installation, warnings }
+}
+
+/// The directory for the locks of installations, and if all projects use it.
+priv fn lock_directory(task: Task) -> (str, bool) needs { std.sys.Env } {
+    if std.sys.Env.var_non_empty("MORPHIR_HOME") is .Some(home) { return (std.path.join(home, "locks/install"), true) }
+    if std.sys.home_dir() is .Some(home) { return (std.path.join(home, ".morphir/locks/install"), true) }
+    (std.path.join(task.out, "install-locks"), false)
+}
+
+/// Replaces the code and the record of the last run.
+priv fn write_code(task: Task, files: Vec<morphir_blood_gen.SourceFile>) -> (Record, Vec<Diagnostic>) needs { std.sys.Fs, std.sys.Clock } fails { OutputError } {
+    let old = start(task)?
+    let tree: Vec<morphir_ir.TreeFile> = files.map { f => morphir_ir.TreeFile { path: f.path.clone(), text: f.text.clone() } }
+    let value = sorted(files.map { f => f.path.clone() })
     morphir_ir_fs.write_directory(task.output, tree) catch { e => { fail unwritable(e.path, e.message) } }
-    write_record(task, Record { value: paths.clone(), installed: old.installed, completed_at: .Some(now()), is_tombstone: false })?
-    Generated { output: task.output.clone(), paths, warnings: old.warnings }
+    let record = Record { value, installed: old.installed, completed_at: .Some(now()), is_tombstone: false }
+    write_record(task, record)?
+    (record, old.warnings)
 }
 
 /// Changes the record to a tombstone and removes the code of the last run. The record comes first, so after

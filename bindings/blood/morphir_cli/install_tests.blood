@@ -1,0 +1,264 @@
+namespace morphir_cli
+
+const INSTALL: str = "generate m.json -o generated"
+
+/// A type that gives a struct. An alias of `Unit` gives no code.
+const RECORD_TYPE: str = r#"{"Record":{"fields":{"age":"morphir/SDK:basics#int"}}}"#
+
+/// The environment of a user with a home directory.
+priv fn with_home() -> std.sys.EnvMap fails { std.Malformed } { std.sys.EnvMap.from([("HOME", "/home")])? }
+
+priv fn write_model(items: Vec<(str, str)>) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.write_text("m.json", modules(items))? }
+
+/// The installed files in the record. The file systems for tests have no current directory, so the full path of
+/// `generated` is the same text there.
+priv fn listed() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.NotFound } { record()?.installed_in("generated") }
+
+/// The identity and the time of each file, which change when the program writes the file again.
+priv fn stamps(root: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let out: Vec<str> = []
+    for path in files_in(root)?.keys() {
+        let stat = std.sys.Fs.lstat("$root/$path")?
+        out.push("$path ${stat.inode} ${stat.modified.ns}")
+    }
+    out.sort()
+    out
+}
+
+/// The end of each message about a problem in the directory.
+const KEPT: str = "nothing changed in generated; the generated code is in .morphir/out/generate/blood.dest\n"
+
+test "an installation writes the code one time" {
+    provide { std.sys.MemFs, std.sys.Env.Fixed(with_home()?), std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+        write_model([good("a")])?
+        let count = expected(modules([good("a")])).len()
+        let first = in_world(words(INSTALL))
+        std.r#test.assert_eq("first", first, told(0, "Generated Blood code: m.json (4.0.0) to $DEST ($count files)\nInstalled in generated: $count written, 0 unchanged, 0 removed\n"))
+        assert files_in("generated")? == expected(modules([good("a")]))
+        assert listed()? == record()?.value
+        let before = stamps("generated")?
+        assert in_world(words(INSTALL)).err.ends_with("\nInstalled in generated: 0 written, $count unchanged, 0 removed\n")
+        assert stamps("generated")? == before && listed()? == record()?.value
+        // A run without an installation keeps the list and the files.
+        assert in_world(words("generate m.json")).code == 0
+        assert stamps("generated")? == before && listed()? == record()?.value
+        // The lock has the name that the .NET CLI gives it.
+        assert names("/home/.morphir/locks/install")? == "e0cb800a5ccda4cb1b2ad7990de082aa.lock"
+    }
+}
+
+test "only the files of the program change" {
+    provide { std.sys.MemFs, std.sys.Env.Fixed(with_home()?), std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+        write_model([good("a"), good("x/quotes")])?
+        assert in_world(words(INSTALL)).code == 0
+        let mine = [("package.lock", "lock"), (".blood/cache", "cache"), ("p/my_tests.blood", "tests")]
+        std.sys.Fs.make_dir_all("generated/.blood")?
+        for (path, text) in mine { std.sys.write_text("generated/$path", text)? }
+        std.sys.write_text("generated/p/a.blood", "changed by hand")?
+        write_model([good("a"), good("b")])?
+        for line in [INSTALL, "$INSTALL --replace"] {
+            let found = in_world(words(line))
+            assert found.code == 0
+            if line == INSTALL { assert found.err.ends_with(": 2 written, ${record()?.value.len() - 2} unchanged, 1 removed\n") }
+            let want = expected(modules([good("a"), good("b")]))
+            for (path, text) in mine { want.insert("$path", "$text") }
+            assert files_in("generated")? == want
+            // The directory of the module that went away was empty.
+            assert !std.sys.Fs.exists("generated/p/x")?
+        }
+    }
+}
+
+test "a file of the user in the place of a generated file stops the installation" {
+    provide { std.sys.MemFs, std.sys.Env.Fixed(with_home()?), std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+        write_model([good("a")])?
+        assert in_world(words(INSTALL)).code == 0
+        std.sys.write_text("generated/p/mine.blood", "mine")?
+        std.sys.write_text("generated/p/own.blood", "own")?
+        write_model([("a", RECORD_TYPE), good("mine"), good("own")])?
+        let before = stamps("generated")?
+        let list = listed()?
+        let found = in_world(words(INSTALL))
+        let reason = "this file is different from the generated file, and the program did not install it; use --replace to replace it"
+        std.r#test.assert_eq("text", found, told(2, "generated/p/mine.blood: error[cannot_write]: $reason\ngenerated/p/own.blood: error[cannot_write]: $reason\n2 problems; $KEPT"))
+        assert stamps("generated")? == before && listed()? == list
+        // The code is complete, only not installed.
+        assert files_in(DEST)?.len() == record()?.value.len() && !record()?.is_tombstone
+        assert in_world(words("$INSTALL --replace")).code == 0
+        assert files_in("generated")? == files_in(DEST)? && listed()? == record()?.value
+    }
+}
+
+test "generated code without a list can be taken over" {
+    provide { std.sys.MemFs, std.sys.Env.Fixed(with_home()?), std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+        write_model([good("a"), good("old")])?
+        assert in_world(words(INSTALL)).code == 0
+        let before = stamps("generated")?
+        // A new clone has the generated code and no out directory.
+        std.sys.Fs.remove_tree(".morphir")?
+        assert in_world(words(INSTALL)).err.contains(": 0 written, ")
+        assert stamps("generated")? == before && listed()? == record()?.value
+        std.sys.Fs.remove_tree(".morphir")?
+        write_model([("a", RECORD_TYPE)])?
+        let found = in_world(words(INSTALL))
+        assert found.code == 2 && found.err.contains("generated/p/a.blood: error[cannot_write]: ") && found.err.contains("--replace")
+        assert stamps("generated")? == before
+        assert in_world(words("$INSTALL --replace")).code == 0
+        // No list has this file, so it stays.
+        assert std.sys.Fs.exists("generated/p/old.blood")? && !listed()?.contains("p/old.blood")
+    }
+}
+
+test "options of an installation" {
+    provide { std.sys.MemFs, std.sys.Env.Fixed(with_home()?), std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+        write_model([good("a")])?
+        assert in_world(words("generate m.json --replace")) == told(2, "error: --replace is only for an installation; give the directory with --output\n")
+        assert in_world(["generate", "m.json", "--output", ""]).code == 2
+        assert names(".")? == "m.json"
+    }
+}
+
+test "a list with a path outside removes nothing" {
+    for path in ["../notes.txt", "/notes.txt", "p/../../notes.txt", "", "p\\\\x"] {
+        provide { std.sys.MemFs, std.sys.Env.Fixed(with_home()?), std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+            write_old_run()?
+            std.sys.write_text(RECORD, INSTALLED.replace("/work/generated", "generated").replace("p/m.blood", path))?
+            std.sys.write_text("/notes.txt", "mine")?
+            std.sys.Fs.make_dir_all("generated")?
+            write_model([good("a")])?
+            let found = in_world(words(INSTALL))
+            assert found.code == 2 && found.err.contains("the record of the last run has this path") && found.err.ends_with("1 problem; $KEPT")
+            if path == "../notes.txt" { assert found.err.starts_with("generated/../notes.txt: ") }
+            assert std.sys.Fs.read_text("/notes.txt")? == "mine" && files_in("generated")?.is_empty()
+        }
+    }
+}
+
+test "an installation does not go through a link" {
+    for is_listed in [false, true] {
+        provide { std.sys.MemFs, std.sys.Env.Fixed(with_home()?), std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+            write_model([good("a")])?
+            if is_listed { assert in_world(words(INSTALL)).code == 0; std.sys.Fs.rename("generated/p", "elsewhere")? } else {
+                std.sys.Fs.make_dir_all("elsewhere")?
+                std.sys.Fs.make_dir_all("generated")?
+            }
+            std.sys.Fs.symlink("../elsewhere", "generated/p")?
+            // Now the package has another name, so the link is only in the list.
+            if is_listed { std.sys.write_text("m.json", modules([good("a")]).replace("\"packageName\":\"p\"", "\"packageName\":\"q\""))? }
+            let before = files_in("elsewhere")?
+            let found = in_world(words(INSTALL))
+            std.r#test.assert_eq("text", found, told(2, "generated/p: error[cannot_write]: this is a symbolic link, which can lead out of the directory\n1 problem; $KEPT"))
+            assert files_in("elsewhere")? == before && !std.sys.Fs.exists("generated/q")?
+        }
+    }
+}
+
+test "the directory of an installation can be a link" {
+    provide { std.sys.MemFs, std.sys.Env.Fixed(with_home()?), std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+        std.sys.Fs.make_dir_all("real")?
+        std.sys.Fs.symlink("real", "generated")?
+        write_model([good("a")])?
+        assert in_world(words(INSTALL)).code == 0
+        assert files_in("real")? == files_in(DEST)?
+        assert record()?.installed_in("real") == record()?.value
+    }
+}
+
+test "an installation cannot be in the output of the task" {
+    for directory in [DEST, "$DEST/p", ".morphir/./out/generate/BLOOD.dest"] {
+        for is_first in [true, false] {
+            provide { std.sys.MemFs, std.sys.Env.Fixed(with_home()?), std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+                write_model([good("a")])?
+                if !is_first { write_old_run()? }
+                let found = in_world(["generate", "m.json", "-o", directory.clone()])
+                assert found.code == 2 && found.err == "$directory: error[cannot_write]: each run removes the files in $DEST; use another directory\n"
+                assert std.sys.Fs.exists("$DEST/old.blood")? == !is_first && std.sys.Fs.exists(RECORD)? == !is_first
+            }
+        }
+    }
+}
+
+test "a model that fails does not change installed files" {
+    provide { std.sys.MemFs, std.sys.Env.Fixed(with_home()?), std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+        write_model([good("a"), good("b")])?
+        assert in_world(words(INSTALL)).code == 0
+        let before = stamps("generated")?
+        write_model([("a", "")])?
+        assert in_world(words(INSTALL)).code == 1
+        assert stamps("generated")? == before
+        write_model([good("a")])?
+        assert in_world(words(INSTALL)).err.contains(" 1 removed\n")
+        assert files_in("generated")? == files_in(DEST)?
+    }
+}
+
+test "without a home, the lock is in the out directory" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+        write_model([good("a")])?
+        let found = in_world(words(INSTALL))
+        assert found.code == 0 && found.err.starts_with("generated: warning[install_lock_not_shared]: ")
+        assert names(".morphir/out/install-locks")?.len() == 37
+    }
+}
+
+test "an installation waits for another project" {
+    provide { std.sys.MemFs, std.sys.Env.Fixed(with_home()?), std.sys.Clock.Fixed, std.sys.Stdio.Capture } {
+        write_model([good("a")])?
+        assert in_world(words(INSTALL)).code == 0
+        write_model([good("b")])?
+        let lock = "/home/.morphir/locks/install/${names("/home/.morphir/locks/install")?}"
+        let before = stamps("generated")?
+        // The file system in memory gives an error and does not wait.
+        let found = std.sys.Fs.with_lock(lock, .Exclusive) { => in_world(words(INSTALL)) }?
+        assert found.code == 2 && std.sys.Stdio.Capture.stderr_text()?.ends_with("Waiting for $lock.\n")
+        assert stamps("generated")? == before
+    }
+}
+
+test "after a disk error the same command completes the installation" {
+    let faults: Vec<std.sim.SimFsFaults> = []
+    for i in 1..260 {
+        faults.push(std.sim.SimFsFaults { eio_at: i, ..NO_FAULTS })
+        faults.push(std.sim.SimFsFaults { meta_eio_at: i, ..NO_FAULTS })
+        faults.push(std.sim.SimFsFaults { short_write_at: i, ..NO_FAULTS })
+        faults.push(std.sim.SimFsFaults { read_eio_at: i, ..NO_FAULTS })
+    }
+    for i in 1..40 { faults.push(std.sim.SimFsFaults { space: i * 5000, ..NO_FAULTS }) }
+    let old = modules([good("a"), good("x/quotes")])
+    let new = modules([("a", RECORD_TYPE), good("b")])
+    let want = expected(new)
+    want.insert("p/my_tests.blood", "tests")
+    let mixed: u64 = 0
+    for f in faults {
+        provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Fixed(with_home()?), std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+            std.sys.write_text("m.json", old)?
+            assert in_world(words(INSTALL)).code == 0
+            std.sys.write_text("generated/p/my_tests.blood", "tests")?
+            std.sys.write_text("m.json", new)?
+            std.sim.Disk.faults(f)
+            let found = in_world(words(INSTALL))
+            std.sim.Disk.faults(NO_FAULTS)
+            assert found.code == 0 || found.code == 2
+            if found.code == 0 { assert files_in("generated")? == want }
+            if found.err.contains("generated can have old and new files now; run the same command again") { mixed += 1 }
+            // No installed file is out of the list, so the next run knows each file that it can change.
+            assert in_world(words(INSTALL)).code == 0
+            assert files_in("generated")? == want && !std.sys.Fs.exists("generated/p/x")?
+            assert listed()? == record()?.value
+        }
+    }
+    assert mixed > 0
+}
+
+test "the JSON result of an installation" {
+    provide { std.sys.MemFs, std.sys.Env.Fixed(with_home()?), std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+        write_model([good("a"), good("b")])?
+        assert in_world(words(INSTALL)).code == 0
+        write_model([("a", RECORD_TYPE)])?
+        let found = in_world(words("$INSTALL --json"))
+        let same: Vec<str> = []
+        for path in record()?.value { if path != "p/a.blood" { same.push("\"$path\"") } }
+        assert found.code == 0 && found.err == ""
+        assert found.out.contains("],\"installed\":{\"directory\":\"generated\",\"writtenPaths\":[\"p/a.blood\"],\"unchangedPaths\":[${std.text.join(same, ",")}],\"removedPaths\":[\"p/b.blood\"]}},\"diagnostics\":[]}\n")
+    }
+}

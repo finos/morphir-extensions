@@ -209,7 +209,13 @@ command repairs it, because step 2 put each file that the program wrote into the
 <p>The specification removes the new files after an error, and writes the list at the end. When the program is stopped between the two, the list misses files, and the next run refuses them.
 Our order does not have this case.</p>
 <p>The lock of the directory is <code>locks/install/&lt;hash&gt;.lock</code> in the Morphir home (<code>MORPHIR_HOME</code>, or <code>~/.morphir</code>), as in the specification. Two projects that
-install in one directory thus take turns. The name of the lock file follows the .NET CLI: the first 32 digits of the SHA-256 of the path.</p>
+install in one directory thus take turns. The name of the lock file follows the .NET CLI: the first 32 digits of the SHA-256 of the path, in small
+letters when the file system ignores the case. Without a home directory, the lock is in <code>install-locks</code> of the out directory, and the program gives the warning
+<code>install_lock_not_shared</code>.</p>
+<p>Result of the comparison with the .NET CLI 0.5.0-alpha.7 on macOS: both CLIs used one out directory and the target <code>blood</code> in turns. Each kept the list of the
+other, replaced a changed file that the other installed, and used the same lock file. The .NET CLI also accepted our tombstone. The .NET CLI writes a record only for a
+document tree and an extension that agrees to MEP 0.2.0-draft.2 or draft.1. Our extension refuses its first offer, so a throwaway program between the two changed the offer.</p>
+<p>The first installation of the Liquidity Coverage Ratio example (101 files) takes 1.0 s on macOS, because each file must be on the disk, and the next one 0.13 s.</p>
 
 <h3 id="gen-7">GEN-7. Results</h3>
 <pre><code class="language-json">{

@@ -30,6 +30,23 @@ fn Record.tombstone(r: Record) -> Record {
     Record { value: [], installed: r.installed.clone(), completed_at: r.completed_at.clone(), is_tombstone: true }
 }
 
+/// The list of the files in a directory.
+fn Record.installed_in(r: Record, directory: str) -> Vec<str> {
+    for i in r.installed { if i.directory == directory { return i.paths.clone() } }
+    []
+}
+
+/// The record with another list for one directory.
+fn Record.with_installed(r: Record, directory: str, paths: Vec<str>) -> Record {
+    let out = r.clone()
+    let item = Installed { directory: directory.clone(), paths: paths.clone() }
+    for i in 0..out.installed.len() {
+        if out.installed[i].directory == directory { out.installed[i] = item; return out }
+    }
+    out.installed.push(item)
+    out
+}
+
 fn Record.text(r: Record) -> str {
     let w = std.json.Writer.new()
     w.begin_object()

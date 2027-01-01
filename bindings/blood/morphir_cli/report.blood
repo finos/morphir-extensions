@@ -75,7 +75,7 @@ pub enum Success {
         output_layout: Layout
         file_count: u64
     }
-    Generated { input: str, input_layout: Layout, input_version: morphir_ir.FormatVersion, target: Language, output: str, paths: Vec<str> }
+    Generated { input: str, input_layout: Layout, input_version: morphir_ir.FormatVersion, target: Language, output: str, paths: Vec<str>, installation: Option<Installation> }
 }
 
 @derive(Eq, Show)
@@ -109,15 +109,17 @@ pub fn Report.outcome(r: Report, json: bool) -> Outcome {
         .Done(.Migrated { input, output, input_version, output_version, .. }) => {
             err.push("Migration complete: ${printable(input)} (${input_version.text()}) to ${printable(output)} (${output_version.text()})\n")
         }
-        .Done(.Generated { input, input_version, output, paths, .. }) => {
+        .Done(.Generated { input, input_version, output, paths, installation, .. }) => {
             err.push("Generated Blood code: ${printable(input)} (${input_version.text()}) to ${printable(output)} (${paths.len()} files)\n")
+            if installation is .Some(i) {
+                err.push("Installed in ${printable(i.directory)}: ${i.written.len()} written, ${i.unchanged.len()} unchanged, ${i.removed.len()} removed\n")
+            }
         }
         .Failed { error, message } => {
-            // The line of the diagnostic already has the message for the other codes.
-            match error {
-                .InvalidModel | .CannotGenerate | .Syntax => err.push(closed(message)),
-                .CannotRead | .CannotConvert | .CannotWrite => {}
-            }
+            // A command that stops at its first problem has the message in the line of the diagnostic.
+            let is_told = false
+            for d in r.diagnostics { if message == "${d.file}: ${d.message}" { is_told = true } }
+            if !is_told { err.push(closed(message)) }
         }
     }
     Outcome { code, out, err }
@@ -220,13 +222,22 @@ priv fn write_success(mut w: std.json.Writer, success: Success) {
             w.field_str("outputLayout", output_layout.text())
             w.field_u64("fileCount", file_count)
         }
-        .Generated { input, input_layout, input_version, target, output, paths } => {
+        .Generated { input, input_layout, input_version, target, output, paths, installation } => {
             w.field_str("input", input)
             w.field_str("inputLayout", input_layout.text())
             w.field_str("inputVersion", input_version.text())
             w.field_str("target", target.text())
             w.field_str("output", output)
             write_list(mut w, "paths", paths)
+            if installation is .Some(i) {
+                w.key("installed")
+                w.begin_object()
+                w.field_str("directory", i.directory)
+                write_list(mut w, "writtenPaths", i.written)
+                write_list(mut w, "unchangedPaths", i.unchanged)
+                write_list(mut w, "removedPaths", i.removed)
+                w.end_object()
+            }
         }
     }
     w.end_object()

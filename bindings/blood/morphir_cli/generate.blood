@@ -13,6 +13,10 @@ pub fn Language.text(l: Language) -> str { match l { .Blood => "blood" } }
 pub struct Generate {
     @cli.Command(positional: true, help: "A JSON file, or the directory of a JSON document tree")
     input: str,
+    @cli.Command(short: "o", value_name: "DIRECTORY", help: "Also install the code in this directory. Your own files there stay")
+    output: Option<str>,
+    @cli.Command(help: "With --output, replace different files that the program did not install")
+    replace: bool,
     @cli.Command(value_name: "LANGUAGE", default: "blood", help: "The language of the code")
     target: Language,
     @cli.Command(value_name: "DIRECTORY", help: "The out directory. Default: MORPHIR_OUT_DIR, or .morphir/out")
@@ -25,8 +29,8 @@ pub struct Generate {
 
 /// Generates code from a Library. The type shows that it cannot change a model.
 pub fn generate(options: Generate) -> Outcome needs { ModelInput, CodeOutput } {
-    if options.out_dir is .Some(path) && path.is_empty() {
-        return Report { command: "generate", end: .Failed { error: .Syntax, message: "error: --out-dir needs the name of a directory" }, diagnostics: [] }.outcome(options.json)
+    if options.conflict() is .Some(message) {
+        return Report { command: "generate", end: .Failed { error: .Syntax, message: "error: $message" }, diagnostics: [] }.outcome(options.json)
     }
     let out = CodeOutput.out_directory(options.out_dir)
     let model = ModelInput.load(options.input, options.input_format is .Some(_)) catch { e => {
@@ -35,6 +39,13 @@ pub fn generate(options: Generate) -> Outcome needs { ModelInput, CodeOutput } {
         return if e.error == ErrorCode.CannotRead { report.outcome(options.json) } else { logged(options, out.path, report) }
     } }
     logged(options, out.path, generated(options, out, model))
+}
+
+priv fn Generate.conflict(g: Generate) -> Option<str> {
+    if g.out_dir is .Some(path) && path.is_empty() { return .Some("--out-dir needs the name of a directory") }
+    if g.output is .Some(path) && path.is_empty() { return .Some("--output needs the name of a directory") }
+    if g.replace && g.output is .None { return .Some("--replace is only for an installation; give the directory with --output") }
+    .None
 }
 
 priv fn generated(options: Generate, out: OutDirectory, model: Model) -> Report needs { CodeOutput } {
@@ -60,10 +71,12 @@ priv fn generated(options: Generate, out: OutDirectory, model: Model) -> Report 
         let problems: str = if count == 1 { "1 problem" } else { "$count problems" }
         return Report { command: "generate", end: .Failed { error: .CannotGenerate, message: "$problems; no code was generated" }, diagnostics }
     }
-    let done = CodeOutput.publish(out.path, made.files) catch { e => {
-        let report = e.report("generate")
-        diagnostics.append_cloned(report.diagnostics)
-        return Report { command: report.command.clone(), end: report.end.clone(), diagnostics }
+    let install: Option<Install> = if options.output is .Some(path) { .Some(Install { directory: "$path", replace: options.replace }) } else { .None }
+    let done = CodeOutput.publish(out.path, made.files, install) catch { e => {
+        for p in e.problems { diagnostics.append_cloned(p.report("generate").diagnostics) }
+        let problems: str = if e.problems.len() == 1 { "1 problem" } else { "${e.problems.len()} problems" }
+        let message: str = if e.state.is_empty() { "${e.problems[0].path}: ${e.problems[0].message}" } else { "$problems; ${e.state}" }
+        return Report { command: "generate", end: .Failed { error: .CannotWrite, message }, diagnostics }
     } }
     diagnostics.append_cloned(done.warnings)
     Report {
@@ -75,6 +88,7 @@ priv fn generated(options: Generate, out: OutDirectory, model: Model) -> Report 
             target: options.target
             output: done.output
             paths: done.paths
+            installation: done.installation
         })
         diagnostics
     }

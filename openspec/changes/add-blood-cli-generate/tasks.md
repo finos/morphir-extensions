@@ -17,13 +17,13 @@ Bead `morphir-mhhw` (label `repo:morphir-extensions`). The three groups can be o
 
 ## 2. `--output`
 
-- [ ] 2.1 Find what to write, keep and remove before the first change, and refuse files of the user, links and wrong lists (GEN-5); verify each
+- [x] 2.1 Find what to write, keep and remove before the first change, and refuse files of the user, links and wrong lists (GEN-5); verify each
   scenario of "Files of the user stay", "Generated code without a list can be taken over" and "An installation stays in its directory".
-- [ ] 2.2 Write the changes in the order of GEN-6, with the lock of the directory; verify each scenario of "Generated code can be installed", and with a disk
+- [x] 2.2 Write the changes in the order of GEN-6, with the lock of the directory; verify each scenario of "Generated code can be installed", and with a disk
   error at each step that the next run succeeds and gives the files of a first run.
-- [ ] 2.3 Add `--output`, `--replace` and generated code in Git to the README; verify the README commands with the test, and a workspace with
+- [x] 2.3 Add `--output`, `--replace` and generated code in Git to the README; verify the README commands with the test, and a workspace with
   `generated/*` as members with `blood check` and a program that calls a generated function.
-- [ ] 2.4 Compare the record with the .NET CLI by hand: its reader accepts our record, and our command keeps the installed files of a record that it
+- [x] 2.4 Compare the record with the .NET CLI by hand: its reader accepts our record, and our command keeps the installed files of a record that it
   wrote; verify that the result and the CLI version are in the design.
 
 ## 3. Integration
