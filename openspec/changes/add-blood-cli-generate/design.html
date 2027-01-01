@@ -127,6 +127,8 @@ service CodeOutput {
     fn publish(files: Vec&lt;morphir_blood_gen.SourceFile&gt;, to: Option&lt;Install&gt;) -&gt; Published fails { CodeError };
     /// Records that the run gave no code.
     fn failed() fails { CodeError };
+    /// Replaces the log of the last run.
+    fn log(text: str) fails { CodeError };
 }
 
 fn generate(options: Generate) -&gt; Outcome needs { ModelInput, CodeOutput }</code></pre>
@@ -140,6 +142,7 @@ environment and the clock.</p>
   blood.dest/workspace.blood          # the code; each run removes the old content first
   blood.dest/pricing/quotes.blood
   blood.json                          # the record
+  blood.log                           # the time and the messages of the last run
   blood.lock                          # two runs take turns</code></pre>
 <pre><code class="language-json">{
   "schema": 1,
@@ -151,8 +154,11 @@ environment and the clock.</p>
   "completedAt": "2027-01-01T10:00:00Z"
 }</code></pre>
 <p>This is the schema of finos/morphir, which the .NET CLI writes too. Before a run removes <code>blood.dest</code>, it changes the old record to a tombstone: a record with
-<code>"tombstone": true</code> and an empty <code>value</code>, which keeps <code>installed</code>. A run that fails leaves the tombstone. Thus no tool uses the code of an older
+<code>"tombstone": true</code> and an empty <code>value</code>, which keeps <code>installed</code>. A run that fails leaves the tombstone; the first run of a task leaves only its log when it fails. Thus no tool uses the code of an older
 model by mistake, and the next run still knows its installed files.</p>
+<p>Mill writes a log beside the output and the record of a task. The specification follows Mill, but it does not name a log yet, so
+<code>blood.log</code> is an addition. It has the text that the user sees, after one line with the time, the version and the input. Thus also a first run that fails shows that it
+happened. The log is replaced in one step and needs no lock: when two runs end at the same time, it has the text of one of them.</p>
 <p>The out directory is <code>--out-dir</code>, or <code>MORPHIR_OUT_DIR</code>, or <code>.morphir/out</code> in the current directory. The specification also reads
 <code>out_dir</code> and the workspace members from <code>morphir.toml</code>. This CLI reads no configuration yet, and the standard library of Blood has no TOML reader. When there is
 such a file in the current directory or above it, the program gives a warning that names <code>--out-dir</code>. A later change adds the configuration for all commands.</p>

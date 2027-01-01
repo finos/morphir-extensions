@@ -1,0 +1,101 @@
+/// The command `generate`.
+namespace morphir_cli
+
+/// The languages that this version generates.
+@derive(cli.Value, Copy, Eq, Show)
+pub enum Language { Blood }
+
+/// The name of the language in options and JSON results.
+pub fn Language.text(l: Language) -> str { match l { .Blood => "blood" } }
+
+/// The options of `generate`.
+@derive(cli.Command)
+pub struct Generate {
+    @cli.Command(positional: true, help: "A JSON file, or the directory of a JSON document tree")
+    input: str,
+    @cli.Command(value_name: "LANGUAGE", default: "blood", help: "The language of the code")
+    target: Language,
+    @cli.Command(value_name: "DIRECTORY", help: "The out directory. Default: MORPHIR_OUT_DIR, or .morphir/out")
+    out_dir: Option<str>,
+    @cli.Command(value_name: "FORMAT", help: "The format of the input, for a file with another extension")
+    input_format: Option<Format>,
+    @cli.Command(help: "Write the result as JSON to the standard output")
+    json: bool,
+}
+
+/// Generates code from a Library. The type shows that it cannot change a model.
+pub fn generate(options: Generate) -> Outcome needs { ModelInput, CodeOutput } {
+    if options.out_dir is .Some(path) && path.is_empty() {
+        return Report { command: "generate", end: .Failed { error: .Syntax, message: "error: --out-dir needs the name of a directory" }, diagnostics: [] }.outcome(options.json)
+    }
+    let out = CodeOutput.out_directory(options.out_dir)
+    let model = ModelInput.load(options.input, options.input_format is .Some(_)) catch { e => {
+        let report = e.report("generate")
+        // Without an input there is no run, so a wrong name does not make an out directory.
+        return if e.error == ErrorCode.CannotRead { report.outcome(options.json) } else { logged(options, out.path, report) }
+    } }
+    logged(options, out.path, generated(options, out, model))
+}
+
+priv fn generated(options: Generate, out: OutDirectory, model: Model) -> Report needs { CodeOutput } {
+    let diagnostics = model.warnings.clone()
+    if out.unread is .Some(file) {
+        diagnostics.push(Diagnostic {
+            severity: .Warning, code: "configuration_not_read", file: file.clone(), path: ""
+            message: "this version does not read the configuration, so the code goes to ${out.path} in the current directory; use --out-dir to select another place"
+        })
+    }
+    let made = morphir_blood_gen.from_file(model.file)
+    let count: u64 = 0
+    for d in made.diagnostics {
+        if d.severity == morphir_blood_gen.Severity.Error { count += 1 }
+        diagnostics.push(code_problem(options.input, d))
+    }
+    if !made.succeeded() {
+        let left: Vec<Diagnostic> = CodeOutput.failed(out.path) catch { e => [Diagnostic {
+            severity: .Warning, code: ErrorCode.CannotWrite.text(), file: e.path.clone(), path: ""
+            message: "the code of an earlier run can still be there: ${e.message}"
+        }] }
+        diagnostics.append_cloned(left)
+        let problems: str = if count == 1 { "1 problem" } else { "$count problems" }
+        return Report { command: "generate", end: .Failed { error: .CannotGenerate, message: "$problems; no code was generated" }, diagnostics }
+    }
+    let done = CodeOutput.publish(out.path, made.files) catch { e => {
+        let report = e.report("generate")
+        diagnostics.append_cloned(report.diagnostics)
+        return Report { command: report.command.clone(), end: report.end.clone(), diagnostics }
+    } }
+    diagnostics.append_cloned(done.warnings)
+    Report {
+        command: "generate"
+        end: .Done(.Generated {
+            input: options.input.clone()
+            input_layout: model.layout
+            input_version: model.layout.version(model.file)
+            target: options.target
+            output: done.output
+            paths: done.paths
+        })
+        diagnostics
+    }
+}
+
+/// Writes the text for people to the log, also when the user gets JSON. A log that cannot be written does not
+/// change the result of the run.
+priv fn logged(options: Generate, out: str, report: Report) -> Outcome needs { CodeOutput } {
+    let diagnostics = report.diagnostics.clone()
+    CodeOutput.log(out, "generate ${printable(options.input)}\n${report.outcome(false).err}") catch { e => {
+        diagnostics.push(Diagnostic { severity: .Warning, code: "log_not_written", message: e.message.clone(), file: e.path.clone(), path: "" })
+    } }
+    Report { command: report.command.clone(), end: report.end.clone(), diagnostics }.outcome(options.json)
+}
+
+/// A message of the generator. Its text starts with the name of the definition, if there is one.
+priv fn code_problem(input: str, d: morphir_blood_gen.Diagnostic) -> Diagnostic {
+    let (path, definition): (str, Option<str>) = match d.place {
+        .Input { pointer } => (pointer.clone(), .None),
+        .Definition { name } => ("", .Some(name.clone())),
+    }
+    let severity: Severity = match d.severity { .Error => .Error, .Warning => .Warning }
+    Diagnostic { severity, code: d.code.clone(), message: d.message.clone(), file: input.clone(), path, definition }
+}

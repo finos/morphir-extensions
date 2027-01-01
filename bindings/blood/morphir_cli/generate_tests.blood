@@ -1,0 +1,350 @@
+namespace morphir_cli
+
+const DEST: str = ".morphir/out/generate/blood.dest"
+const LOG: str = ".morphir/out/generate/blood.log"
+const RECORD: str = ".morphir/out/generate/blood.json"
+
+/// Runs any command line with the files, the environment and the clock of the caller.
+priv fn in_world(args: Vec<str>) -> Outcome needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio } {
+    provide { DiskInput, DiskOutput, DiskCode } { run(args) }
+}
+
+/// A Library of the package `p` with an alias of a type in each module. The type `""` has no Blood form.
+priv fn modules(items: Vec<(str, str)>) -> str {
+    let parts: Vec<str> = []
+    for (name, text) in items {
+        let content: str = if text.is_empty() { r#""morphir/SDK:list#list""# } else { text.clone() }
+        parts.push("\"$name\":{\"Public\":{\"types\":{\"t\":{\"Public\":{\"TypeAliasDefinition\":{\"typeParams\":[],\"typeExp\":$content}}}},\"values\":{}}}")
+    }
+    "{\"formatVersion\":4,\"distribution\":{\"Library\":{\"packageName\":\"p\",\"dependencies\":{},\"def\":{\"modules\":{${std.text.join(parts, ",")}}}}}}"
+}
+
+/// The message for the type of a module without a Blood form.
+const REASON: str = "has a problem in its target: `morphir/SDK:list#list` has 0 type arguments and needs 1"
+
+/// A module that becomes Blood code.
+priv fn good(name: str) -> (str, str) { (name.clone(), UNIT) }
+
+/// Each file under a directory with its text.
+priv fn files_in(root: str) -> Map<str, str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let out: Map<str, str> = Map.new()
+    let open: Vec<str> = [""]
+    let next: u64 = 0
+    while next < open.len() {
+        let dir = open[next].clone()
+        next += 1
+        for e in std.sys.Fs.list("$root/$dir")? {
+            let path: str = "$dir${e.name}"
+            if e.kind == std.sys.FileKind.Dir { open.push("$path/") } else { out.insert(path.clone(), std.sys.Fs.read_text("$root/$path")?) }
+        }
+    }
+    out
+}
+
+/// The files that the generator gives for a model.
+priv fn expected(model: str) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for f in morphir_blood_gen.from_json(model).files { out.insert(f.path.clone(), f.text.clone()) }
+    out
+}
+
+priv fn record() -> Record needs { std.sys.Fs } fails { std.sys.IoError, std.NotFound } { read_record(std.sys.Fs.read(RECORD)?).get()? }
+
+/// A record of an earlier run that also installed files.
+const INSTALLED: str = r#"{"schema":1,"task":"generate/blood","module":"","inputs":[],"value":["old.blood"],"installed":{"/work/generated":["p/m.blood"]},"completedAt":"2026-01-01T00:00:00Z"}"#
+
+priv fn write_old_run() needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(DEST)?
+    std.sys.write_text("$DEST/old.blood", "old")?
+    std.sys.write_text(RECORD, INSTALLED)?
+}
+
+test "the first run writes the code and the record" {
+    provide { std.sys.Host } {
+        let model = std.sys.Fs.read_text("samples/pricing/model.json")?
+        provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Capture } {
+            std.sys.write_text("pricing.json", model)?
+            let want = expected(model)
+            std.r#test.assert_eq("text", in_world(words("generate pricing.json")), told(0, "Generated Blood code: pricing.json (4.0.0) to $DEST (${want.len()} files)\n"))
+            assert files_in(DEST)? == want
+            assert names(".morphir/out/generate")? == "blood.dest blood.json blood.lock blood.log"
+            assert std.sys.Stdio.Capture.stderr_text()? == "" && std.sys.Stdio.Capture.stdout_text()? == ""
+            let paths: Vec<str> = want.keys()
+            paths.sort()
+            assert record()? == Record { value: paths, installed: [], completed_at: .Some("1970-01-01T00:00:00Z"), is_tombstone: false }
+        }
+    }
+}
+
+test "the text of a record" {
+    let r = Record { value: ["a.blood"], installed: [Installed { directory: "/work/generated", paths: ["a.blood"] }], completed_at: .Some("2027-01-01T10:00:00Z"), is_tombstone: false }
+    std.r#test.assert_eq("record", r.text(), r#"{
+  "schema": 1,
+  "task": "generate/blood",
+  "module": "",
+  "inputs": [],
+  "value": [
+    "a.blood"
+  ],
+  "installed": {
+    "/work/generated": [
+      "a.blood"
+    ]
+  },
+  "completedAt": "2027-01-01T10:00:00Z"
+}
+"#)
+    assert read_record(r.text()) == .Some(r.clone())
+    let stone = r.tombstone()
+    assert stone.text().contains("\"tombstone\": true") && stone.text().contains("\"value\": []")
+    assert read_record(stone.text()) == .Some(stone.clone())
+}
+
+test "a record of another form is not read" {
+    for (old, new) in [("\"schema\":1", "\"schema\":2"), ("generate/blood", "generate/scala"), ("[\"old.blood\"]", "[1]"), ("[\"p/m.blood\"]", "{}"), ("{\"schema\"", "{\"schema")] {
+        assert INSTALLED.contains(old) && read_record(INSTALLED.replace(old, new)) is .None
+    }
+    assert read_record(INSTALLED) is .Some(_)
+}
+
+test "each version and a tree give equal code" {
+    provide { std.sys.Host } {
+        let v1 = std.sys.Fs.read_text("$FIXTURES/v1/rentals.json")?
+        provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+            std.sys.write_text("1.json", v1)?
+            assert in_world(words("migrate 1.json -o 4.morphir-dist")).code == 0
+            let found = in_world(words("generate 1.json --out-dir a"))
+            assert found.code == 0 && found.err.contains("(1.0.0) to a/generate/blood.dest (")
+            assert in_world(words("generate 4.morphir-dist --out-dir b --target blood")).code == 0
+            let code = files_in("a/generate/blood.dest")?
+            assert code.len() > 5 && code == files_in("b/generate/blood.dest")?
+        }
+    }
+}
+
+test "a wrong option writes nothing" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+        std.sys.write_text("m.json", v4_library(UNIT))?
+        let found = in_world(words("generate m.json --target scala"))
+        assert found.code == 2 && found.err.contains("blood")
+        let empty = in_world(["generate", "m.json", "--out-dir", ""])
+        assert empty == told(2, "error: --out-dir needs the name of a directory\n")
+        assert in_world(words("generate")).code == 2
+        assert names(".")? == "m.json"
+    }
+}
+
+test "the code of a module that is not in the model any more goes away" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+        std.sys.write_text("m.json", modules([good("lines"), good("quotes")]))?
+        assert in_world(words("generate m.json")).code == 0
+        assert std.sys.Fs.exists("$DEST/p/quotes.blood")?
+        std.sys.write_text("m.json", modules([good("lines")]))?
+        assert in_world(words("generate m.json")).code == 0
+        assert !std.sys.Fs.exists("$DEST/p/quotes.blood")? && std.sys.Fs.exists("$DEST/p/lines.blood")?
+        assert !record()?.value.contains("p/quotes.blood")
+    }
+}
+
+test "the option comes before the environment" {
+    let variables = std.sys.EnvMap.from([("MORPHIR_OUT_DIR", "env")])?
+    provide { std.sys.MemFs, std.sys.Env.Fixed(variables), std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+        std.sys.write_text("m.json", v4_library(UNIT))?
+        // The program does not give a warning when the configuration cannot change the place.
+        std.sys.write_text("morphir.toml", "")?
+        assert in_world(words("generate m.json --out-dir build")).err.starts_with("Generated ")
+        assert names(".")? == "build m.json morphir.toml"
+        assert in_world(words("generate m.json")).err.starts_with("Generated ")
+        assert names("env/generate")? == "blood.dest blood.json blood.lock blood.log"
+    }
+}
+
+test "a configuration file that the program does not read gives a warning" {
+    for name in ["morphir.toml", "morphir.yaml", ".morphir/morphir.toml", ".config/morphir/config.yaml"] {
+        provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+            std.sys.Fs.make_dir_all(".morphir")?
+            std.sys.Fs.make_dir_all(".config/morphir")?
+            std.sys.write_text(name, "")?
+            std.sys.write_text("m.json", v4_library(UNIT))?
+            let found = in_world(words("generate m.json"))
+            assert found.code == 0 && std.sys.Fs.exists(RECORD)?
+            assert found.err.starts_with("$name: warning[configuration_not_read]: this version does not read the configuration, so the code goes to .morphir/out in the current directory; use --out-dir to select another place\n")
+        }
+    }
+}
+
+test "the nearest configuration file above a directory is found" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/home/.morphir")?
+        std.sys.Fs.make_dir_all("/home/work/app/src")?
+        std.sys.write_text("/home/.morphir/morphir.toml", "")?
+        let at = "/home/work/app/src"
+        assert configuration_from(at, .None) == .Some("/home/.morphir/morphir.toml")
+        // This file has the settings of the user.
+        assert configuration_from(at, .Some("/home")) is .None
+        std.sys.write_text("/home/morphir.toml", "")?
+        assert configuration_from(at, .Some("/home")) == .Some("/home/morphir.toml")
+        std.sys.write_text("/home/work/morphir.yaml", "")?
+        assert configuration_from(at, .Some("/home")) == .Some("/home/work/morphir.yaml")
+        assert configuration_from("/home/work", .Some("/home")) == .Some("morphir.yaml")
+    }
+}
+
+test "one run reports each definition that has no Blood form" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+        std.sys.write_text("m.json", modules([("a", ""), good("b"), ("c", "")]))?
+        let found = in_world(words("generate m.json"))
+        std.r#test.assert_eq("text", found, told(1, "m.json: error[unsupported_type]: p:a#t $REASON\nm.json: error[unsupported_type]: p:c#t $REASON\n2 problems; no code was generated\n"))
+        // A first run that fails leaves only its log.
+        assert names(".morphir/out/generate")? == "blood.log"
+        assert std.sys.Fs.read_text(LOG)? == "1970-01-01T00:00:00Z morphir-blood $VERSION generate m.json\n${found.err}"
+    }
+}
+
+test "a run that fails removes the old code and keeps the list of installed files" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+        write_old_run()?
+        std.sys.write_text("m.json", modules([("a", "")]))?
+        assert in_world(words("generate m.json")).code == 1
+        assert !std.sys.Fs.exists(DEST)?
+        let installed: Vec<Installed> = [Installed { directory: "/work/generated", paths: ["p/m.blood"] }]
+        assert record()? == Record { value: [], installed: installed.clone(), completed_at: .Some("2026-01-01T00:00:00Z"), is_tombstone: true }
+        std.sys.write_text("m.json", modules([good("a")]))?
+        assert in_world(words("generate m.json")).code == 0
+        let now = record()?
+        assert now.installed == installed && !now.is_tombstone && now.completed_at == .Some("1970-01-01T00:00:00Z")
+        assert !std.sys.Fs.exists("$DEST/old.blood")?
+    }
+}
+
+test "only a Library becomes code" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+        std.sys.write_text("m.json", r#"{"formatVersion":"3.1.0","distribution":["Specs",[["p"]],[],{"modules":[]}]}"#)?
+        let found = in_world(words("generate m.json"))
+        assert found.code == 1 && found.err.starts_with("m.json: error[unsupported_distribution] at /distribution: ") && found.err.ends_with("\n1 problem; no code was generated\n")
+    }
+}
+
+test "a model with a wrong structure changes only the log" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+        write_old_run()?
+        std.sys.write_text(LOG, "old")?
+        let before = files_in(".morphir")?
+        assert in_world(words("generate none.json")).code == 2
+        assert files_in(".morphir")? == before
+        std.sys.write_text("m.json", WRONG)?
+        assert in_world(words("generate m.json")) == in_world(words("validate m.json"))
+        assert in_world(words("generate m.json")).code == 1
+        let after = files_in(".morphir")?
+        assert after.get("out/generate/blood.log")?.ends_with("\n${in_world(words("validate m.json")).err}")
+        after.insert("out/generate/blood.log", "old")
+        assert after == before
+    }
+}
+
+test "the log has the text of the last run" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+        std.sys.write_text("m.json", modules([good("a")]))?
+        let text = in_world(words("generate m.json")).err
+        let log = std.sys.Fs.read_text(LOG)?
+        assert log == "1970-01-01T00:00:00Z morphir-blood $VERSION generate m.json\n$text"
+        // The log is for people also when the result is JSON.
+        assert in_world(words("generate m.json --json")).code == 0 && std.sys.Fs.read_text(LOG)? == log
+    }
+}
+
+test "a log that cannot be written is a warning" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+        std.sys.Fs.make_dir_all(LOG)?
+        std.sys.write_text("m.json", modules([good("a")]))?
+        let found = in_world(words("generate m.json"))
+        assert found.code == 0 && found.err.starts_with("$LOG: warning[log_not_written]: ") && found.err.contains("\nGenerated ")
+    }
+}
+
+test "a run says that it waits for another run" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Capture } {
+        write_old_run()?
+        let before = files_in(DEST)?
+        std.sys.write_text("m.json", modules([good("a")]))?
+        let lock = ".morphir/out/generate/blood.lock"
+        // The file system in memory gives an error and does not wait.
+        let found = std.sys.Fs.with_lock(lock, .Exclusive) { => in_world(words("generate m.json")) }?
+        assert found.code == 2 && found.err.starts_with("$lock: error[cannot_write]: ")
+        assert std.sys.Stdio.Capture.stderr_text()? == "Another run writes to the same place. Waiting for $lock.\n"
+        assert files_in(DEST)? == before && std.sys.Fs.read_text(RECORD)? == INSTALLED
+        assert in_world(words("generate m.json")).code == 0
+    }
+}
+
+test "a file that is not a record of the task is replaced with a warning" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+        write_old_run()?
+        std.sys.write_text(RECORD, "{")?
+        std.sys.write_text("m.json", modules([good("a")]))?
+        let found = in_world(words("generate m.json"))
+        assert found.code == 0 && found.err.starts_with("$RECORD: warning[record_not_read]: ")
+        assert !record()?.is_tombstone
+        assert in_world(words("generate m.json")).err.starts_with("Generated ")
+    }
+}
+
+test "the output is never written through a link" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+        std.sys.Fs.make_dir_all(".morphir/out/generate")?
+        std.sys.Fs.make_dir_all("mine")?
+        std.sys.write_text("mine/notes.txt", "mine")?
+        std.sys.Fs.symlink("../../../mine", DEST)?
+        std.sys.write_text("m.json", modules([good("a")]))?
+        let found = in_world(words("generate m.json"))
+        assert found == told(2, "$DEST: error[cannot_write]: this is not a directory\n")
+        assert names("mine")? == "notes.txt"
+    }
+}
+
+test "after a disk error no complete record names a file that is not there" {
+    let faults: Vec<std.sim.SimFsFaults> = []
+    for i in 1..120 {
+        faults.push(std.sim.SimFsFaults { eio_at: i, ..NO_FAULTS })
+        faults.push(std.sim.SimFsFaults { meta_eio_at: i, ..NO_FAULTS })
+        faults.push(std.sim.SimFsFaults { short_write_at: i, ..NO_FAULTS })
+        faults.push(std.sim.SimFsFaults { read_eio_at: i, ..NO_FAULTS })
+    }
+    for space in [1u64, 1000, 20000] { faults.push(std.sim.SimFsFaults { space, ..NO_FAULTS }) }
+    let failed: u64 = 0
+    let model = modules([good("a")])
+    for f in faults {
+        provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+            write_old_run()?
+            std.sys.write_text("m.json", model)?
+            std.sim.Disk.faults(f)
+            let found = in_world(words("generate m.json"))
+            std.sim.Disk.faults(NO_FAULTS)
+            assert found.code == 0 || found.code == 2
+            if found.code == 2 { failed += 1 }
+            let r = record()?
+            assert r.installed.len() == 1
+            if !r.is_tombstone { for path in r.value { assert std.sys.Fs.exists("$DEST/$path")? } }
+            if found.code == 0 { assert !r.is_tombstone && r.value.len() > 1 }
+            // The next run does not need help.
+            assert in_world(words("generate m.json")).code == 0
+            assert names(".morphir/out/generate")? == "blood.dest blood.json blood.lock blood.log"
+        }
+    }
+    assert failed > 0
+}
+
+test "the JSON results of generate" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+        std.sys.write_text("m.json", modules([good("a")]))?
+        std.sys.write_text("bad.json", modules([("a", "")]))?
+        let found = in_world(words("generate m.json --json"))
+        let paths: Vec<str> = []
+        for p in record()?.value { paths.push("\"$p\"") }
+        assert found.code == 0 && found.err == ""
+        std.r#test.assert_eq("success", found.out, "$HEAD\"generate\",\"state\":\"succeeded\",\"exitCode\":0,\"result\":{\"input\":\"m.json\",\"inputLayout\":\"single-file\",\"inputVersion\":\"4.0.0\",\"target\":\"blood\",\"output\":\"$DEST\",\"paths\":[${std.text.join(paths, ",")}]},\"diagnostics\":[]}\n")
+        let bad = in_world(words("generate bad.json --json"))
+        assert bad.code == 1 && bad.err == ""
+        std.r#test.assert_eq("failure", bad.out, "$HEAD\"generate\",\"state\":\"failed\",\"exitCode\":1,\"error\":{\"code\":\"cannot_generate\",\"message\":\"1 problem; no code was generated\"},\"diagnostics\":[{\"severity\":\"error\",\"code\":\"unsupported_type\",\"message\":\"p:a#t $REASON\",\"file\":\"bad.json\",\"path\":\"\",\"definition\":\"p:a#t\"}]}\n")
+    }
+}

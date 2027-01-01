@@ -13,7 +13,7 @@ pub struct Outcome {
 
 /// Why a command failed.
 @derive(Copy, Eq, Show)
-pub enum ErrorCode { Syntax, CannotRead, InvalidModel, CannotConvert, CannotWrite }
+pub enum ErrorCode { Syntax, CannotRead, InvalidModel, CannotConvert, CannotGenerate, CannotWrite }
 
 /// The stable spelling in a JSON result.
 pub fn ErrorCode.text(c: ErrorCode) -> str {
@@ -22,6 +22,7 @@ pub fn ErrorCode.text(c: ErrorCode) -> str {
         .CannotRead => "cannot_read",
         .InvalidModel => "invalid_model",
         .CannotConvert => "cannot_convert",
+        .CannotGenerate => "cannot_generate",
         .CannotWrite => "cannot_write",
     }
 }
@@ -29,7 +30,7 @@ pub fn ErrorCode.text(c: ErrorCode) -> str {
 /// 1 when the model is the problem, 2 when the command could not do its work.
 pub fn ErrorCode.exit_code(c: ErrorCode) -> u8 {
     match c {
-        .InvalidModel | .CannotConvert => 1,
+        .InvalidModel | .CannotConvert | .CannotGenerate => 1,
         .Syntax | .CannotRead | .CannotWrite => 2,
     }
 }
@@ -51,6 +52,8 @@ pub struct Diagnostic {
     pub file: str
     /// A JSON Pointer in the file. The empty text is the whole file.
     pub path: str
+    /// The full Morphir name of the definition, when the problem is in one and has no pointer.
+    pub definition: Option<str> = .None
     /// The place in the text, when the file is not JSON.
     pub position: Option<std.json.Location> = .None
 }
@@ -72,6 +75,7 @@ pub enum Success {
         output_layout: Layout
         file_count: u64
     }
+    Generated { input: str, input_layout: Layout, input_version: morphir_ir.FormatVersion, target: Language, output: str, paths: Vec<str> }
 }
 
 @derive(Eq, Show)
@@ -105,9 +109,15 @@ pub fn Report.outcome(r: Report, json: bool) -> Outcome {
         .Done(.Migrated { input, output, input_version, output_version, .. }) => {
             err.push("Migration complete: ${printable(input)} (${input_version.text()}) to ${printable(output)} (${output_version.text()})\n")
         }
+        .Done(.Generated { input, input_version, output, paths, .. }) => {
+            err.push("Generated Blood code: ${printable(input)} (${input_version.text()}) to ${printable(output)} (${paths.len()} files)\n")
+        }
         .Failed { error, message } => {
             // The line of the diagnostic already has the message for the other codes.
-            if error == ErrorCode.InvalidModel || error == ErrorCode.Syntax { err.push(closed(message)) }
+            match error {
+                .InvalidModel | .CannotGenerate | .Syntax => err.push(closed(message)),
+                .CannotRead | .CannotConvert | .CannotWrite => {}
+            }
         }
     }
     Outcome { code, out, err }
@@ -173,6 +183,7 @@ priv fn Report.json(r: Report, code: u8) -> str {
         w.field_str("message", d.message)
         w.field_str("file", d.file)
         w.field_str("path", d.path)
+        if d.definition is .Some(name) { w.field_str("definition", name) }
         if d.position is .Some(p) {
             w.field_u64("line", p.line)
             w.field_u64("column", p.column)
@@ -208,6 +219,14 @@ priv fn write_success(mut w: std.json.Writer, success: Success) {
             w.field_str("inputLayout", input_layout.text())
             w.field_str("outputLayout", output_layout.text())
             w.field_u64("fileCount", file_count)
+        }
+        .Generated { input, input_layout, input_version, target, output, paths } => {
+            w.field_str("input", input)
+            w.field_str("inputLayout", input_layout.text())
+            w.field_str("inputVersion", input_version.text())
+            w.field_str("target", target.text())
+            w.field_str("output", output)
+            write_list(mut w, "paths", paths)
         }
     }
     w.end_object()

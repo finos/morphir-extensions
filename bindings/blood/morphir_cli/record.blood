@@ -1,0 +1,88 @@
+/// The record of a task in the out directory. finos/morphir defines its form in
+/// `docs/design/out-directory.md`, and other Morphir programs read it.
+namespace morphir_cli
+
+/// The name of the task in the record. It is also the path of its files in the out directory.
+const TASK: str = "generate/blood"
+
+/// What the last run of the task gave.
+@derive(Eq, Show)
+struct Record {
+    /// The files of the output, as paths with `/`.
+    value: Vec<str>
+    installed: Vec<Installed>
+    completed_at: Option<str>
+    /// True when the last run failed or was stopped. There is no output then.
+    is_tombstone: bool
+}
+
+/// The files that the task owns in a directory of the user.
+@derive(Eq, Show)
+struct Installed {
+    /// The full path.
+    directory: str
+    /// Paths in the directory.
+    paths: Vec<str>
+}
+
+/// The record while a run works, and after a run that failed. It keeps what the next run must know.
+fn Record.tombstone(r: Record) -> Record {
+    Record { value: [], installed: r.installed.clone(), completed_at: r.completed_at.clone(), is_tombstone: true }
+}
+
+fn Record.text(r: Record) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_u64("schema", 1)
+    w.field_str("task", TASK)
+    w.field_str("module", "")
+    write_list(mut w, "inputs", [])
+    write_list(mut w, "value", r.value)
+    w.key("installed")
+    w.begin_object()
+    for i in r.installed { write_list(mut w, i.directory, i.paths) }
+    w.end_object()
+    if r.is_tombstone {
+        w.key("tombstone")
+        w.bool(true)
+    }
+    if r.completed_at is .Some(time) { w.field_str("completedAt", time) }
+    w.end_object()
+    "${indented(w.finish())}\n"
+}
+
+fn write_list(mut w: std.json.Writer, name: str, items: [str]) {
+    w.key(name)
+    w.begin_array()
+    for item in items { w.str(item) }
+    w.end_array()
+}
+
+/// Reads the record of this task. It gives nothing for another task, another schema or a damaged text.
+fn read_record(text: [u8]) -> Option<Record> {
+    let doc = std.json.Doc.parse_bytes(text) catch { std.json.Bad { .. } => { return .None } }
+    let root = doc.root()
+    if root.get("schema")?.as_u64() != Option.Some(1) || root.get("task")?.as_str() != Option.Some(TASK) { return .None }
+    let installed: Vec<Installed> = []
+    if root.get("installed") is .Some(all) {
+        if !all.is_object() { return .None }
+        let it = all.fields()
+        while it.next(all) is .Some(entry) {
+            installed.push(Installed { directory: "${entry.key_str()}", paths: texts(entry.value)? })
+        }
+    }
+    .Some(Record {
+        value: texts(root.get("value")?)?
+        installed
+        completed_at: if root.get("completedAt") is .Some(time) { .Some(time.as_str()?) } else { .None }
+        is_tombstone: if root.get("tombstone") is .Some(flag) { flag.as_bool()? } else { false }
+    })
+}
+
+priv fn texts(list: std.json.DocNode) -> Option<Vec<str>> {
+    if !list.is_array() { return .None }
+    let out: Vec<str> = []
+    let it = list.elems()
+    while it.next(list) is .Some(n) { out.push(n.as_str()?) }
+    .Some(out)
+}

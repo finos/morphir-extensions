@@ -4,14 +4,16 @@ Bead `morphir-mhhw` (label `repo:morphir-extensions`). The three groups can be o
 
 ## 1. `generate` to the out directory
 
-- [ ] 1.1 Add the command `generate` with `--target`, `--input-format`, `--out-dir` and the call of the generator (GEN-1, GEN-2); verify each
+- [x] 1.1 Add the command `generate` with `--target`, `--input-format`, `--out-dir` and the call of the generator (GEN-1, GEN-2); verify each
   scenario of "Blood code can be generated" and "The out directory can be selected" with tests on the file system in memory.
-- [ ] 1.2 Add the service `CodeOutput` with the output directory, the record, the tombstone and the lock (GEN-3, GEN-4); verify each scenario of "The output is
+- [x] 1.2 Add the service `CodeOutput` with the output directory, the record, the tombstone and the lock (GEN-3, GEN-4); verify each scenario of "The output is
   a task in the out directory", and with a disk error at each step that no complete record names a missing file.
-- [ ] 1.3 Report the problems and warnings of the generator as text and as JSON with the member `definition` (GEN-7); verify each
+- [x] 1.3 Report the problems and warnings of the generator as text and as JSON with the member `definition` (GEN-7); verify each
   scenario of "A model that cannot become code is reported", and the complete text of one success and one failure.
-- [ ] 1.4 Add `generate` to the README of `morphir_cli` and to `CHANGELOG.md`; verify that the test that runs the README commands also runs the new
+- [x] 1.4 Add `generate` to the README of `morphir_cli` and to `CHANGELOG.md`; verify that the test that runs the README commands also runs the new
   ones, and that a workspace with `.morphir/out/generate/blood.dest/*` as members passes `blood check`.
+
+- [x] 1.5 Write the log `generate/blood.log` (GEN-4); verify each scenario of "Each run has a log".
 
 ## 2. `--output`
 

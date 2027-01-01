@@ -2,10 +2,11 @@
 
 `morphir-blood` is a command line program for [Morphir](https://morphir.finos.org) models. It is
 written in [Blood](https://github.com/anomalyco/blood) and uses the library
-[`morphir_ir`](../morphir_ir/README.md).
+[`morphir_ir`](../morphir_ir/README.md). It checks a model, migrates it to another IR version, and
+generates Blood code from it.
 
 This is the program, not the extension [`morphir-blood`](../morphir_blood_extension/README.md). The
-extension is a WebAssembly module that generates Blood code in another Morphir CLI.
+extension is a WebAssembly module that generates the same Blood code in another Morphir CLI.
 
 There is no release. Build the program from this repository:
 
@@ -98,6 +99,63 @@ $ morphir-blood migrate morphir-ir.json --output shared.morphir-dist --replace
 shared.morphir-dist/README.md: error[cannot_write]: this is not a part of a JSON document tree
 ```
 
+## Generate Blood code
+
+`generate` writes a Blood workspace with the types and the functions of a Library:
+
+```console
+$ morphir-blood generate pricing.json
+Generated Blood code: pricing.json (4.0.0) to .morphir/out/generate/blood.dest (23 files)
+```
+
+The model can have each version and layout that `validate` accepts.
+[The extension](../morphir_blood_extension/README.md) describes the code and what it supports.
+
+| Option | Meaning |
+| --- | --- |
+| `--target blood` | The language of the code. `blood` is the only one, and the default |
+| `--out-dir <DIRECTORY>` | The out directory. Without the option, it is the value of the environment variable `MORPHIR_OUT_DIR`, or `.morphir/out` in the current directory |
+| `--input-format json` | Reads a file with another extension, such as `model.yaml`, as JSON |
+| `--json` | Writes the result as JSON |
+
+The files are in the
+[out directory of Morphir](https://github.com/finos/morphir/blob/main/docs/design/out-directory.md):
+
+| Path | Content |
+| --- | --- |
+| `generate/blood.dest/` | The code. Each run removes the old content, so do not put your own files there |
+| `generate/blood.json` | The record of the last run: its files and its time |
+| `generate/blood.log` | The time and the messages of the last run, also when it failed |
+| `generate/blood.lock` | Two runs at the same time use it: the second run waits for the first |
+
+Do not put `.morphir/out` into Git. To call the code from your own package, for example `shop`, name the
+generated packages in the `workspace.blood` of your project:
+
+```blood
+Workspace {
+    members: [
+        "shop"
+        ".morphir/out/generate/blood.dest/pricing"
+        ".morphir/out/generate/blood.dest/morphir_sdk"
+    ]
+    toolchain: "0.0.28"
+}
+```
+
+If a part of the model cannot become code, the run names each problem that it finds and writes no code:
+
+```console
+$ morphir-blood generate wrong-types.json
+wrong-types.json: error[unsupported_type]: p:a#t has a problem in its target: `morphir/SDK:list#list` has 0 type arguments and needs 1
+wrong-types.json: error[unsupported_type]: p:c#t has a problem in its target: `morphir/SDK:list#list` has 0 type arguments and needs 1
+2 problems; no code was generated
+```
+
+- After such a run, the code of the earlier run is not there any more, because it does not agree with the
+  model. A model with a wrong structure changes only the log, and a file that cannot be read changes nothing.
+- This version does not read `morphir.toml` or another configuration file of Morphir. It gives the warning
+  `configuration_not_read` when there is such a file and you did not select an out directory.
+
 ## Exit codes
 
 | Exit code | Meaning |
@@ -123,10 +181,10 @@ The document has the profile `morphir/command-result` of the
 
 | Member | Content |
 | --- | --- |
-| `command` | `validate`, `migrate`, or `morphir-blood` for the help, the version and a wrong command line |
+| `command` | `validate`, `migrate`, `generate`, or `morphir-blood` for the help, the version and a wrong command line |
 | `state`, `exitCode` | `succeeded` with 0, or `failed` with 1 or 2 |
-| `result` | Only after success. For `validate`: `input`, `layout` (`single-file` or `vfs`), `version`, `distribution` (`Library`, `Specs` or `Application`) and `checks`, which is always `["structure"]`. For `migrate`: `input`, `output`, `inputVersion`, `outputVersion`, `inputLayout`, `outputLayout` and `fileCount` |
-| `error` | Only after a failure: a `message` and a `code`, which is `syntax`, `cannot_read`, `invalid_model`, `cannot_convert` or `cannot_write` |
-| `diagnostics` | The problems and warnings. Each has `severity`, `code`, `message`, `file` and `path`, and also `line` and `column` when the file is not JSON |
+| `result` | Only after success. For `validate`: `input`, `layout` (`single-file` or `vfs`), `version`, `distribution` (`Library`, `Specs` or `Application`) and `checks`, which is always `["structure"]`. For `migrate`: `input`, `output`, `inputVersion`, `outputVersion`, `inputLayout`, `outputLayout` and `fileCount`. For `generate`: `input`, `inputLayout`, `inputVersion`, `target`, `output` (the directory of the code) and `paths` (its files) |
+| `error` | Only after a failure: a `message` and a `code`, which is `syntax`, `cannot_read`, `invalid_model`, `cannot_convert`, `cannot_generate` or `cannot_write` |
+| `diagnostics` | The problems and warnings. Each has `severity`, `code`, `message`, `file` and `path`, and also `line` and `column` when the file is not JSON, or `definition` when the problem is in a definition, such as `p:a#t` |
 
 The codes of problems in a model are the codes of [`morphir_ir`](../morphir_ir/README.md).

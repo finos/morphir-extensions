@@ -39,6 +39,23 @@ the out directory design of finos/morphir defines them. Before a run writes, it 
 - **WHEN** a run starts while another run of the same task writes
 - **THEN** the second run says that it waits, and writes after the first is complete
 
+### Requirement: Each run has a log
+The command `generate` SHALL write the time, its version, the input and all messages of the run to `generate/blood.log` in the out
+directory, after a success and after a failure, and also with `--json`. The log MUST replace the log of the run before. A log that
+cannot be written MUST give a warning and not change the exit code. A wrong command line, or an input that cannot be read, writes no log.
+
+#### Scenario: First run fails
+- **WHEN** the first run finds a definition that cannot become Blood code
+- **THEN** `blood.log` has the time and the same problems as the standard error output, and there is no record
+
+#### Scenario: Result for a program
+- **WHEN** a program runs `generate` with `--json`
+- **THEN** the standard output has the JSON result, and `blood.log` has the text for people
+
+#### Scenario: Wrong name of the input
+- **WHEN** a user gives a file that does not exist
+- **THEN** the command makes no out directory
+
 ### Requirement: The out directory can be selected
 The out directory SHALL be the value of `--out-dir`, or else of `MORPHIR_OUT_DIR`, or else `.morphir/out` in the current directory. The
 program does not read a Morphir configuration file, and MUST give a warning when such a file could select another out directory.
@@ -53,8 +70,9 @@ program does not read a Morphir configuration file, and MUST give a warning when
 
 ### Requirement: A model that cannot become code is reported
 When the generator refuses a part of the model, the command `generate` SHALL report each problem with its code and the name of the
-definition or the location in the model, and give exit code 1. It SHALL leave a tombstone as the record, which keeps the list of
-installed files, and MUST NOT change installed files. Warnings MUST be reported, and they do not stop the command.
+definition or the location in the model, and give exit code 1. It SHALL remove the code of the earlier run
+and change its record to a tombstone, which keeps the list of installed files. It MUST NOT create a record when there is none, and
+MUST NOT change installed files. Warnings MUST be reported, and they do not stop the command.
 
 #### Scenario: Two unsupported definitions
 - **WHEN** two functions of a Library cannot become Blood code
@@ -70,7 +88,7 @@ installed files, and MUST NOT change installed files. Warnings MUST be reported,
 
 #### Scenario: Model with a wrong structure
 - **WHEN** a user generates from a file that `validate` refuses
-- **THEN** the problems are the same as those of `validate`, the exit code is 1, and the out directory does not change
+- **THEN** the problems are the same as those of `validate`, the exit code is 1, and only the log in the out directory changes
 
 ### Requirement: Generated code can be installed
 With `--output`, the command `generate` SHALL also install the files in that directory: it writes the files that are new or
