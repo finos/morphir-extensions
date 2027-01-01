@@ -249,8 +249,8 @@ exit code 2. In these cases the code is complete in <code>blood.dest</code>, and
 <p><code>blood:extension</code> already compares the WASM module with <code>samples/*/output</code>. <code>blood:cli</code> compares the CLI with the same files, so the two are equal
 without a run of both in one task. A second installation of each sample must report no written file. The output of LCR is compared with the extension in <code>blood:lcr</code>, outside
 pull requests.</p>
-<p><code>blood check</code> of the output stays in <code>blood:extension</code>, because equal bytes need only one check. The step <code>blood:cli</code> takes 14 s in CI now, and its limit
-is 30 s.</p>
+<p><code>blood check</code> of the output stays in <code>blood:extension</code>, because equal bytes need only one check. The step <code>blood:cli</code> takes 12 s in CI with
+<code>generate</code>, and its limit is 30 s.</p>
 
 <h2 id="risks">Risks and trade-offs</h2>
 <table>

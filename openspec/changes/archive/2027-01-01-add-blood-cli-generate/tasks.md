@@ -28,7 +28,7 @@ Bead `morphir-mhhw` (label `repo:morphir-extensions`). The three groups can be o
 
 ## 3. Integration
 
-- [ ] 3.1 Extend `blood:cli`: generate and install each sample, compare it with the committed output, and run again without a change (GEN-8); verify that the step
+- [x] 3.1 Extend `blood:cli`: generate and install each sample, compare it with the committed output, and run again without a change (GEN-8); verify that the step
   takes less than 30 seconds in CI.
 - [x] 3.2 Extend `blood:lcr`: generate the example and compare it with the output of the extension; verify that all files are equal, and record the time and memory in the design.
 - [x] 3.3 Update the Purpose of the main spec `blood-cli`, `AGENTS.md` and the READMEs of the repository and of `bindings/blood`; verify that they name the three commands.
