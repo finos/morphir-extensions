@@ -12,7 +12,7 @@ There is no release. Build the program from this repository:
 
 ```sh
 cd bindings/blood
-mise exec "github:anomalyco/blood@0.0.28" -- blood build morphir_cli.main -o morphir-blood
+mise exec "github:anomalyco/blood@0.0.30" -- blood build morphir_cli.main -o morphir-blood
 ```
 
 A model is one JSON file (IR versions 1, 2, 3.0, 3.1 and 4.0), or the directory of a JSON document
@@ -142,7 +142,7 @@ Workspace {
         ".morphir/out/generate/blood.dest/pricing"
         ".morphir/out/generate/blood.dest/morphir_sdk"
     ]
-    toolchain: "0.0.28"
+    toolchain: "0.0.30"
 }
 ```
 

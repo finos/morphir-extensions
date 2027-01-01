@@ -252,7 +252,7 @@ test "an expression with too many levels for Blood" {
     for _ in 0..80 { sum = basics("subtract", [int("1"), sum]) }
     assert value_code("", INT, sum).starts_with("pub fn f()")
     for _ in 0..20 { sum = basics("subtract", [int("1"), sum]) }
-    assert value_code("", INT, sum) == "unsupported_value: m#f has a problem in its code: the expression has too many levels for Blood 0.0.28; divide the definition"
+    assert value_code("", INT, sum) == "unsupported_value: m#f has a problem in its code: the expression has too many levels for Blood 0.0.30; divide the definition"
 }
 
 test "texts and characters in quotes" {

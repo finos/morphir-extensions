@@ -44,7 +44,8 @@ Each extension has its own version and release tag `extension/<short-id>/v<versi
 
 ### Changed
 
-- The Blood binding uses Blood 0.0.28.
+- The Blood binding uses Blood 0.0.30 and extism-blood-pdk 0.4.0. On an ARM computer, this Blood version
+  needs Apple Clang 17 or Clang 18, or newer. The generated workspace is for Blood 0.0.30.
 - The notes of a new release no longer say that an extension is for MEP 0.1 only; they
   refer to the protocol versions in `release.json`.
 - CI jobs no longer download tools that they do not use, so the OpenSpec job does not

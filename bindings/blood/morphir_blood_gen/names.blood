@@ -1,7 +1,7 @@
 /// Blood names for Morphir names.
 namespace morphir_blood_gen
 
-/// The words that Blood 0.0.28 reserves. With `r#` each one is an ordinary name.
+/// The words that Blood 0.0.30 reserves. With `r#` each one is an ordinary name.
 priv const KEYWORDS: [str; 66] = [
     "all", "as", "assert", "break", "buf", "bundle", "catch", "const", "continue", "copy", "default", "defer", "dyn",
     "else", "enum", "errdefer", "extern", "fail", "fails", "false", "fn", "for", "fork", "from", "if", "impl", "in",

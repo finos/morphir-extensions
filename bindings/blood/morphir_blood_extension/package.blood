@@ -11,7 +11,7 @@ Package {
     deps: [
         Dep { name: "morphir_ir" }
         Dep { name: "morphir_blood_gen" }
-        // v0.3.1. Always a full commit, never a tag or a branch.
-        Dep { name: "extism_pdk", source: .Git { url: "https://github.com/Eleven19/extism-blood-pdk.git", rev: "6b8069ab056bf9a207cfe732d3a1d3462e0036e5" }, allow_ffi: true }
+        // v0.4.0. Always a full commit, never a tag or a branch.
+        Dep { name: "extism_pdk", source: .Git { url: "https://github.com/Eleven19/extism-blood-pdk.git", rev: "484a8d0b5bf6dd0c8041590d047d853c63c78f6e" }, allow_ffi: true }
     ]
 }

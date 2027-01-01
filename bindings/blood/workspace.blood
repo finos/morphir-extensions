@@ -10,5 +10,5 @@ Workspace {
         "morphir_blood_gen"
         "morphir_blood_extension"
     ]
-    toolchain: "0.0.28"
+    toolchain: "0.0.30"
 }
