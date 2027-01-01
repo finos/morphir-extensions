@@ -9,11 +9,11 @@ in WebAssembly.
 | --- | --- |
 | [`morphir_ir/`](morphir_ir/README.md) | The library |
 | [`morphir_ir_fs/`](morphir_ir_fs/README.md) | Document trees in directories, for the library |
-| [`morphir_cli/`](morphir_cli/README.md) | The command line program `morphir-blood`, which checks and migrates models. There is no release |
+| [`morphir_cli/`](morphir_cli/README.md) | The command line program `morphir-blood` with the commands `validate`, `migrate` and `generate` (Blood code). There is no release |
 | `morphir_mck_adapter/` | The adapter for the Morphir Compatibility Kit. For tests only |
 | `morphir_wasm_check/` | A WebAssembly module that tests the library at the depth limit. For tests only |
 | [`morphir_blood_extension/`](morphir_blood_extension/README.md) | A Morphir extension that generates Blood code. Its release tags are `extension/blood/v*` |
-| `morphir_blood_gen/` | The generator of the extension |
+| `morphir_blood_gen/` | The generator of the extension and of the command line program |
 | [`morphir_sdk/`](morphir_sdk/README.md) | The Morphir SDK functions for generated code |
 | `morphir_sdk_check/` | Tests of the SDK functions that stop the program. For tests only |
 | `samples/` | Morphir models with their generated code in `output/`. `pricing`, `values`, `functions` and `dates` have tests that call this code, and the last three have their Elm source |
@@ -32,7 +32,7 @@ MISE_ENV=blood mise run blood:wasm    # WebAssembly build, import check and dept
 MISE_ENV=blood mise run blood:extension   # build and run the extension, and check its output
 MISE_ENV=blood mise run blood:cli     # build the CLI and run it on the samples
 MISE_ENV=blood mise run blood:samples # write the generated code of the samples again
-MISE_ENV=blood mise run blood:lcr     # generate, check and migrate a large example; needs the network
+MISE_ENV=blood mise run blood:lcr     # generate with both programs, check and migrate a large example; needs the network
 ```
 
 `blood:wasm`, `blood:extension`, `blood:samples` and `blood:lcr` also need `clang` and `wasm-ld` of the same LLVM version, 18 or later:

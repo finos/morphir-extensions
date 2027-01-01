@@ -3,10 +3,10 @@
 ## Purpose
 
 Gives people and scripts a command line program, written in Blood, that changes the IR version or the layout of a
-Morphir model and tells them if a model has the correct structure.
+Morphir model, tells them if a model has the correct structure, and generates Blood code from a model.
 
-A model is one JSON file or the directory of a JSON document tree. `migrate` writes a model, and `validate` only reads
-one.
+A model is one JSON file or the directory of a JSON document tree. `migrate` writes a model, `validate` only reads
+one, and `generate` writes code to the out directory of Morphir and, if the user wants it, to a directory of the project.
 
 ## Requirements
 

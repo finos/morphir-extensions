@@ -28,6 +28,14 @@ same_model() {
     ' "$1" "$2"
 }
 
+# Checks that `generate` with these arguments reports an installation with no written and no removed file.
+installs_nothing() {
+    "$cli" generate "$@" 2>&1 | grep -q '^Installed in .*: 0 written, [0-9]* unchanged, 0 removed$' || {
+        echo "morphir-blood generate $*: the second installation changed files" >&2
+        exit 1
+    }
+}
+
 # Takes a model through the layouts, and checks that it stays the same. The files go to the
 # directory $2, which must not have files.
 round_trip() {
