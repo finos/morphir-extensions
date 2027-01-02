@@ -481,7 +481,7 @@ fn the_vendored_metaschemas_reject_an_invalid_document() {
 }
 
 // ---------------------------------------------------------------------------
-// Decimal (finos/morphir-extensions#20)
+// Decimal (finos/morphir-projects#20)
 // ---------------------------------------------------------------------------
 
 /// `apps/morphir-workbench/fixtures/typed-pricing.json` from

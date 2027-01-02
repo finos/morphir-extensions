@@ -7,8 +7,8 @@ edition = "2024"
 rust-version = "1.98"
 authors = ["FINOS <info@finos.org>"]
 license = "Apache-2.0"
-repository = "https://github.com/finos/morphir-extensions"
-homepage = "https://github.com/finos/morphir-extensions"
+repository = "https://github.com/finos/morphir-projects"
+homepage = "https://github.com/finos/morphir-projects"
 
 [workspace.dependencies]
 thiserror = "2.0"

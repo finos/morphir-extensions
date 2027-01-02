@@ -1,4 +1,4 @@
-# Morphir Extensions build context
+# Morphir Projects build context
 
 Read root `AGENTS.md`. This checkout carries the complete build-master skill, so contributors and hosted agents do not need a personal installation. Edit `.github/skills/build-master/`; `.agents/skills/`, `.claude/skills/` and `.grok/skills/` contain discovery links.
 

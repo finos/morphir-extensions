@@ -1,4 +1,4 @@
-# Rustfmt configuration for Morphir Extensions (Rust)
+# Rustfmt configuration for Morphir Projects (Rust)
 edition = "2024"
 max_width = 100
 tab_spaces = 4

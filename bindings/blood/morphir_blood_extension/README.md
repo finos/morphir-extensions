@@ -22,7 +22,7 @@ You need the [MoonBit CLI](https://github.com/finos/morphir-moonbit) 0.1.0 or la
 and check the files:
 
 ```sh
-gh release download extension/blood/v0.1.0 --repo finos/morphir-extensions --dir morphir-blood
+gh release download extension/blood/v0.1.0 --repo finos/morphir-projects --dir morphir-blood
 cd morphir-blood
 shasum -a 256 --check ./*.sha256
 ```

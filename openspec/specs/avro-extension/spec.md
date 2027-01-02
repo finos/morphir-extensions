@@ -9,11 +9,11 @@ specification into Apache Avro schemas, protocols and IDL.
 ### Requirement: Avro extension identity
 The guest SHALL describe itself with id `morphir-avro`, name `Morphir Avro`, the
 version of its crate, the single type `backend`, license `Apache-2.0` and
-homepage `https://github.com/finos/morphir-extensions`.
+homepage `https://github.com/finos/morphir-projects`.
 
-#### Scenario: Describe the 0.3.0 module
-- **WHEN** a host sends `morphir.extension.describe` to the 0.3.0 module
-- **THEN** the answer has id `morphir-avro`, version `0.3.0`, types `["backend"]` and homepage `https://github.com/finos/morphir-extensions`
+#### Scenario: Describe the module
+- **WHEN** a host sends `morphir.extension.describe` to the module
+- **THEN** the answer has id `morphir-avro`, the version of its crate, types `["backend"]` and homepage `https://github.com/finos/morphir-projects`
 
 ### Requirement: Avro guest ABI
 The module SHALL be an Extism guest (`extism-kernel-v1`). It SHALL import only

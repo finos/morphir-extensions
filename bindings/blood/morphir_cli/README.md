@@ -212,7 +212,7 @@ wrong-types.json: error[unsupported_type]: p:c#t has a problem in its target: `m
 ## Generate other code with an extension
 
 A Morphir extension is a WebAssembly module that generates code from a model, for example
-[`morphir-avro`](https://github.com/finos/morphir-extensions/releases). Give its file and one of its targets:
+[`morphir-avro`](https://github.com/finos/morphir-projects/releases). Give its file and one of its targets:
 
 ```console
 $ morphir-blood generate pricing.json --target avro --extension morphir-avro-0.4.0.wasm

@@ -1,4 +1,4 @@
-# Repository tooling for finos/morphir-extensions.
+# Repository tooling for finos/morphir-projects.
 # Language tools for an extension live in their own mise environment, so a job
 # installs only what it needs: Rust extensions use .config/mise/config.rust.toml
 # (MISE_ENV=rust).

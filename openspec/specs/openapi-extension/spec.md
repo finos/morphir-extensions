@@ -10,11 +10,11 @@ documents.
 ### Requirement: OpenAPI extension identity
 The guest SHALL describe itself with id `morphir-openapi`, name
 `Morphir OpenAPI`, the version of its crate, the single type `backend`, license
-`Apache-2.0` and homepage `https://github.com/finos/morphir-extensions`.
+`Apache-2.0` and homepage `https://github.com/finos/morphir-projects`.
 
-#### Scenario: Describe the 0.3.0 module
-- **WHEN** a host sends `morphir.extension.describe` to the 0.3.0 module
-- **THEN** the answer has id `morphir-openapi`, version `0.3.0`, types `["backend"]` and homepage `https://github.com/finos/morphir-extensions`
+#### Scenario: Describe the module
+- **WHEN** a host sends `morphir.extension.describe` to the module
+- **THEN** the answer has id `morphir-openapi`, the version of its crate, types `["backend"]` and homepage `https://github.com/finos/morphir-projects`
 
 ### Requirement: One extension with two targets
 The guest SHALL claim one backend with the targets `openapi` and `json-schema`.
