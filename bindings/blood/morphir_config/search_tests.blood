@@ -1,0 +1,253 @@
+namespace morphir_config
+
+/// A computer with some files. Each other file does not exist.
+priv struct World {
+    files: Vec<(str, str)>
+    os: std.os.Os = .Linux
+    home: str = "/home/ada"
+    variables: Vec<(str, str)> = []
+}
+
+/// The workspace of the design, in the directory of the project `/work`.
+priv fn shop(more: [(str, str)] = []) -> World {
+    let files: Vec<(str, str)> = [
+        ("/work/shop/morphir.toml", "[workspace]\nmembers = [\"packages/*\"]\n[extensions.avro]\npath = \"avro.wasm\"\n[codegen.avro]\nrepresentation = \"idl\"")
+        ("/work/shop/packages/orders/morphir.toml", "[project]\nname = \"shop/orders\"\n[codegen.avro]\ndecimal_scale = 4")
+        ("/work/shop/tools/demo/morphir.toml", "[project]\nname = \"demo\"")
+    ]
+    files.append_move(more.to_vec())
+    World { files }
+}
+
+priv fn World.load(w: World, current: str, selected: Option<str> = .None) -> Loaded fails { ConfigurationError } {
+    let place = Place { os: w.os, current: current.clone(), home: .Some(w.home.clone()), variables: w.variables.clone() }
+    load(place, selected) { path => w.open(path) }?
+}
+
+/// A file with the text `!` cannot be read.
+priv fn World.open(w: World, path: str) -> Content {
+    for (name, text) in w.files {
+        if name != path { continue }
+        let bytes: [u8] = text
+        return if text == "!" { .Unreadable("permission denied") } else { .Bytes(bytes.to_vec()) }
+    }
+    .Missing
+}
+
+/// The result as lines of text: the place, the files, and what has no effect.
+priv fn World.summary(w: World, current: str, selected: Option<str> = .None) -> str {
+    let l = w.load(current, selected) catch { e => { return "error ${shown_error(e)}" } }
+    let member: str = if l.member.is_empty() { "-" } else { l.member.clone() }
+    let lines: Vec<str> = ["${l.root} $member [${std.text.join(l.files, ", ")}]"]
+    for u in l.unused { lines.push("${u.origin.name()}: ${if u.key.is_empty() { "-" } else { u.key.clone() }}: ${u.reason}") }
+    std.text.join(lines, "\n")
+}
+
+/// The value of a key, or nothing when a mistake or a missing key is the reason.
+priv fn World.value(w: World, current: str, path: [str]) -> str fails { ConfigurationError } {
+    let l = w.load(current)?
+    if l.settings.find(path) is .Some(m) { shown(m.value) } else { "absent" }
+}
+
+test "the table of projects and workspaces" {
+    let world = shop()
+    assert world.summary("/work/shop") == ". - [morphir.toml]"
+    assert world.summary("/work/shop/packages/orders") == "../.. packages/orders [../../morphir.toml, morphir.toml]"
+    assert world.summary("/work/shop/packages/orders/src") == "../../.. packages/orders [../../../morphir.toml, ../morphir.toml]"
+    assert world.summary("/work/shop/tools") == ".. - [../morphir.toml]"
+    assert world.summary("/work/shop/tools/demo") == ". - [morphir.toml]"
+    assert world.summary("/work") == ". - []"
+}
+
+test "each of the three directories can have the project file" {
+    for name in ["morphir", ".morphir/morphir", ".config/morphir/config"] {
+        for extension in ["toml", "yaml"] {
+            let world = World { files: [("/work/shop/$name.$extension", if extension == "yaml" { "a: 1" } else { "a = 1" })] }
+            assert world.summary("/work/shop/src/deep") == "../.. - [../../$name.$extension]"
+        }
+    }
+}
+
+test "a name that is not for the configuration is not found" {
+    for name in ["morphir.json", "morphir.yml", "Morphir.toml", "config.toml", ".config/morphir/morphir.toml"] {
+        assert World { files: [("/work/shop/$name", "")] }.summary("/work/shop") == ". - []"
+    }
+}
+
+test "the user selects the project file" {
+    let world = shop([("/work/shop/settings/build.yaml", "a: 1"), ("/work/shop/settings/morphir.user.toml", "a = 2"), ("/work/shop/morphir.yaml", "a: 3"), ("/work/shop/conf/.config/morphir/config.toml", "a = 4")])
+    // Another file next to it does not count.
+    assert world.summary("/work/shop", .Some("settings/build.yaml")) == "settings - [settings/build.yaml]"
+    assert world.summary("/work", .Some("shop/morphir.toml")) == "shop - [shop/morphir.toml]"
+    assert world.summary("/work", .Some("/work/shop/tools/demo/morphir.toml")) == "shop/tools/demo - [/work/shop/tools/demo/morphir.toml]"
+    // The file is in one of the three places, so the project is the directory above.
+    assert world.summary("/work", .Some("shop/conf/.config/morphir/config.toml")) == "shop/conf - [shop/conf/.config/morphir/config.toml]"
+    assert world.summary("/work", .Some("none.toml")) == "error none.toml: there is no such file"
+    assert world.summary("/work", .Some("none.json")) == "error none.json: there is no such file"
+}
+
+test "a selected member belongs to its workspace" {
+    assert shop().summary("/", .Some("work/shop/packages/orders/morphir.toml")) == "work/shop packages/orders [work/shop/morphir.toml, work/shop/packages/orders/morphir.toml]"
+}
+
+test "the personal file is not a project file" {
+    let world = World { files: [("/home/ada/.morphir/morphir.toml", "a = 1")] }
+    assert world.summary("/home/ada/work") == ". - [/home/ada/.morphir/morphir.toml]"
+    assert world.summary("/home/ada") == ". - [/home/ada/.morphir/morphir.toml]"
+    // MORPHIR_HOME selects another personal file, but this is still not a project.
+    world.variables = [("MORPHIR_HOME", "/opt/morphir")]
+    assert world.summary("/home/ada/work") == ". - []"
+    world.files = [("/opt/morphir/morphir.toml", "a = 1")]
+    assert world.summary("/opt/morphir/work") == ". - [/opt/morphir/morphir.toml]"
+    // The home directory can have a project of its own.
+    world.files = [("/home/ada/morphir.toml", "a = 1")]
+    assert world.summary("/home/ada/work") == ".. - [../morphir.toml]"
+    // A command in the directory of the personal file.
+    world.files = [("/home/ada/.config/morphir/morphir.toml", "a = 1")]
+    assert world.summary("/home/ada/.config/morphir") == ". - [/home/ada/.config/morphir/morphir.toml]"
+}
+
+test "two files at one place" {
+    let keep = "configuration files at one place:"
+    assert World { files: [("/p/morphir.toml", ""), ("/p/morphir.yaml", "a: 1")] }.summary("/p") == "error morphir.toml: there are two $keep morphir.toml and morphir.yaml. Keep one of them"
+    assert World { files: [("/p/morphir.toml", ""), ("/p/.config/morphir/config.toml", "")] }.summary("/p/src") == "error ../morphir.toml: there are two $keep ../morphir.toml and ../.config/morphir/config.toml. Keep one of them"
+    assert World { files: [("/p/morphir.toml", ""), ("/p/.morphir/morphir.toml", ""), ("/p/.morphir/morphir.yaml", "")] }.summary("/p") == "error morphir.toml: there are 3 $keep morphir.toml, .morphir/morphir.toml and .morphir/morphir.yaml. Keep one of them"
+    assert World { files: [("/p/morphir.toml", ""), ("/p/morphir.user.toml", ""), ("/p/morphir.user.yaml", "")] }.summary("/p") == "error morphir.user.toml: there are two $keep morphir.user.toml and morphir.user.yaml. Keep one of them"
+    assert World { files: [("/etc/morphir/morphir.toml", ""), ("/etc/morphir/morphir.yaml", "")] }.summary("/p") == "error /etc/morphir/morphir.toml: there are two $keep /etc/morphir/morphir.toml and /etc/morphir/morphir.yaml. Keep one of them"
+    let personal = World { files: [("/home/ada/.config/morphir/morphir.toml", ""), ("/opt/morphir/morphir.yaml", "")], variables: [("MORPHIR_HOME", "/opt/morphir")] }
+    assert personal.summary("/p") == "error /home/ada/.config/morphir/morphir.toml: there are two $keep /home/ada/.config/morphir/morphir.toml and /opt/morphir/morphir.yaml. Keep one of them"
+    // One file with two names.
+    personal.variables = [("MORPHIR_HOME", "/home/ada/.config/morphir/")]
+    assert personal.summary("/p") == ". - [/home/ada/.config/morphir/morphir.toml]"
+}
+
+test "two files for the workspace of a member" {
+    let keep = "there are two configuration files at one place: ../../morphir.toml and ../../morphir.yaml. Keep one of them"
+    assert shop([("/work/shop/morphir.yaml", "a: 1")]).summary("/work/shop/packages/orders") == "error ../../morphir.toml: $keep"
+    // Also when one of them is wrong.
+    assert shop([("/work/shop/morphir.yaml", "a: [")]).summary("/work/shop/packages/orders") == "error ../../morphir.toml: $keep"
+    // They do not select the demo, so they cannot stop it.
+    assert shop([("/work/shop/morphir.yaml", "a: 1")]).summary("/work/shop/tools/demo") == ". - [morphir.toml]"
+}
+
+test "all sources have their order" {
+    let files: Vec<(str, str)> = [
+        ("/etc/morphir/morphir.toml", "s0 = 0\ns1 = 0\ns2 = 0\ns3 = 0\ns4 = 0\ns5 = 0\ns6 = 0"), ("/home/ada/.config/morphir/morphir.yaml", "{s1: 1, s2: 1, s3: 1, s4: 1, s5: 1, s6: 1}")
+        ("/w/morphir.toml", "s2 = 2\ns3 = 2\ns4 = 2\ns5 = 2\ns6 = 2\n[workspace]\nmembers = [\"m\"]"), ("/w/m/.morphir/morphir.toml", "s3 = 3\ns4 = 3\ns5 = 3\ns6 = 3")
+        ("/w/morphir.user.toml", "s4 = 4\ns5 = 4\ns6 = 4"), ("/w/m/.morphir/morphir.user.yaml", "s5: 5\ns6: 5")
+        // These are at no place where the program looks for the file of one person.
+        ("/w/m/morphir.user.toml", "s0 = 9"), ("/w/.morphir/morphir.user.toml", "s0 = 9")
+    ]
+    let world = World { files, variables: [("MORPHIR_S6", "6"), ("HOME", "/other")] }
+    assert world.summary("/w/m") == ".. m [/etc/morphir/morphir.toml, /home/ada/.config/morphir/morphir.yaml, ../morphir.toml, .morphir/morphir.toml, ../morphir.user.toml, .morphir/morphir.user.yaml]"
+    for i in 0u64..7 { assert world.value("/w/m", ["s$i"])? == "$i" }
+}
+
+test "the files of one person next to config.toml" {
+    let world = World { files: [("/p/.config/morphir/config.toml", "a = 1"), ("/p/.config/morphir/config.user.yaml", "a: 2")] }
+    assert world.summary("/p") == ". - [.config/morphir/config.toml, .config/morphir/config.user.yaml]"
+    assert world.value("/p", ["a"])? == "2"
+}
+
+test "a member gets the settings of its workspace" {
+    let world = shop()
+    let orders = "/work/shop/packages/orders"
+    assert world.value(orders, ["codegen", "avro"])? == "{representation: \"idl\", decimal_scale: 4}"
+    assert world.value(orders, ["extensions", "avro", "path"])? == "\"avro.wasm\""
+    assert world.value("/work/shop/tools/demo", ["extensions"])? == "absent"
+}
+
+test "a member does not get the project of its workspace" {
+    let files: Vec<(str, str)> = [("/w/morphir.toml", "[project]\nname = \"w\"\nlicense = \"x\"\n[workspace]\nmembers = [\"m\"]\nout_dir = \"build\""), ("/w/morphir.user.toml", "[project]\nversion = \"1\""), ("/w/m/morphir.toml", "[project]\nname = \"m\"")]
+    let world = World { files }
+    assert world.value("/w/m", ["project"])? == "{name: \"m\"}"
+    assert world.value("/w", ["project"])? == "{name: \"w\", license: \"x\", version: \"1\"}"
+    // The program needs the out directory of the workspace for a member.
+    assert world.value("/w/m", ["workspace", "out_dir"])? == "\"build\""
+}
+
+test "the nearest workspace that selects the project" {
+    let files: Vec<(str, str)> = [
+        ("/a/morphir.toml", "[workspace]\nmembers = [\"**\"]\nexclude = [\"b/old\"]"), ("/a/b/morphir.toml", "[workspace]\nmembers = [\"c\"]")
+        ("/a/b/c/morphir.toml", ""), ("/a/b/d/morphir.toml", ""), ("/a/b/old/morphir.toml", "")
+    ]
+    let world = World { files }
+    assert world.summary("/a/b/c") == ".. c [../morphir.toml, morphir.toml]"
+    assert world.summary("/a/b/d") == "../.. b/d [../../morphir.toml, morphir.toml]"
+    assert world.summary("/a/b/old") == ". - [morphir.toml]"
+    // This workspace is a member of the other one.
+    assert world.summary("/a/b") == ".. b [../morphir.toml, morphir.toml]"
+}
+
+test "the default member is the project" {
+    let text = "[workspace]\nmembers = [\"packages/*\"]\ndefault_member = \"./packages/orders/\""
+    let files: Vec<(str, str)> = [("/w/morphir.toml", text.clone()), ("/w/packages/orders/morphir.toml", "a = 1")]
+    let world = World { files }
+    assert world.summary("/w") == ". packages/orders [morphir.toml, packages/orders/morphir.toml]"
+    assert world.summary("/w/docs") == ".. packages/orders [../morphir.toml, ../packages/orders/morphir.toml]"
+    world.files = [("/w/morphir.toml", text)]
+    assert world.summary("/w") == ". - [morphir.toml]\nmorphir.toml: workspace.default_member: `packages/orders` has no configuration file"
+}
+
+test "a member outside of the workspace" {
+    let world = World { files: [("/w/morphir.toml", "[workspace]\nmembers = [\"m\", \"../other\"]\ndefault_member = \"/x\""), ("/w/m/morphir.toml", ""), ("/other/morphir.toml", "")] }
+    let place = "is not a path in the workspace"
+    assert world.summary("/w") == ". - [morphir.toml]\nmorphir.toml: workspace.members: `../other` $place\nmorphir.toml: workspace.default_member: `/x` $place"
+    assert world.summary("/w/m") == ".. m [../morphir.toml, morphir.toml]\n../morphir.toml: workspace.members: `../other` $place\n../morphir.toml: workspace.default_member: `/x` $place"
+    assert world.summary("/other") == ". - [morphir.toml]"
+}
+
+test "personal files cannot change the project" {
+    let change = "[project]\nname = \"x\"\n[workspace]\nout_dir = \"/tmp/out\"\nroot = \"/tmp\"\nmembers = [\"../x\"]\n[codegen]\na = 1"
+    let world = World { files: [("/etc/morphir/morphir.toml", change.clone()), ("/home/ada/.morphir/morphir.toml", change), ("/p/morphir.toml", "")] }
+    assert world.summary("/p") == ". - [/etc/morphir/morphir.toml, /home/ada/.morphir/morphir.toml, morphir.toml]"
+    assert shown(.Table(world.load("/p")?.settings.members)) == "{codegen: {a: 1}}"
+}
+
+test "a member cannot change the workspace" {
+    let reason = "only the file of the workspace can have this setting, and this is a member"
+    let world = shop([("/work/shop/packages/prices/morphir.toml", "[workspace]\nout_dir = \"here\"\nmembers = [\"*\"]"), ("/work/shop/packages/prices/morphir.user.toml", "workspace.output_dir = 3")])
+    assert world.summary("/work/shop/packages/prices") == "../.. packages/prices [../../morphir.toml, morphir.toml, morphir.user.toml]\nmorphir.toml: workspace.out_dir: $reason\nmorphir.user.toml: workspace.output_dir: $reason"
+    assert world.value("/work/shop/packages/prices", ["workspace"])? == "{members: [\"packages/*\"]}"
+}
+
+test "the root of the workspace" {
+    for root in [".", "./"] { assert World { files: [("/p/morphir.toml", "workspace.root = \"$root\"")] }.summary("/p") == ". - [morphir.toml]" }
+    let problem = "must be \".\": this program does not support another directory"
+    assert World { files: [("/p/morphir.toml", "workspace.root = \"..\"")] }.summary("/p") == "error morphir.toml: workspace.root: $problem"
+    let member = World { files: [("/p/morphir.toml", "[workspace]\nroot = \"x\"\nmembers = [\"m\"]"), ("/p/m/morphir.toml", "")] }
+    assert member.summary("/p/m") == "error ../morphir.toml: workspace.root: $problem"
+}
+
+test "the old name of the out directory" {
+    assert World { files: [("/p/morphir.toml", "workspace.output_dir = \"x\"")] }.summary("/p") == ". - [morphir.toml]\nmorphir.toml: workspace.output_dir: the name of this setting is now workspace.out_dir"
+}
+
+test "a wrong file stops the command" {
+    assert World { files: [("/p/morphir.toml", "[a")] }.summary("/p/src").starts_with("error ../morphir.toml:1:")
+    assert World { files: [("/p/morphir.toml", "!")] }.summary("/p") == "error morphir.toml: the file cannot be read: permission denied"
+    assert World { files: [("/p/morphir.toml", ""), ("/p/morphir.user.yaml", "!")] }.summary("/p") == "error morphir.user.yaml: the file cannot be read: permission denied"
+    assert World { files: [("/etc/morphir/morphir.toml", "!")] }.summary("/p") == "error /etc/morphir/morphir.toml: the file cannot be read: permission denied"
+    assert World { files: [("/p/morphir.toml", "workspace.members = 3")] }.summary("/p") == "error morphir.toml: workspace.members: must be a list of texts, not a number"
+}
+
+test "a wrong file above the project does not stop the command" {
+    let why = "the program cannot see if this is the workspace of the project:"
+    let world = World { files: [("/a/morphir.toml", "[workspace]\nmembers = [\"b/c\"]"), ("/a/b/c/morphir.toml", ""), ("/a/b/morphir.toml", "!")] }
+    assert world.summary("/a/b/c") == "../.. b/c [../../morphir.toml, morphir.toml]\n../morphir.toml: -: $why the file cannot be read: permission denied"
+    world.files = [("/a/morphir.toml", "a = 1\n[b"), ("/a/c/morphir.toml", "")]
+    assert world.summary("/a/c").starts_with(". - [morphir.toml]\n../morphir.toml: -: $why line 2: ")
+    world.files = [("/a/morphir.toml", "workspace.members = 3"), ("/a/c/morphir.toml", "")]
+    assert world.summary("/a/c") == ". - [morphir.toml]\n../morphir.toml: -: $why workspace.members must be a list of texts, not a number"
+}
+
+test "a workspace on Windows" {
+    let files: Vec<(str, str)> = [
+        ("C:\\work\\shop\\morphir.toml", "[workspace]\nmembers = [\"packages/*\"]"), ("C:\\work\\shop\\packages\\orders\\.config\\morphir\\config.toml", "")
+        ("C:\\Users\\ada\\.morphir\\morphir.toml", "a = 1")
+    ]
+    let world = World { files, os: .Windows, home: "C:\\Users\\ada" }
+    assert world.summary("C:\\work\\shop\\packages\\orders\\src") == "..\\..\\.. packages/orders [C:\\Users\\ada\\.morphir\\morphir.toml, ..\\..\\..\\morphir.toml, ..\\.config\\morphir\\config.toml]"
+    assert world.summary("C:\\users\\Ada\\work") == ". - [C:\\Users\\ada\\.morphir\\morphir.toml]"
+    assert world.summary("C:\\work", .Some("shop/packages/orders/.config/morphir/config.toml")) == "shop packages/orders [C:\\Users\\ada\\.morphir\\morphir.toml, shop\\morphir.toml, shop/packages/orders/.config/morphir/config.toml]"
+}

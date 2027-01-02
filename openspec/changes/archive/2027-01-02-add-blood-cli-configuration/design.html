@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>add-blood-cli-configuration: design</title>
+<meta name="color-scheme" content="light dark">
+<style>
+:root { color-scheme: light dark; --bg: #fafafa; --fg: #18212f; --muted: #526071;
+  --line: #cbd5e1; --panel: #eef2f6; --link: #075caa; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #111827; --fg: #e5e7eb; --muted: #b0bdce;
+    --line: #475569; --panel: #1e293b; --link: #8cc8ff; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg);
+  font: 1rem/1.6 system-ui, sans-serif; }
+main { max-width: 70rem; margin: auto; padding: clamp(1rem, 4vw, 3rem); }
+h1, h2, h3 { line-height: 1.25; overflow-wrap: anywhere; }
+h2 { margin-top: 2rem; border-bottom: 1px solid var(--line); padding-bottom: .4rem; }
+a { color: var(--link); }
+a:focus-visible { outline: 3px solid var(--link); outline-offset: 3px; }
+.meta { color: var(--muted); }
+.toc, pre, details { background: var(--panel); border: 1px solid var(--line);
+  border-radius: .4rem; padding: 1rem; }
+code { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+pre { overflow-x: auto; } pre code { overflow-wrap: normal; }
+table { border-collapse: collapse; width: 100%; }
+th, td { border: 1px solid var(--line); padding: .6rem; text-align: left;
+  overflow-wrap: anywhere; }
+svg { max-width: 100%; height: auto; }
+@media print { main { max-width: none; padding: 0; } pre, tr { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<main>
+<h1>add-blood-cli-configuration: design</h1>
+<p class="meta">OpenSpec change | 2027-01-01 | Damian approved CFG-1 to CFG-8 on 2027-01-01</p>
+
+<nav class="toc" aria-label="Contents">
+<ul>
+<li><a href="#context">Context</a></li>
+<li><a href="#goals">Goals and non-goals</a></li>
+<li><a href="#decisions">Decisions</a></li>
+<li><a href="#risks">Risks and trade-offs</a></li>
+<li><a href="#comparison">Comparison with the .NET CLI</a></li>
+<li><a href="#migration">Migration plan</a></li>
+</ul>
+</nav>
+
+<h2 id="context">Context</h2>
+<p>See <a href="proposal.md">proposal.md</a> for the reason. This page follows the workspace <code>shop</code>. It has two members, and all of them use one extension:</p>
+<pre><code class="language-console">shop/
+  morphir.toml                    the workspace file
+  tools/morphir-avro-0.4.0.wasm
+  packages/orders/morphir.toml    a member
+  packages/orders/model.json
+  packages/prices/morphir.toml    a member</code></pre>
+<pre><code class="language-toml"># shop/morphir.toml
+[workspace]
+members = ["packages/*"]
+
+[extensions.avro]
+path = "tools/morphir-avro-0.4.0.wasm"
+sha256 = "7f86a1983028d1e7d6b03de4d553417b05f8fc8eb47e20ab922830b0daecdd5f"
+
+[codegen.avro]
+representation = "idl"
+
+# shop/packages/orders/morphir.toml
+[project]
+name = "shop/orders"
+
+[codegen.avro]
+decimal_scale = 4</code></pre>
+<pre><code class="language-console">$ cd shop/packages/orders
+$ morphir-blood generate model.json --target avro
+Generated avro with morphir-avro 0.4.0: model.json (4.0.0) to ../../.morphir/out/packages/orders/generate/avro.dest (2 files)</code></pre>
+<p>These documents of finos/morphir define the configuration: the <a href="https://github.com/finos/morphir/blob/main/docs/spec/morphir-toml/morphir-toml-specification.md">TOML specification</a>, the
+<a href="https://github.com/finos/morphir/blob/main/docs/spec/morphir-toml/morphir-toml-merge-rules.md">merge rules</a>, the
+<a href="https://github.com/finos/morphir/blob/main/docs/spec/morphir-yaml/morphir-yaml-specification.md">YAML specification</a> and the
+<a href="https://github.com/finos/morphir/blob/main/docs/design/out-directory.md">out directory design</a>. They do not define <code>[codegen.&lt;target&gt;]</code>, <code>sha256</code> and <code>abi</code>. The
+.NET CLI has these keys, so we looked at its source and ran its version <code>0.5.0-alpha.7</code> with the sample "pricing":</p>
+<table>
+<thead><tr><th>Configuration</th><th>Result of the .NET CLI</th></tr></thead>
+<tbody>
+<tr><td><code>[extensions.avro]</code> with a <code>path</code>, target <code>avro</code></td><td>The extension makes the files</td></tr>
+<tr><td><code>[codegen.json-schema]</code> with <code>extension = "openapi"</code></td><td>The extension <code>openapi</code> makes the files</td></tr>
+<tr><td><code>--extension a2</code> and <code>[extensions.a2]</code></td><td>The extension <code>a2</code> makes the files</td></tr>
+<tr><td><code>[codegen.avro]</code> with <code>representation = "idl"</code></td><td>The option has no effect: the files are <code>.avsc</code> and not <code>.avdl</code>. There is no message</td></tr>
+<tr><td><code>[extensions.avro]</code> with <code>enabled = false</code></td><td>The extension runs</td></tr>
+<tr><td><code>path</code> in <code>.config/morphir/config.toml</code></td><td>It starts at <code>.config/morphir</code></td></tr>
+<tr><td>A syntax error</td><td>A warning, and the own generator makes the code</td></tr>
+<tr><td><code>morphir.toml</code> and <code>morphir.yaml</code></td><td>Both are used</td></tr>
+</tbody>
+</table>
+<p>A throwaway program with the packages <code>toml</code> and <code>yaml</code> of Blood 0.0.30 showed that they are sufficient. Both are pure Blood. They give the line of a syntax error and of a key that occurs two
+times. <code>yaml</code> also shows each anchor, alias and tag, and the quotes of a text, so the program can refuse what the specification does not permit. Its catalog says "early".</p>
+
+<h2 id="goals">Goals and non-goals</h2>
+<p><strong>Goals:</strong> a <code>morphir.toml</code> with an extension that works in the .NET CLI also works here; the same file gives the same settings on each computer; the types show which command reads the configuration; each message about a setting
+names the file that has it.</p>
+<p><strong>Non-goals:</strong> see the last item of the impact in the proposal. Also not in this change: the key <code>workspace.root</code>, and a key for <code>--timeout</code> or <code>--output</code>, because the shared specification has none for them.</p>
+
+<h2 id="decisions">Decisions</h2>
+<h3 id="cfg-1">CFG-1. A package of its own, behind one service</h3>
+<p>The new package <code>morphir_config</code> has the rules. The command sees only a service:</p>
+<pre><code class="language-rust">/// Reads the Morphir configuration. It has no operation that changes something.
+pub service Configuration {
+    /// The merged settings for the current directory. `selected` is the value of --config.
+    fn load(selected: Option&lt;str&gt;) -&gt; Loaded fails { ConfigurationError }
+}
+
+pub struct Loaded {
+    settings: Settings
+    root: str              // the directory of the workspace, for CFG-5
+    member: str            // the path of the member, or nothing
+    files: Vec&lt;str&gt;        // the used files, for the log
+    unused: Vec&lt;Unused&gt;    // what gives a warning
+}
+
+pub fn generate(options: Generate) -&gt; Outcome
+    needs { Configuration, ModelInput, CodeOutput, morphir_extension_host.Extensions }
+
+pub fn migrate(options: Migrate) -&gt; Outcome needs { ModelInput, ModelOutput }   // no configuration</code></pre>
+<table>
+<thead><tr><th>Part</th><th>Work</th><th>Needs</th></tr></thead>
+<tbody>
+<tr><td>Values</td><td>TOML or YAML text to one value type. Each value knows the file and the key that it comes from</td><td>Nothing</td></tr>
+<tr><td>Merge</td><td>Sources in their order to one value, with the variables as one source</td><td>Nothing</td></tr>
+<tr><td>Members</td><td>Does <code>packages/*</code> select <code>packages/orders</code>?</td><td>Nothing</td></tr>
+<tr><td>Search</td><td>Selects the files. The caller gives the variables and a function that reads a file</td><td>What that function needs</td></tr>
+<tr><td>Layer in <code>morphir_cli</code></td><td>Gives the real variables and the real file system to the search</td><td><code>Fs</code>, <code>Env</code></td></tr>
+</tbody>
+</table>
+<p>So <code>morphir_config</code> has <code>caps: []</code>: the compiler shows that it cannot read a file without its caller. Most tests are texts and values. Tests of <code>generate</code> can give fixed settings.</p>
+<p>Alternative: put it in <code>morphir_cli</code>. Then a second Blood program, for example a language server, cannot use it. Alternative: the package <code>config</code> of Blood. It reads only TOML and <code>.env</code>, and does not have the
+merge rules of Morphir.</p>
+<p>Alternative: the package <code>moon_lander</code> 0.9.0. The idea of a reader from the caller comes from it, and its merge rules are almost the same. But it does not give a complete table, which <a href="#cfg-7">CFG-7</a> needs, it
+reads only TOML, it has no list of files in the order of <a href="#cfg-2">CFG-2</a>, and it has no license file. Its maintainers know these gaps. When they are closed, it can replace the values and the merge behind the same service.</p>
+
+<h3 id="cfg-2">CFG-2. All sources of the shared rules</h3>
+<table>
+<thead><tr><th>Order</th><th>Source</th><th>Linux</th><th>macOS</th><th>Windows</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>System file</td><td colspan="2"><code>/etc/morphir/morphir.toml</code></td><td><code>%PROGRAMDATA%\morphir\morphir.toml</code></td></tr>
+<tr><td>2</td><td>Personal file</td><td><code>~/.config/morphir/morphir.toml</code></td><td><code>~/Library/Application Support/morphir/morphir.toml</code></td><td><code>%APPDATA%\morphir\morphir.toml</code></td></tr>
+<tr><td></td><td>or</td><td colspan="3"><code>morphir.toml</code> in <code>MORPHIR_HOME</code>, or else in <code>.morphir</code> in the home directory</td></tr>
+<tr><td>3</td><td>Project or workspace file</td><td colspan="3"><code>morphir.toml</code>, <code>.morphir/morphir.toml</code> or <code>.config/morphir/config.toml</code></td></tr>
+<tr><td>4</td><td>Member file</td><td colspan="3">The same names in the member</td></tr>
+<tr><td>5</td><td>User files</td><td colspan="3"><code>morphir.user.toml</code> or <code>config.user.toml</code>, next to 3 and then next to 4</td></tr>
+<tr><td>6</td><td>Variables</td><td colspan="3"><code>MORPHIR_CODEGEN__AVRO__DECIMAL_SCALE=4</code> is <code>codegen.avro.decimal_scale</code></td></tr>
+<tr><td>7</td><td>Command line</td><td colspan="3"><code>--extension</code>, <code>--option</code>, <code>--out-dir</code></td></tr>
+</tbody>
+</table>
+<p>On Linux and macOS, an absolute <code>XDG_CONFIG_HOME</code> replaces the directory of source 2. Each <code>.toml</code> can be a <code>.yaml</code>.</p>
+<p>Names that other Morphir programs use for themselves are not settings: <code>MORPHIR_HOME</code>, <code>MORPHIR_OUT_DIR</code>, <code>MORPHIR_CONFIG</code>, <code>MORPHIR_CONFIG_FILE</code>, <code>MORPHIR_PROFILES</code>, <code>MORPHIR_PROJECT</code>,
+<code>MORPHIR_WORKSPACE</code>, <code>MORPHIR_ISOLATED</code>, <code>MORPHIR_DISCOVERY_BOUNDARY</code> and <code>MORPHIR_LOG_*</code>. Without this rule, <code>MORPHIR_WORKSPACE=shop</code> would replace the complete table <code>workspace</code>.</p>
+<p>Alternative: read only the project file now. Then an extension in the personal file, which a user can want for all projects, is not found, and a project that works with the .NET CLI fails here. The merge is one function for two or for seven
+sources, so the additional work is mostly tests.</p>
+
+<h3 id="cfg-3">CFG-3. TOML and YAML at one place are an error</h3>
+<pre><code class="language-console">$ morphir-blood generate model.json
+error: there are two configuration files at one place: morphir.toml and morphir.yaml. Keep one of them</code></pre>
+<p>The specification of finos/morphir requires this error. The .NET CLI and the MoonBit CLI do not agree with it: they merge both files, TOML wins, and the user gets a warning. So a project with both files works there and not here. In MoonBit, this is a
+decision (<a href="https://github.com/finos/morphir-moonbit/blob/main/docs/adr/0004-adopt-moon-lander.md">ADR 0004</a>, October 2026), and it is newer than the text of the specification (August 2026).</p>
+<p>We use the error until finos/morphir has one rule. A later change from an error to a merge breaks no project, but the opposite change does. Only the search is different then. This change does not read <code>morphir.json</code>. The specification has it only as
+the old project file of morphir-elm, and it has no settings for <code>generate</code>.</p>
+
+<h3 id="cfg-4">CFG-4. Which project and which workspace</h3>
+<ol>
+<li>Start in the current directory, or with the file of <code>--config</code>. Go up to the first configuration file. This is the project.</li>
+<li>Go up from there. The first configuration file whose <code>workspace.members</code> selects the project is the workspace.</li>
+<li>When there is no such file, the project is also its own workspace. If it has <code>workspace.default_member</code>, this member is the project.</li>
+</ol>
+<table>
+<thead><tr><th>Current directory</th><th>Project</th><th>Workspace</th></tr></thead>
+<tbody>
+<tr><td><code>shop</code></td><td><code>shop</code></td><td><code>shop</code></td></tr>
+<tr><td><code>shop/packages/orders/src</code></td><td><code>shop/packages/orders</code></td><td><code>shop</code></td></tr>
+<tr><td><code>shop/tools</code>, without a file</td><td><code>shop</code></td><td><code>shop</code></td></tr>
+<tr><td><code>shop/tools/demo</code>, with a file, but not in <code>members</code></td><td><code>shop/tools/demo</code></td><td><code>shop/tools/demo</code></td></tr>
+</tbody>
+</table>
+<p>This is the search of morphir-rust, which the out directory design describes. The place of the model has no effect: <code>generate ../other/model.json</code> uses the configuration of the current directory, as in the .NET CLI.</p>
+<p>In the search for a workspace, the program ignores a file above the project that it cannot read, so that a file of another project cannot stop it. The user gets a warning with the problem, because the file can also be the one of the
+workspace, and then the member works without its settings. A <code>default_member</code> without a configuration file gives a warning too. Only the file of the workspace itself selects its members, as in morphir-rust: a <code>*.user.*</code> file or a variable cannot. <code>*</code> and <code>?</code> stand for characters in one name, and <code>**</code> for directories.
+The program compares only names. It does not read the directories of other members.</p>
+<p><code>workspace.root</code> with a value other than <code>.</code> gives an error. The output would be at a wrong place if the program only ignored it.</p>
+
+<h3 id="cfg-5">CFG-5. The place of the output</h3>
+<table>
+<thead><tr><th>Situation</th><th>Now</th><th>After this change</th></tr></thead>
+<tbody>
+<tr><td>No project file</td><td colspan="2"><code>.morphir/out/generate/avro.dest</code> in the current directory</td></tr>
+<tr><td>In <code>shop</code></td><td colspan="2"><code>shop/.morphir/out/generate/avro.dest</code></td></tr>
+<tr><td>In <code>shop/src</code></td><td><code>shop/src/.morphir/out/…</code> and a warning</td><td><code>shop/.morphir/out/…</code></td></tr>
+<tr><td>In the member <code>shop/packages/orders</code></td><td><code>shop/packages/orders/.morphir/out/…</code> and a warning</td><td><code>shop/.morphir/out/packages/orders/generate/avro.dest</code></td></tr>
+<tr><td>In the same member with <code>--out-dir /build</code></td><td><code>/build/generate/avro.dest</code></td><td><code>/build/packages/orders/generate/avro.dest</code></td></tr>
+</tbody>
+</table>
+<p>The out directory design requires the path of the member also with <code>--out-dir</code>. Without it, two members that use one <code>MORPHIR_OUT_DIR</code> would replace the files of each other. The record has the path in <code>module</code>.</p>
+<p><code>workspace.out_dir</code> must be a relative path that stays in the workspace, so that a configuration from somebody else cannot write at another place. <code>--out-dir</code> and <code>MORPHIR_OUT_DIR</code> have no such limit, because the user
+gives them.</p>
+
+<h3 id="cfg-6">CFG-6. Which extension</h3>
+<pre><code class="language-console">--extension VALUE            a name in [extensions], or else a file
+codegen.avro.extension       a name in [extensions]
+extensions.avro              a table with the name of the target
+own generator                only for the target `blood`</code></pre>
+<p>The first line that applies is used. This is the order of the .NET CLI. To use a file that has the same name as a table, write <code>./avro</code>.</p>
+<table>
+<thead><tr><th>Key of <code>[extensions.&lt;name&gt;]</code></th><th>Use</th></tr></thead>
+<tbody>
+<tr><td><code>path</code></td><td>The module. A relative path starts at the directory of the file that has the key</td></tr>
+<tr><td><code>sha256</code></td><td>64 hexadecimal digits. Another file is refused before its code runs</td></tr>
+<tr><td><code>abi</code></td><td>Only <code>extism-kernel-v1</code>. <code>morphir-bytes-v1</code> is refused with its name</td></tr>
+<tr><td><code>enabled</code></td><td>With <code>false</code>, a table that <code>--extension</code> or <code>codegen</code> names is an error. A table that has only the name of the target does not count, so <code>blood</code> uses the own generator</td></tr>
+<tr><td><code>command</code>, <code>url</code></td><td>Without <code>path</code>, an error: this program runs only modules from a file</td></tr>
+<tr><td><code>config</code></td><td>A warning. MEP 0.1 has no message for it; options go in <code>[codegen.&lt;target&gt;]</code></td></tr>
+</tbody>
+</table>
+<p>A configuration from a project that the user does not trust can select a module. In the .NET CLI, this can be each program on the computer. Here it is only a module without access to files, the network or the environment
+(<code>EXT-5</code> of <code>add-blood-cli-extensions</code>), so the program does not ask for a confirmation.</p>
+
+<h3 id="cfg-7">CFG-7. Options go to the extension without a change</h3>
+<pre><code class="language-toml">[codegen.avro]
+representation = "idl"
+decimal_scale = 2
+type_mappings = { "shop/orders:types#sku" = "string" }</code></pre>
+<pre><code class="language-json">{"representation": "idl", "decimal_scale": 4, "type_mappings": {"shop/orders:types#sku": "string"}}</code></pre>
+<p>The second text is for a command line with <code>--option decimal_scale=4</code>. The values of both sources merge by key, and the command line replaces the complete value.</p>
+<p>The .NET CLI takes only simple values, and its source changes <code>decimal_scale</code> to <code>decimal-scale</code> for its own generators. An extension such as <code>morphir-avro</code> has names with <code>_</code> and options that are tables, so neither rule can work for
+it. We do not copy these two rules.</p>
+<p>A TOML date has no JSON form and gives an error. A secret reference, such as <code>{ env = "TOKEN" }</code>, also gives an error: an extension that gets a secret can write it into generated code. A complete table <code>[codegen.avro]</code> with only the key <code>file</code> has the form of a secret reference, so it is an error too. Without it, the option would be lost.</p>
+
+<h3 id="cfg-8">CFG-8. An error in the configuration stops the run</h3>
+<pre><code class="language-console">$ morphir-blood generate model.json --target avro
+morphir.toml:2:17: error[configuration_invalid]: expected ']' to close the table header
+error: the configuration is not correct; no code was generated</code></pre>
+<table>
+<thead><tr><th>Problem</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td>A file that cannot be read, or a syntax error</td><td>Exit code 2, <code>configuration_invalid</code></td></tr>
+<tr><td>A wrong value of a setting that this run uses</td><td>Exit code 2, <code>configuration_invalid</code>, with the key and its file</td></tr>
+<tr><td>A wrong SHA-256, <code>enabled = false</code>, no <code>path</code></td><td>Exit code 2, <code>extension_failed</code></td></tr>
+<tr><td>A setting that has no effect: <code>workspace.out_dir</code> of a member, the old name <code>workspace.output_dir</code>, an entry of <code>members</code> outside of the workspace, an option for the own generator. Also a wrong file above the project</td><td>A warning, <code>configuration_not_used</code></td></tr>
+<tr><td>A wrong value that this run does not use, or a key that the program does not know</td><td>Nothing</td></tr>
+</tbody>
+</table>
+<p>In all these cases, the code of an earlier run stays, because the run did not start. The program writes no log when it does not know the out directory. The log of a run has the names of the used configuration files, and the JSON result has them in <code>configuration</code>.</p>
+<p>Alternative: a warning and the own generator, as in the .NET CLI. Then an error in the file selects another generator or another out directory, and a CI run is green with the wrong code. We prefer a stop.</p>
+<p>The specification requires a check against the complete schema. This program checks only the settings that it uses. A complete check is useful in a command that shows the configuration, and not in each run of
+<code>generate</code>.</p>
+
+<h2 id="risks">Risks and trade-offs</h2>
+<table>
+<thead><tr><th>Risk</th><th>Mitigation</th></tr></thead>
+<tbody>
+<tr><td>A test or a CI run uses the personal file of the developer</td><td>The unit tests use a file system in memory. The tasks <code>blood:cli</code> and <code>blood:lcr</code> set <code>MORPHIR_HOME</code> and <code>XDG_CONFIG_HOME</code> to an empty directory</td></tr>
+<tr><td>The package <code>yaml</code> is "early"</td><td>The tests compare each example in TOML and YAML. Our limits refuse most of the difficult parts of YAML</td></tr>
+<tr><td>A project with TOML and YAML works in two other CLIs and not here</td><td>The message names the solution. See <a href="#cfg-3">CFG-3</a></td></tr>
+<tr><td>The keys <code>sha256</code>, <code>abi</code> and <code>[codegen.&lt;target&gt;]</code> are not in the shared specification, and can get another form</td><td>The .NET CLI uses them now. The shared schema permits keys that it does not know</td></tr>
+<tr><td>A wrong <code>sha256</code> after an update of an extension</td><td>The message has both values</td></tr>
+<tr><td>Windows and the directories of its users are not tested on a real computer</td><td>The unit tests use paths of Windows. The README says what is tested</td></tr>
+</tbody>
+</table>
+
+<h2 id="comparison">Comparison with the .NET CLI</h2>
+<p>We ran the .NET CLI <code>0.5.0-alpha.7+81cb1d8a</code> and this program by hand on 2027-01-02, with one <code>morphir.toml</code> for the sample "pricing". It has <code>[extensions.avro]</code> with <code>morphir-avro</code> 0.4.0,
+<code>[extensions.openapi]</code> with <code>morphir-openapi</code> 0.5.0, both with <code>sha256</code>, and <code>extension = "openapi"</code> in <code>[codegen.json-schema]</code>.</p>
+<table>
+<thead><tr><th>Run</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td>Target <code>avro</code></td><td>The same 2 files</td></tr>
+<tr><td>Target <code>openapi</code></td><td>The same file</td></tr>
+<tr><td>Target <code>json-schema</code></td><td>The same 2 files, also with the configuration as <code>morphir.yaml</code></td></tr>
+<tr><td><code>representation = "idl"</code> in <code>[codegen.avro]</code></td><td>Different: the .NET CLI ignores the option (<a href="https://github.com/finos/morphir-dotnet/issues/730">finos/morphir-dotnet#730</a>). With <code>--option representation=idl</code> in the .NET CLI, the 2 files are the same</td></tr>
+<tr><td>A wrong <code>sha256</code></td><td>Both refuse the module with exit code 2 and show both values</td></tr>
+</tbody>
+</table>
+<p>The .NET CLI also writes <code>.morphir-generated.json</code> into the directory of the code. This program has its record in the out directory.</p>
+
+<h2 id="migration">Migration plan</h2>
+<p>There is no release of the program. A user of the source who works below a project directory finds the output at another place after this change, and can remove the old <code>.morphir/out</code>. A command line with <code>--extension</code> and a file works as before. To
+go back, use an earlier commit.</p>
+
+</main>
+</body>
+</html>

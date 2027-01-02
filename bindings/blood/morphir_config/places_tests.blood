@@ -1,0 +1,55 @@
+namespace morphir_config
+
+priv fn place(os: std.os.Os, home: str, variables: [(str, str)]) -> Place {
+    Place { os, current: if os is .Windows { "C:\\work" } else { "/work" }, home: if home.is_empty() { .None } else { .Some(home.clone()) }, variables: variables.to_vec() }
+}
+
+priv fn listed(paths: [str]) -> str { std.text.join(paths.to_vec(), " | ") }
+
+test "the system files of each platform" {
+    assert listed(place(.Linux, "/home/ada", []).system_files()) == "/etc/morphir/morphir.toml | /etc/morphir/morphir.yaml"
+    assert listed(place(.MacOs, "/Users/ada", []).system_files()) == "/etc/morphir/morphir.toml | /etc/morphir/morphir.yaml"
+    assert listed(place(.Windows, "C:\\Users\\ada", [("ProgramData", "D:\\Data")]).system_files()) == "D:\\Data\\morphir\\morphir.toml | D:\\Data\\morphir\\morphir.yaml"
+    let usual = "C:\\ProgramData\\morphir\\morphir.toml | C:\\ProgramData\\morphir\\morphir.yaml"
+    assert listed(place(.Windows, "C:\\Users\\ada", []).system_files()) == usual
+    for value in ["", "data"] {
+        assert listed(place(.Windows, "C:\\Users\\ada", [("PROGRAMDATA", value.clone())]).system_files()) == usual
+    }
+}
+
+test "the personal files of Linux" {
+    let home = "/home/ada/.morphir/morphir.toml | /home/ada/.morphir/morphir.yaml"
+    let usual = "/home/ada/.config/morphir/morphir.toml | /home/ada/.config/morphir/morphir.yaml | $home"
+    assert listed(place(.Linux, "/home/ada", []).personal_files()) == usual
+    assert listed(place(.Linux, "/home/ada", [("XDG_CONFIG_HOME", "/srv/ada")]).personal_files()) == "/srv/ada/morphir/morphir.toml | /srv/ada/morphir/morphir.yaml | $home"
+    assert listed(place(.Linux, "/home/ada", [("XDG_CONFIG_HOME", "srv")]).personal_files()) == usual
+    assert listed(place(.Linux, "/home/ada", [("XDG_CONFIG_HOME", "")]).personal_files()) == usual
+    // Variables of Windows have no effect.
+    assert listed(place(.Linux, "/home/ada", [("APPDATA", "/x"), ("PROGRAMDATA", "/x"), ("xdg_config_home", "/x")]).personal_files()) == usual
+    assert place(.Linux, "", []).personal_files().is_empty()
+}
+
+test "the personal files of macOS" {
+    let home = "/Users/ada/.morphir/morphir.toml | /Users/ada/.morphir/morphir.yaml"
+    let library = "/Users/ada/Library/Application Support/morphir/morphir"
+    assert listed(place(.MacOs, "/Users/ada", []).personal_files()) == "$library.toml | $library.yaml | $home"
+    assert listed(place(.MacOs, "/Users/ada", [("XDG_CONFIG_HOME", "/srv/ada")]).personal_files()) == "/srv/ada/morphir/morphir.toml | /srv/ada/morphir/morphir.yaml | $home"
+}
+
+test "the personal files of Windows" {
+    let home = "C:\\Users\\ada\\.morphir\\morphir.toml | C:\\Users\\ada\\.morphir\\morphir.yaml"
+    let roaming = "C:\\Users\\ada\\AppData\\Roaming\\morphir\\morphir"
+    assert listed(place(.Windows, "C:\\Users\\ada", []).personal_files()) == "$roaming.toml | $roaming.yaml | $home"
+    assert listed(place(.Windows, "C:\\Users\\ada", [("AppData", "D:\\Ada\\Roaming")]).personal_files()) == "D:\\Ada\\Roaming\\morphir\\morphir.toml | D:\\Ada\\Roaming\\morphir\\morphir.yaml | $home"
+    assert listed(place(.Windows, "C:\\Users\\ada", [("XDG_CONFIG_HOME", "D:\\x")]).personal_files()) == "$roaming.toml | $roaming.yaml | $home"
+}
+
+test "MORPHIR_HOME replaces the directory in the home directory" {
+    let config = "/home/ada/.config/morphir/morphir.toml | /home/ada/.config/morphir/morphir.yaml"
+    assert listed(place(.Linux, "/home/ada", [("MORPHIR_HOME", "/opt/morphir")]).personal_files()) == "$config | /opt/morphir/morphir.toml | /opt/morphir/morphir.yaml"
+    assert listed(place(.Linux, "/home/ada", [("MORPHIR_HOME", "tools")]).personal_files()) == "$config | /work/tools/morphir.toml | /work/tools/morphir.yaml"
+    assert listed(place(.Linux, "", [("MORPHIR_HOME", "/opt/morphir")]).personal_files()) == "/opt/morphir/morphir.toml | /opt/morphir/morphir.yaml"
+    assert listed(place(.Linux, "/home/ada", [("MORPHIR_HOME", "/home/ada/.config/morphir")]).personal_files()) == config
+    let roaming = "C:\\Users\\ada\\AppData\\Roaming\\morphir\\morphir"
+    assert listed(place(.Windows, "C:\\Users\\ada", [("Morphir_Home", "D:/tools")]).personal_files()) == "$roaming.toml | $roaming.yaml | D:\\tools\\morphir.toml | D:\\tools\\morphir.yaml"
+}

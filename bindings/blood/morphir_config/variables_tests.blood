@@ -1,0 +1,82 @@
+namespace morphir_config
+
+priv fn from_vars(vars: [(str, str)]) -> str { shown(.Table(variables(vars).members)) }
+
+test "names of variables" {
+    let cases = [
+        ("MORPHIR_CODEGEN__AVRO__DECIMAL_SCALE", "{codegen: {avro: {decimal_scale: 4}}}"),
+        ("MORPHIR_IR_FORMAT_VERSION", "{ir_format_version: 4}"),
+        ("MORPHIR__IR__STRICT_MODE", "{ir: {strict_mode: 4}}"),
+        ("MORPHIR_A____B", "{a: {b: 4}}"),
+        ("Morphir_Ui__Theme", "{ui: {theme: 4}}"),
+        ("MORPHIR_LOGGING__LEVEL", "{logging: {level: 4}}"),
+        ("MORPHIR_WORKSPACE__OUT_DIR", "{workspace: {out_dir: 4}}"),
+        ("MORPHIR_", "{}"), ("MORPHIR", "{}"), ("MORPHIRX", "{}"), ("PATH", "{}"), ("", "{}")
+    ]
+    for (name, want) in cases { std.r#test.assert_eq(name, from_vars([(name.clone(), "4")]), want) }
+    for name in ["HOME", "OUT_DIR", "CONFIG", "CONFIG_FILE", "PROFILES", "PROJECT", "WORKSPACE", "ISOLATED", "DISCOVERY_BOUNDARY", "LOG_DIR", "LOG_LEVEL"] {
+        std.r#test.assert_eq(name, from_vars([("MORPHIR_$name", "x"), ("morphir_$name", "x")]), "{}")
+    }
+}
+
+test "values of variables" {
+    let cases = [
+        ("TRUE", "true"), ("false", "false"), ("42", "42"), ("-1", "-1"), ("1.0", "\"1.0\""), ("99999999999999999999", "\"99999999999999999999\"")
+        ("", "\"\""), ("yes", "\"yes\""), ("null", "\"null\""), (" 1", "\" 1\"")
+        ("[\"go\", 1, 1.5]", "[\"go\", 1, float 1.5]"), ("{\"b\": {\"c\": true}}", "{b: {c: true}}"), ("[]", "[]"), ("{}", "{}")
+        ("[not json", "\"[not json\""), ("[1] x", "\"[1] x\"")
+        ("{\"b\": null, \"c\": 1}", "{c: 1}"), ("{\"b\": 1, \"b\": 2}", "{b: 2}")
+        // The configuration has no such values.
+        ("[null]", "\"[null]\""), ("[99999999999999999999]", "\"[99999999999999999999]\""), ("[1e400]", "\"[1e400]\"")
+        ("{\"env\": \"TOKEN\"}", "secret")
+    ]
+    for (text, want) in cases { std.r#test.assert_eq(text, from_vars([("MORPHIR_A", text.clone())]), "{a: $want}") }
+}
+
+test "two variables for one key" {
+    let cases = [
+        // A shorter name wins, in each order.
+        ("A", "x", "A__B", "y", "{a: \"x\"}"),
+        ("A", "{\"b\": 1}", "A__B", "2", "{a: {b: 1}}"),
+        ("A", "{\"b\": 1}", "A__C", "2", "{a: {c: 2, b: 1}}"),
+        ("A__B", "1", "A__C", "2", "{a: {b: 1, c: 2}}"),
+        ("A__B__C", "1", "A__D", "2", "{a: {b: {c: 1}, d: 2}}"),
+        ("_A", "1", "A", "2", "{a: 1}"),
+        // Two parts of a secret reference.
+        ("A__ENV", "T", "A__X", "1", "{a: {env: \"T\", x: 1}}"),
+        ("A__KEYRING__SERVICE", "s", "A__KEYRING__ACCOUNT", "a", "{a: secret}"),
+    ]
+    for (a, x, b, y, want) in cases {
+        for vars in [[("MORPHIR_$a", x.clone()), ("MORPHIR_$b", y.clone())], [("MORPHIR_$b", y.clone()), ("MORPHIR_$a", x.clone())]] {
+            std.r#test.assert_eq("$a=$x $b=$y", from_vars(vars), want)
+        }
+    }
+}
+
+/// A key of `greeting` after a merge of two files and the variables.
+priv fn chosen(vars: [(str, str)], key: str) -> str fails { ConfigurationError } {
+    let defaults = read("defaults.toml", "[greeting]\nname = \"world\"\ntitle = \"Dr\"")?
+    let file = read("hello.toml", "[greeting]\nname = \"Grace\"")?
+    let all = merge([defaults, file, variables(vars)])
+    if all.find(["greeting", key.clone()]) is .Some(m) { "${shown(m.value)} from ${m.origin.name()}" } else { "absent" }
+}
+
+/// The scenarios of `configuration.feature` in moon-lander-suite that the rules of Morphir also have, with the names of Morphir.
+test "scenarios of the Moon-Lander suite" {
+    // A file supplies only the name.
+    assert chosen([], "name")? == "\"Grace\" from hello.toml"
+    assert chosen([], "title")? == "\"Dr\" from defaults.toml"
+    // The environment wins over a file.
+    assert chosen([("MORPHIR_GREETING__NAME", "Ada")], "name")? == "\"Ada\" from MORPHIR_GREETING__NAME"
+    // A parent object, first and last.
+    for vars in [[("MORPHIR_GREETING", "{\"name\": \"Ada\"}"), ("MORPHIR_GREETING__TITLE", "Ms"), ("MORPHIR_GREETING__NAME", "Bob")]
+        [("MORPHIR_GREETING__NAME", "Bob"), ("MORPHIR_GREETING__TITLE", "Ms"), ("MORPHIR_GREETING", "{\"name\": \"Ada\"}")]] {
+        assert chosen(vars, "name")? == "\"Ada\" from MORPHIR_GREETING"
+        assert chosen(vars, "title")? == "\"Ms\" from MORPHIR_GREETING__TITLE"
+    }
+    // A space keeps a list as a text, and without it the list has its own type.
+    assert chosen([("MORPHIR_GREETING__NAME", " []")], "name")? == "\" []\" from MORPHIR_GREETING__NAME"
+    assert chosen([("MORPHIR_GREETING__NAME", "[]")], "name")? == "[] from MORPHIR_GREETING__NAME"
+    // A text replaces the complete table.
+    assert chosen([("MORPHIR_GREETING", "hello")], "name")? == "absent"
+}

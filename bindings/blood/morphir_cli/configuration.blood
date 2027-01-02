@@ -1,0 +1,38 @@
+/// The Morphir configuration of a command.
+namespace morphir_cli
+
+/// Reads the Morphir configuration. It has no operation that changes something.
+pub service Configuration {
+    /// The merged settings for the current directory. `selected` is the project file that the user gave.
+    fn load(selected: Option<str>) -> morphir_config.Loaded fails { morphir_config.ConfigurationError };
+}
+
+/// The files and the variables of this computer.
+pub layer DiskConfiguration: Configuration needs { std.sys.Fs, std.sys.Env } {
+    fn load(selected: Option<str>) -> morphir_config.Loaded fails { morphir_config.ConfigurationError } {
+        load_in(std.os.target(), ".", selected)?
+    }
+}
+
+/// A test gives another system and another current directory.
+priv fn load_in(os: std.os.Os, directory: str, selected: Option<str>) -> morphir_config.Loaded needs { std.sys.Fs, std.sys.Env } fails { morphir_config.ConfigurationError } {
+    let current = std.sys.Fs.resolve(directory) catch { e => {
+        fail morphir_config.ConfigurationError { origin: .File(directory.clone()), problem: "the current directory cannot be found: ${e.kind.message()}" }
+    } }
+    let home: Option<str> = if std.sys.home_dir() is .Some(path) { .Some(resolved(path)) } else { .None }
+    let place = morphir_config.Place { os, current, home, variables: std.sys.Env.vars() }
+    morphir_config.load(place, selected) { path => content(path) }?
+}
+
+/// The path without symbolic links. A home directory that does not exist has no files, so its path has no effect.
+priv fn resolved(path: str) -> str needs { std.sys.Fs } {
+    std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => path.clone() }
+}
+
+priv fn content(path: str) -> morphir_config.Content needs { std.sys.Fs } {
+    try { .Bytes(std.sys.Fs.read(path)?) } catch {
+        // `.morphir` can also be a file.
+        std.sys.IoError { kind: .NotFound | .NotDir, .. } => .Missing,
+        std.sys.IoError { kind, .. } => .Unreadable("${kind.message()}"),
+    }
+}

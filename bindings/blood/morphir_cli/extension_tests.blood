@@ -82,7 +82,7 @@ test "an extension generates the files of its target" {
         assert files_in(AVRO_DEST)?.get("pricing/quotes/Quote.avsc")? == "{\"a\":1}\n"
         let text = std.sys.Fs.read_text(AVRO_RECORD)?
         assert text.contains("\"task\": \"generate/avro\"")
-        assert read_record(text, "generate/avro").get()?.value == ["pricing/quotes/Quote.avsc", "pricing/quotes/Status.avsc"]
+        assert read_record(text, "generate/avro", "").get()?.value == ["pricing/quotes/Quote.avsc", "pricing/quotes/Status.avsc"]
         std.r#test.assert_eq("log", std.sys.Fs.read_text(AVRO_LOG)?, "1970-01-01T00:00:00Z morphir-blood $VERSION generate m.json\nextension morphir-avro 0.4.0 x.wasm sha256 $GOOD\n$MADE")
         let json = with("good", " --json")?
         std.r#test.assert_eq("json", json, Outcome { code: 0, err: "", out: "$HEAD\"generate\",\"state\":\"succeeded\",\"exitCode\":0,\"result\":{\"input\":\"m.json\",\"inputLayout\":\"single-file\",\"inputVersion\":\"4.0.0\",\"target\":\"avro\",\"extension\":{\"id\":\"morphir-avro\",\"version\":\"0.4.0\",\"path\":\"x.wasm\",\"sha256\":\"$GOOD\"},\"output\":\"$AVRO_DEST\",\"paths\":[\"pricing/quotes/Quote.avsc\",\"pricing/quotes/Status.avsc\"]},\"diagnostics\":[]}\n" })
@@ -139,7 +139,7 @@ test "a wrong command line for an extension writes nothing" {
         let cases = [
             ("--option a=1", "--option is only for an extension; give its file with --extension"),
             ("--timeout 5", "--timeout is only for an extension; give its file with --extension"),
-            ("--target scala", "the program itself has only the target `blood`, not `scala`; for another target, give the file of an extension with --extension"),
+            ("--target scala", "the program itself has only the target `blood`, not `scala`; for another target, give an extension with --extension, or in the table [extensions.scala] of the configuration"),
             ("--extension x.wasm --target ../avro", "`../avro` cannot be a target: it has the character `/`"),
             ("--extension x.wasm --target nul", "`nul` cannot be a target: it has a name that Windows reserves"),
             ("--extension x.wasm --timeout 0", "--timeout must be from 1 to 3600 seconds"),
@@ -174,7 +174,7 @@ test "an extension that refuses the model removes the old files" {
         let found = with("refuses", "")?
         std.r#test.assert_eq("text", found, told(1, "m.json: error[JSC004]: two \u{fffd}[31mnames\nm.json: warning[A1]: w\n1 problem; no code was generated\n"))
         assert names(".morphir/out/generate")? == "avro.json avro.lock avro.log"
-        assert read_record(std.sys.Fs.read(AVRO_RECORD)?, "generate/avro").get()?.is_tombstone
+        assert read_record(std.sys.Fs.read(AVRO_RECORD)?, "generate/avro", "").get()?.is_tombstone
         assert std.sys.Fs.read_text(AVRO_LOG)?.ends_with("\n${found.err}") && std.sys.Fs.read_text(AVRO_LOG)?.contains("\nextension morphir-avro 0.4.0 x.wasm sha256 ")
         assert with("refuses", " --json")?.out.contains("\"exitCode\":1,\"error\":{\"code\":\"cannot_generate\",\"message\":\"1 problem; no code was generated\",\"extension\":{\"id\":\"morphir-avro\",")
         assert with("silent", "")? == told(1, "the extension gave no reason; no code was generated\n")
@@ -210,7 +210,7 @@ test "an extension that fails with the model removes the old files" {
         provide { World, std.sys.Env.Empty } {
             assert with("good", "")?.code == 0
             std.r#test.assert_eq(kind, with(kind, "")?, told(2, text))
-            assert !std.sys.Fs.exists(AVRO_DEST)? && read_record(std.sys.Fs.read(AVRO_RECORD)?, "generate/avro").get()?.is_tombstone
+            assert !std.sys.Fs.exists(AVRO_DEST)? && read_record(std.sys.Fs.read(AVRO_RECORD)?, "generate/avro", "").get()?.is_tombstone
             assert with("good", "")?.code == 0
         }
     }

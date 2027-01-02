@@ -7,6 +7,15 @@ build_cli() {
     blood build morphir_cli.main -o "$cli"
 }
 
+# The settings of the person who runs the task must not change the result, and the lock of an installation must not go to
+# the home of this person. These two directories have no configuration file.
+isolate_configuration() {
+    local name
+    for name in $(compgen -e MORPHIR_ || true); do unset "$name"; done
+    export MORPHIR_HOME="$cli_out/home" XDG_CONFIG_HOME="$cli_out/config"
+    mkdir -p "$MORPHIR_HOME" "$XDG_CONFIG_HOME"
+}
+
 # Checks that the program ends with an exit code. Use it only for a command that must fail.
 expect_exit() {
     local want="$1" found=0

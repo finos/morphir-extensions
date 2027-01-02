@@ -1,0 +1,128 @@
+namespace morphir_config
+
+/// A value as one line of text, with the type of each part.
+fn shown(v: Value) -> str {
+    match v {
+        .Text(text) => std.json.encode(text),
+        .Boolean(b) => "$b",
+        .Integer(n) => "$n",
+        .Float(n) => "float $n",
+        .Date(text) => "date $text",
+        .List(items) => "[${std.text.join(items.map { i => shown(i) }, ", ")}]",
+        .Table(members) => "{${std.text.join(members.map { m => "${m.name}: ${shown(m.value)}" }, ", ")}}",
+        .Secret => "secret",
+    }
+}
+
+fn shown_error(e: ConfigurationError) -> str {
+    let place: str = if e.position is .Some(p) { ":${p.line}:${p.column}" } else { "" }
+    let key: str = if e.key.is_empty() { "" } else { " ${e.key}:" }
+    "${e.origin.name()}$place:$key ${e.problem}"
+}
+
+/// The settings or the error.
+fn outcome(path: str, text: str) -> str {
+    let s = read(path, text) catch { e => { return shown_error(e) } }
+    shown(.Table(s.members))
+}
+
+test "TOML and YAML give the same settings" {
+    // The first line of each pair is TOML.
+    let cases = [
+        ("a = \"x\"", "a: x", "{a: \"x\"}"),
+        ("a = true\nb = false", "a: true\nb: False", "{a: true, b: false}"),
+        ("a = 4\nb = -4\nc = 0x1F\nd = 0o17", "a: 4\nb: -4\nc: 0x1F\nd: 0o17", "{a: 4, b: -4, c: 31, d: 15}"),
+        ("a = 9223372036854775807\nb = -9223372036854775808", "a: 9223372036854775807\nb: -9223372036854775808", "{a: 9223372036854775807, b: -9223372036854775808}"),
+        ("a = 1.5\nb = 1.0\nc = 1e3", "a: 1.5\nb: 1.0\nc: 1e3", "{a: float 1.5, b: float 1.0, c: float 1000.0}"),
+        ("a = [1, \"x\", [true]]\nb = []", "a: [1, x, [true]]\nb: []", "{a: [1, \"x\", [true]], b: []}"),
+        ("[a.b]\nc = 1\n[a.d]", "a:\n  b:\n    c: 1\n  d: {}", "{a: {b: {c: 1}, d: {}}}"),
+        ("[[a]]\nb = 1\n[[a]]\nb = 2", "a:\n  - b: 1\n  - b: 2", "{a: [{b: 1}, {b: 2}]}"),
+        ("[a]\n\"x.y\" = 1\n\"\" = 2\n\"1\" = 3", "a:\n  x.y: 1\n  '': 2\n  \"1\": 3", "{a: {x.y: 1, : 2, 1: 3}}"),
+        ("a = \"yes\"\nb = \"true\"\nc = \"4\"\nd = \"null\"\ne = \"\"", "a: yes\nb: 'true'\nc: \"4\"\nd: 'null'\ne: ''", "{a: \"yes\", b: \"true\", c: \"4\", d: \"null\", e: \"\"}"),
+        ("a = \"\"\"\nx\ny\n\"\"\"", "a: |\n  x\n  y\n", "{a: \"x\\ny\\n\"}"),
+        ("a = \"é\"\n\"ключ\" = 1", "a: é\nключ: 1", "{a: \"é\", ключ: 1}"),
+        ("a = { env = \"TOKEN\" }", "a: { env: TOKEN }", "{a: secret}"),
+        ("\u{feff}a = 1", "\u{feff}a: 1", "{a: 1}"),
+        ("# nothing", "{} # nothing", "{}"),
+    ]
+    for (toml_text, yaml_text, want) in cases {
+        std.r#test.assert_eq(toml_text, outcome("morphir.toml", toml_text), want)
+        std.r#test.assert_eq(yaml_text, outcome("morphir.yaml", yaml_text), want)
+    }
+}
+
+test "what TOML can have and the configuration cannot" {
+    let cases = [
+        ("[extensions.avro\npath = 1", "a.toml:1:17: expected ']' to close the table header"),
+        ("a = 1\na = 2", "a.toml:2:1: duplicate key"),
+        ("a = 9223372036854775808", "a.toml:1:24: integer out of range for i64"),
+        ("[codegen.avro]\nscale = inf", "a.toml: codegen.avro.scale: the number is not finite, or too large"),
+        ("a.\"b c\" = [1.0, -nan]", "a.toml: a.\"b c\": the number is not finite, or too large"),
+        ("a = 1e400", "a.toml: a: the number is not finite, or too large"),
+        ("a = { b = 1,\n c = 2 }", "a.toml:1:13: inline tables must stay on one line"),
+    ]
+    for (text, want) in cases { std.r#test.assert_eq(text, outcome("a.toml", text), want) }
+    assert outcome("a.toml", "a = 2026-01-01") == "{a: date 2026-01-01}"
+}
+
+test "what YAML can have and the configuration cannot" {
+    let cases = [
+        ("a:\n  b: ~", "a.yaml:2:3: a.b: null is not permitted in a configuration; remove the key"),
+        ("a:\n  b:\n  c: 1", "a.yaml:2:3: a.b: null is not permitted in a configuration; remove the key"),
+        ("a: [1, null]", "a.yaml:1:8: a: null is not permitted in a configuration; remove the key"),
+        ("a: &x 1\nb: *x", "a.yaml:1:1: a: the anchor &x is not permitted in a configuration"),
+        ("c: 1\na: &x\n  b: 1", "a.yaml:2:1: a: the anchor &x is not permitted in a configuration"),
+        ("a: !!str 1", "a.yaml:1:1: a: a tag is not permitted in a configuration"),
+        ("a: !env TOKEN", "a.yaml:1:1: a: a tag is not permitted in a configuration"),
+        ("a:\n  <<: {b: 1}", "a.yaml:2:3: a: the merge key << is not permitted in a configuration"),
+        ("a:\n  1: x", "a.yaml:2:3: a: a key must be a text; put it in quotes"),
+        ("true: x", "a.yaml:1:1: a key must be a text; put it in quotes"),
+        ("~: x", "a.yaml:1:1: null cannot be a key; put a text in quotes"),
+        ("? [x]\n: b", "a.yaml:1:3: a key must be a text, not a list or a table"),
+        ("a: 9223372036854775808", "a.yaml:1:1: a: the number does not fit in 64 bits; put a text in quotes"),
+        ("a: 0xffffffffffffffffff", "a.yaml:1:1: a: the number does not fit in 64 bits; put a text in quotes"),
+        ("a: .nan", "a.yaml:1:1: a: the number is not finite, or too large"),
+        ("a: -.inf", "a.yaml:1:1: a: the number is not finite, or too large"),
+        ("a: 1e400", "a.yaml:1:1: a: the number is not finite, or too large"),
+        ("- a", "a.yaml:1:1: the file must have keys at its top level"),
+        ("", "a.yaml: the file has no content; write {} for a configuration without settings"),
+        ("# only a comment", "a.yaml: the file has no content; write {} for a configuration without settings"),
+    ]
+    for (text, want) in cases { std.r#test.assert_eq(text, outcome("a.yaml", text), want) }
+    // The parser refuses these. Only the position is ours.
+    let refused: [(str, u64)] = [("a: 1\na: 2", 2), ("a: 1\n'a': 2", 2), ("a: 1\n---\nb: 1", 2), ("b: *x", 1), ("a: \"x", 1)]
+    for (text, line) in refused {
+        let e = try read("a.yaml", text)
+        if e is .Err(error) && error.position is .Some(p) { std.r#test.assert_eq(text, p.line, line) } else { std.r#test.assert_eq(text, "missing", "found"); return }
+    }
+    assert outcome("a.yaml", "a: 2026-01-01\n'<<': 1") == "{a: \"2026-01-01\", <<: 1}"
+}
+
+test "the name selects the format" {
+    assert outcome("x/Settings.YML", "a: 1") == "{a: 1}"
+    assert outcome("morphir.json", "{}") == "morphir.json: the name of a configuration file must end with .toml or .yaml"
+}
+
+test "a file that is not UTF-8" {
+    for path in ["a.toml", "a.yaml"] {
+        let bytes: Vec<u8> = ['a', 0xff]
+        assert (try read(path, bytes)) is .Err(_)
+    }
+}
+
+test "very deep files" {
+    let open = std.text.repeat("[", 100_000)
+    assert (try read("a.toml", "a = $open")) is .Err(_)
+    assert (try read("a.yaml", "a: $open")) is .Err(_)
+}
+
+test "no message has a value" {
+    for (path, text) in [
+        ("a.toml", "token = \"hunter2"), ("a.toml", "token = hunter2"), ("a.toml", "token = \"a\" hunter2"), ("a.toml", "token = \"hunter2\\q\"")
+        ("a.yaml", "token: \"hunter2"), ("a.yaml", "token: 'a' hunter2"), ("a.yaml", "token: !!int hunter2"), ("a.yaml", "token: \"hunter2\\q\"")
+        ("a.yaml", "token: [hunter2")
+    ] {
+        let .Err(e) = try read(path, text) else { std.r#test.assert_eq(text, "missing", "found"); return }
+        assert !shown_error(e).contains("hunter2")
+    }
+}

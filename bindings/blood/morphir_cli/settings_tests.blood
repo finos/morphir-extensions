@@ -1,0 +1,279 @@
+/// `generate` with a configuration. The extensions are those of `extension_tests.blood`.
+namespace morphir_cli
+
+priv const ECHO: str = "[extensions.avro]\npath = \"echo.wasm\"\n"
+
+/// A project with a model and one module of each kind that the tests need.
+priv fn project(configuration: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text("morphir.toml", configuration)?
+    std.sys.write_text("m.json", v4_library(UNIT))?
+    for kind in ["good", "echo"] { std.sys.write_text("$kind.wasm", kind)? }
+}
+
+priv fn run_line(more: str) -> Outcome needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio } { in_world(words("generate m.json$more")) }
+
+/// What the extension got as options, or the text of the failure.
+priv fn options_of(configuration: str, more: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    project("$ECHO$configuration")?
+    let done = run_line(" --target avro$more")
+    if done.code != 0 { return done.err }
+    let text = std.sys.Fs.read_text("$AVRO_DEST/request.txt")?
+    "${text[(text.find("\n") ?? 0) + 1..text.len()]}"
+}
+
+priv const NOT_CORRECT: str = "error: the configuration is not correct; no code was generated\n"
+
+test "the out directory of the configuration" {
+    provide { World, std.sys.Env.Empty } {
+        project("[workspace]\nout_dir = \"build/out\"")?
+        assert run_line("").err.contains(" to build/out/generate/blood.dest (")
+        assert names("build/out/generate")? == "blood.dest blood.json blood.lock blood.log"
+        assert run_line(" --out-dir x").err.contains(" to x/generate/blood.dest (")
+        // The configuration starts at its directory, and the option at the current one.
+        std.sys.Fs.make_dir_all("shop/.config/morphir")?
+        std.sys.write_text("shop/.config/morphir/config.yaml", "workspace:\n  out_dir: build")?
+        assert run_line(" --config shop/.config/morphir/config.yaml").err.contains(" to shop/build/generate/blood.dest (")
+        assert run_line(" --config shop/.config/morphir/config.yaml --out-dir y").err.contains(" to y/generate/blood.dest (")
+        std.sys.write_text("shop/.config/morphir/config.yaml", "a: 1")?
+        assert run_line(" --config shop/.config/morphir/config.yaml").err.contains(" to shop/.morphir/out/generate/blood.dest (")
+    }
+}
+
+test "the environment comes before the out directory of the configuration" {
+    let variables = std.sys.EnvMap.from([("MORPHIR_OUT_DIR", "env")])?
+    provide { World, std.sys.Env.Fixed(variables) } {
+        project("[workspace]\nout_dir = \"../build\"")?
+        // This run does not use the wrong value.
+        assert run_line("").err.contains(" to env/generate/blood.dest (")
+        assert run_line(" --out-dir x").err.contains(" to x/generate/blood.dest (")
+    }
+}
+
+test "the out directory from a directory below the project" {
+    let found = morphir_config.Loaded { settings: morphir_config.Settings {}, root: "../..", member: "", files: [], unused: [] }
+    assert out_place(found, .None)? == "../../.morphir/out"
+    assert out_place(found, .Some("x"))? == "x"
+}
+
+test "an out directory outside of the workspace" {
+    for path in ["../out", "/out", "C:/out", "a\\\\b", "a/../../b", ""] {
+        provide { World, std.sys.Env.Empty } {
+            project("[workspace]\nout_dir = \"$path\"")?
+            std.r#test.assert_eq(path, run_line(""), told(2, "morphir.toml: error[configuration_invalid]: workspace.out_dir must be a path in the workspace; for another place, use --out-dir\n$NOT_CORRECT"))
+            assert names(".")? == "echo.wasm good.wasm m.json morphir.toml"
+        }
+    }
+}
+
+test "each member of a workspace has its own output" {
+    provide { World, std.sys.Env.Empty } {
+        project("")?
+        std.sys.Fs.make_dir_all("/shop")?
+        std.sys.write_text("/shop/good.wasm", "good")?
+        std.sys.write_text("/shop/morphir.toml", "[workspace]\nmembers = [\"packages/*\"]\n[extensions.avro]\npath = \"good.wasm\"")?
+        for name in ["orders", "prices"] {
+            std.sys.Fs.make_dir_all("/shop/packages/$name")?
+            std.sys.write_text("/shop/packages/$name/morphir.toml", "")?
+            let out = "/shop/.morphir/out/packages/$name/generate"
+            assert run_line(" --target avro --config /shop/packages/$name/morphir.toml").err == "Generated avro with morphir-avro 0.4.0: m.json (4.0.0) to $out/avro.dest (2 files)\n"
+            assert names(out)? == "avro.dest avro.json avro.lock avro.log"
+            let text = std.sys.Fs.read_text("$out/avro.json")?
+            assert text.contains("\"task\": \"generate/avro\"") && text.contains("\"module\": \"packages/$name\"")
+            assert read_record(text, "generate/avro", "packages/$name") is .Some(_) && read_record(text, "generate/avro", "") is .None
+        }
+        // The path of the member is also in an out directory that the user gives.
+        assert run_line(" --config /shop/packages/orders/morphir.toml --out-dir b").err.contains(" to b/packages/orders/generate/blood.dest (")
+        assert run_line(" --config /shop/morphir.toml").err.contains(" to /shop/.morphir/out/generate/blood.dest (")
+    }
+}
+
+test "the configuration selects the extension" {
+    provide { World, std.sys.Env.Empty } {
+        project("[extensions.avro]\npath = \"good.wasm\"\n[extensions.other]\npath = \"./echo.wasm\"\n[codegen.json-schema]\nextension = \"other\"\n[codegen.openapi]\nextension = \"avro\"")?
+        assert run_line(" --target avro").err == MADE
+        assert run_line(" --target json-schema").err.contains(" to .morphir/out/generate/json-schema.dest (1 files)")
+        assert run_line(" --target other").err.contains("other.dest (1 files)") && run_line(" --target openapi").err.contains("openapi.dest (2 files)")
+        // The option has the name of a table, or else of a file.
+        assert run_line(" --target avro --extension other").err.contains("avro.dest (1 files)")
+        assert run_line(" --target avro --extension echo.wasm").err.contains("avro.dest (1 files)")
+        std.sys.write_text("avro", "echo")?
+        assert run_line(" --target avro --extension avro").err.contains("avro.dest (2 files)") && run_line(" --target avro --extension ./avro").err.contains("avro.dest (1 files)")
+        assert run_line("").err.starts_with("Generated Blood code: ")
+    }
+}
+
+test "the path of an extension starts at the directory of its file" {
+    let variables = std.sys.EnvMap.from([("HOME", "/home/ada"), ("XDG_CONFIG_HOME", "/home/ada/.config")])?
+    provide { World, std.sys.Env.Fixed(variables) } {
+        std.sys.write_text("m.json", v4_library(UNIT))?
+        std.sys.Fs.make_dir_all("/home/ada/.config/morphir")?
+        std.sys.write_text("/home/ada/.config/morphir/morphir.toml", "[extensions.avro]\npath = \"avro.wasm\"")?
+        std.sys.write_text("/home/ada/.config/morphir/avro.wasm", "good")?
+        assert run_line(" --target avro").err == MADE
+        assert std.sys.Fs.read_text(AVRO_LOG)?.contains("\nconfiguration /home/ada/.config/morphir/morphir.toml\nextension morphir-avro 0.4.0 /home/ada/.config/morphir/avro.wasm sha256 $GOOD\n")
+        std.sys.Fs.make_dir_all(".config/morphir/tools")?
+        std.sys.write_text(".config/morphir/config.toml", "[extensions.avro]\npath = \"tools/a.wasm\"")?
+        assert run_line(" --target avro") == told(2, ".config/morphir/tools/a.wasm: error[cannot_read]: ${std.sys.IoKind.NotFound.message()}; extensions.avro.path in .config/morphir/config.toml selects this file\n")
+        std.sys.write_text(".config/morphir/tools/a.wasm", "good")?
+        assert run_line(" --target avro").err == MADE
+        std.sys.write_text(".config/morphir/config.toml", "[extensions.avro]\npath = \"/home/ada/.config/morphir/avro.wasm\"")?
+        assert run_line(" --target avro").err == MADE
+    }
+    // A variable has no directory.
+    let path = std.sys.EnvMap.from([("MORPHIR_EXTENSIONS__AVRO__PATH", "good.wasm")])?
+    provide { World, std.sys.Env.Fixed(path) } {
+        project("")?
+        assert run_line(" --target avro").err == MADE
+    }
+}
+
+test "an extension that does not agree with its configuration does not run" {
+    let other = std.text.repeat("0", 64)
+    let failed = "error[extension_failed]"
+    let invalid = "error[configuration_invalid]"
+    let no_path = "has no `path`, and this program runs only an Extism module from a file"
+    let cases = [
+        ("path = \"good.wasm\"\nsha256 = \"$other\"", "$failed: the file good.wasm does not have the configured SHA-256, so it did not run. extensions.avro.sha256 is $other, and the file has $GOOD\n"),
+        ("path = \"good.wasm\"\nsha256 = \"12\"", "$invalid: extensions.avro.sha256 must have 64 hexadecimal digits\n$NOT_CORRECT"),
+        ("path = \"good.wasm\"\nabi = \"morphir-bytes-v1\"", "$failed: extensions.avro.abi is `morphir-bytes-v1`, and this program runs only `extism-kernel-v1`\n"),
+        ("command = [\"morphir-avro\"]", "$failed: extensions.avro $no_path\n"),
+        ("command = [\"morphir-avro\"]\nenabled = true", "$failed: extensions.avro $no_path\n"),
+        ("url = \"https://example.com/a.wasm\"", "$failed: extensions.avro $no_path\n"),
+        ("path = \"\"", "$invalid: extensions.avro.path must be the name of a file\n$NOT_CORRECT"),
+        ("path = 3", "$invalid: extensions.avro.path must be a text, not a number\n$NOT_CORRECT"),
+        ("path = \"good.wasm\"\nenabled = \"no\"", "$invalid: extensions.avro.enabled must be true or false, not a text\n$NOT_CORRECT"),
+    ]
+    for (table, want) in cases {
+        provide { World, std.sys.Env.Empty } {
+            project(ECHO)?
+            assert run_line(" --target avro").code == 0
+            let before = files_in(".morphir")?
+            std.sys.write_text("morphir.toml", "[extensions.avro]\n$table")?
+            std.r#test.assert_eq(table, run_line(" --target avro"), told(2, "morphir.toml: $want"))
+            // The run did not start, so the code and the log of the last run stay.
+            assert files_in(".morphir")? == before
+        }
+    }
+    provide { World, std.sys.Env.Empty } {
+        project("[extensions.avro]\npath = \"good.wasm\"\nsha256 = \"${GOOD.upper()}\"\nabi = \"extism-kernel-v1\"\nenabled = true")?
+        assert run_line(" --target avro").err == MADE
+    }
+}
+
+test "an extension that is switched off" {
+    provide { World, std.sys.Env.Empty } {
+        project("[extensions.avro]\npath = \"good.wasm\"\nenabled = false\n[extensions.blood]\nenabled = false\n[codegen.idl]\nextension = \"avro\"")?
+        let off = "morphir.toml: error[extension_failed]: extensions.avro.enabled is false, but"
+        assert run_line(" --target idl") == told(2, "$off codegen.idl.extension selects this extension\n")
+        assert run_line(" --target x --extension avro") == told(2, "$off --extension selects this extension\n")
+        assert run_line("").err.starts_with("Generated Blood code: ")
+        std.r#test.assert_eq("target", run_line(" --target avro"), told(2, "error: the program itself has only the target `blood`, not `avro`; for another target, give an extension with --extension, or in the table [extensions.avro] of the configuration. In morphir.toml, extensions.avro.enabled is false\n"))
+    }
+}
+
+test "a name without a table" {
+    provide { World, std.sys.Env.Empty } {
+        project("[codegen.avro]\nextension = \"acme.avro\"")?
+        assert run_line(" --target avro") == told(2, "morphir.toml: error[configuration_invalid]: codegen.avro.extension has a name without a table [extensions.\"acme.avro\"]\n$NOT_CORRECT")
+        std.sys.write_text("morphir.toml", "extensions = 3")?
+        assert run_line("") == told(2, "morphir.toml: error[configuration_invalid]: extensions must be a table, not a number\n$NOT_CORRECT")
+        std.sys.write_text("morphir.toml", "[codegen]\navro = 3")?
+        assert run_line(" --target avro") == told(2, "morphir.toml: error[configuration_invalid]: codegen.avro must be a table, not a number\n$NOT_CORRECT")
+        assert run_line("").code == 0
+    }
+}
+
+test "the options of the configuration go to the extension without a change" {
+    provide { World, std.sys.Env.Empty } {
+        let both = "[codegen.avro]\nextension = \"avro\"\nrepresentation = \"idl\"\ndecimal_scale = 2"
+        assert options_of(both, "")? == "representation \"idl\"\ndecimal_scale 2\n"
+        assert options_of(both, " --option decimal_scale=4 --option x=1")? == "representation \"idl\"\ndecimal_scale 4\nx 1\n"
+        assert options_of("[codegen.avro]\ntype_mappings = { \"a:b#c\" = \"string\", n = { l = [1, true, [\"x\"]] } }\nf = 1.5", "")? == "type_mappings {\"a:b#c\":\"string\",\"n\":{\"l\":[1,true,[\"x\"]]}}\nf 1.5\n"
+        // The value of the command line replaces the complete table.
+        assert options_of("[codegen.avro.type_mappings]\na = \"b\"", " --option type_mappings={\"c\":\"d\"}")? == "type_mappings {\"c\":\"d\"}\n"
+        // The options of another target do not count.
+        assert options_of("[codegen.openapi]\na = 1", "")? == ""
+        // A file in the command line gets them too.
+        assert options_of("[codegen.avro]\na = 1", " --extension echo.wasm")? == "a 1\n"
+    }
+}
+
+test "a value that cannot be an option" {
+    provide { World, std.sys.Env.Empty } {
+        let start = "morphir.toml: error[configuration_invalid]: codegen.avro"
+        let secret = "is a secret reference, and an extension could write the secret into the code"
+        let date = "is a date, and a date has no JSON form; write it as a text"
+        assert options_of("[codegen.avro]\na = 1\ntoken = { env = \"TOKEN\" }", "")? == "$start.token $secret\n$NOT_CORRECT"
+        assert options_of("[codegen.avro]\na = [1, { file = \"x\" }]", "")? == "$start.a $secret\n$NOT_CORRECT"
+        assert options_of("[codegen.avro]\nday = 2027-01-02", "")? == "$start.day $date\n$NOT_CORRECT"
+        assert options_of("[codegen.avro.t]\n\"a b\" = 2027-01-02", "")? == "$start.t.\"a b\" $date\n$NOT_CORRECT"
+        // The run does not use the wrong value.
+        assert options_of("[codegen.avro]\nday = 2027-01-02", " --option day=1")? == "day 1\n"
+        // This table has the form of a secret reference. Without the error, the option would be lost.
+        assert options_of("[codegen.avro]\nfile = \"x\"", "")? == "$start must be a table, not a secret reference\n$NOT_CORRECT"
+    }
+}
+
+test "settings without an effect give a warning" {
+    provide { World, std.sys.Env.Empty } {
+        project("[workspace]\noutput_dir = \"x\"\nmembers = [\"../o\"]\n[codegen.blood]\na = 1\n[extensions.avro]\npath = \"good.wasm\"\nconfig = { a = 1 }")?
+        let start = "morphir.toml: warning[configuration_not_used]:"
+        let both = "$start workspace.members has no effect: `../o` is not a path in the workspace\n$start workspace.output_dir has no effect: the name of this setting is now workspace.out_dir\n"
+        let own = run_line("")
+        assert own.code == 0 && own.err.starts_with("$both$start codegen.blood.a has no effect: only an extension has options, and the generator of this program makes the code\nGenerated Blood code: ")
+        let avro = run_line(" --target avro")
+        std.r#test.assert_eq("avro", avro, told(0, "$both$start extensions.avro.config has no effect: the program cannot send it to an extension; options go in [codegen.avro]\n$MADE"))
+        assert std.sys.Fs.read_text(AVRO_LOG)?.ends_with(avro.err)
+        // The warnings are also there when the run fails.
+        assert run_line(" --target scala").err.starts_with(both)
+    }
+}
+
+test "the configuration in a JSON result" {
+    provide { World, std.sys.Env.Empty } {
+        project("[extensions.avro]\npath = \"good.wasm\"")?
+        std.sys.write_text("morphir.user.toml", "")?
+        assert run_line(" --target avro --json").out.contains("\"sha256\":\"$GOOD\"},\"configuration\":[\"morphir.toml\",\"morphir.user.toml\"],\"output\":\"$AVRO_DEST\"")
+        std.sys.write_text("morphir.toml", "a = 1\n[extensions.avro")?
+        let found = run_line(" --json")
+        assert found.code == 2 && found.out.contains("\"error\":{\"code\":\"configuration_invalid\",\"message\":\"the configuration is not correct; no code was generated\"},\"diagnostics\":[{\"severity\":\"error\",\"code\":\"configuration_invalid\",")
+        assert found.out.contains("\"file\":\"morphir.toml\",\"path\":\"\",\"line\":2,\"column\":")
+    }
+}
+
+test "a wrong configuration stops only generate" {
+    provide { World, std.sys.Env.Empty } {
+        project("")?
+        assert run_line("").code == 0
+        let before = files_in(".morphir")?
+        for (text, line) in [("a = 1\n[extensions.avro", 2u64), ("a = 1\na = 2", 2)] {
+            std.sys.write_text("morphir.toml", text)?
+            let found = run_line("")
+            assert found.code == 2 && found.err.starts_with("morphir.toml:$line:") && found.err.ends_with("\n$NOT_CORRECT") && files_in(".morphir")? == before
+        }
+        assert in_world(words("validate m.json")).code == 0 && in_world(words("migrate m.json --output n.json")).code == 0
+        std.sys.write_text("morphir.yaml", "a: 1")?
+        assert run_line("") == told(2, "morphir.toml: error[configuration_invalid]: there are two configuration files at one place: morphir.toml and morphir.yaml. Keep one of them\n$NOT_CORRECT")
+        // `--config` selects one of them.
+        assert run_line(" --config morphir.yaml").code == 0
+        assert run_line(" --config none.toml") == told(2, "none.toml: error[configuration_invalid]: there is no such file\n$NOT_CORRECT")
+        assert run_line(" --config ") == told(2, "error: --config needs the name of a file\n")
+    }
+}
+
+test "a wrong value that the run does not use" {
+    provide { World, std.sys.Env.Empty } {
+        project("frontend.language = 3\n[extensions.other]\npath = 3\n[codegen.avro]\nextension = 3\nday = 2027-01-02")?
+        assert run_line("").err.starts_with("Generated Blood code: ")
+    }
+}
+
+test "TOML and YAML give the same run" {
+    provide { World, std.sys.Env.Empty } {
+        let toml = options_of("[codegen.avro]\na = [1, \"yes\"]\nb = { c = 1.5 }", "")?
+        std.sys.Fs.remove("morphir.toml")?
+        std.sys.write_text("morphir.yaml", "extensions:\n  avro:\n    path: echo.wasm\ncodegen:\n  avro:\n    a: [1, yes]\n    b: {c: 1.5}")?
+        assert run_line(" --target avro").code == 0 && std.sys.Fs.read_text("$AVRO_DEST/request.txt")?.ends_with("\n$toml")
+        assert toml == "a [1,\"yes\"]\nb {\"c\":1.5}\n"
+    }
+}

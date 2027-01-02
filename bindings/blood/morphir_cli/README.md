@@ -119,7 +119,8 @@ The model can have each version and layout that `validate` accepts.
 | `-o`, `--output <DIRECTORY>` | Also installs the code in this directory |
 | `--replace` | With `--output`, replaces different files that the program did not install |
 | `--target blood` | What to generate. `blood` is the default, and the only target without an extension |
-| `--out-dir <DIRECTORY>` | The out directory. Without the option, it is the value of the environment variable `MORPHIR_OUT_DIR`, or `.morphir/out` in the current directory |
+| `--config <FILE>` | The [configuration file](#configuration) of the project. Without the option, the program searches for it |
+| `--out-dir <DIRECTORY>` | The out directory. Without the option, it is the value of the environment variable `MORPHIR_OUT_DIR`, or of `workspace.out_dir` in the configuration, or `.morphir/out`. The last two start at the directory of the project or workspace |
 | `--input-format json` | Reads a file with another extension, such as `model.yaml`, as JSON |
 | `--json` | Writes the result as JSON |
 
@@ -207,8 +208,6 @@ wrong-types.json: error[unsupported_type]: p:c#t has a problem in its target: `m
 
 - After such a run, the code of the earlier run is not there any more, because it does not agree with the
   model. Installed files stay as they are. A model with a wrong structure changes only the log, and a file that cannot be read changes nothing.
-- This version does not read `morphir.toml` or another configuration file of Morphir. It gives the warning
-  `configuration_not_read` when there is such a file and you did not select an out directory.
 
 ## Generate other code with an extension
 
@@ -225,7 +224,7 @@ before are the same, also for `--output`. There are three more options:
 
 | Option | Meaning |
 | --- | --- |
-| `--extension <FILE>` | The extension. It must be an Extism module that has version 0.1 of the Morphir Extension Protocol |
+| `--extension <EXTENSION>` | The name of a table `[extensions.<name>]` in the [configuration](#configuration), or else a file. For a file with the same name as a table, write `./name`. The file must be an Extism module that has version 0.1 of the Morphir Extension Protocol |
 | `--option <KEY=VALUE>` | An option for the extension. A value that is JSON goes as JSON, and each other value as a text. So `decimal_scale=4` is a number, and `representation=idl` is a text. You can give it more than one time |
 | `--timeout <SECONDS>` | The limit for each call, from 1 to 3600. The default is 60 |
 
@@ -245,13 +244,94 @@ error: morphir-avro 0.4.0 has no target `blood`; it has `avro`. Select it with -
   had the model then, the code of the earlier run is not there any more.
 - The log has the SHA-256 of the extension. Compare it with the value on the release page.
 
+## Configuration
+
+`generate` reads the [configuration of Morphir](https://github.com/finos/morphir/blob/main/docs/spec/morphir-toml/morphir-toml-specification.md),
+so each person and each CI run uses the same extension and the same options. For example, this is `morphir.toml`:
+
+```toml
+[extensions.avro]
+path = "morphir-avro-0.4.0.wasm"
+
+[codegen.avro]
+representation = "idl"
+decimal_scale = 4
+```
+
+```console
+$ morphir-blood generate pricing.json --target avro
+Generated avro with morphir-avro 0.4.0: pricing.json (4.0.0) to .morphir/out/generate/avro.dest (2 files)
+```
+
+`validate` and `migrate` do not read the configuration.
+
+### Files
+
+The project file is `morphir.toml`, `.morphir/morphir.toml` or `.config/morphir/config.toml` in the current directory, or in the nearest
+directory above it. [`morphir_config`](../morphir_config/README.md#the-search) describes the search and the personal files. A later source in this list wins:
+
+1. The file of the computer, such as `/etc/morphir/morphir.toml`, and then your personal file, such as `~/.config/morphir/morphir.toml`
+2. The file of the workspace, and then the file of the member
+3. `morphir.user.toml` next to these two, for the settings of one person in one project
+4. Variables: `MORPHIR_CODEGEN__AVRO__DECIMAL_SCALE=4` is `decimal_scale` in `[codegen.avro]`
+5. The command line
+
+Each file can also be YAML, such as `morphir.yaml`. Two files at one place, such as `morphir.toml` and `morphir.yaml`, are an error. The log of a run has the names
+of the files that it used.
+
+### Extensions
+
+| Key of `[extensions.<name>]` | Meaning |
+| --- | --- |
+| `path` | The Extism module. A relative path starts at the directory of this configuration file |
+| `sha256` | The SHA-256 of the module. When it is different, the module does not run |
+| `abi` | Only `extism-kernel-v1`, which is also the default |
+| `enabled` | With `false`, the program does not use the extension |
+
+For `--target avro`, the program uses the extension `avro`. An extension with more than one target needs its name there:
+
+```toml
+[extensions.openapi]
+path = "tools/morphir-openapi-0.5.0.wasm"
+
+[codegen.json-schema]
+extension = "openapi"
+```
+
+`command` and `url` do not work: the program runs only modules from a file.
+
+### Options
+
+Each other key of `[codegen.<target>]` is an option for the extension, with the same name and the same value, also if it is a list or a table. An `--option` with the
+same name replaces the complete value. A TOML date and a secret reference, such as `{ env = "TOKEN" }`, are errors.
+
+### Workspaces
+
+`workspace.members` in the file of the workspace selects the members, for example `members = ["packages/*"]`. A member gets the extensions and the
+options of its workspace, and its output is in the out directory of the workspace: `.morphir/out/packages/orders/generate/avro.dest`.
+
+`workspace.out_dir` selects another out directory in the workspace. It cannot lead out of the workspace. For such a place, use `--out-dir`.
+
+### Problems in the configuration
+
+```console
+$ morphir-blood generate pricing.json --config wrong.toml
+wrong.toml: error[configuration_invalid]: workspace.out_dir must be a path in the workspace; for another place, use --out-dir
+error: the configuration is not correct; no code was generated
+```
+
+- The exit code is 2, and the code of the earlier run stays. Only a value that the run uses can stop it.
+- A setting without an effect gives the warning `configuration_not_used`, for example `workspace.out_dir` in the file of a member. A key that the program does not know gives no warning.
+- The configuration of a project from another person can select a module, and the program does not ask before it runs the module. The module
+  cannot use your files, the network or the environment, but its code goes into your project.
+
 ## Exit codes
 
 | Exit code | Meaning |
 | --- | --- |
 | 0 | Success |
 | 1 | The model is the problem |
-| 2 | The command line is wrong, an extension failed, or the program cannot read an input or write an output |
+| 2 | The command line or the configuration is wrong, an extension failed, or the program cannot read an input or write an output |
 
 The standard output has only data: a model, a JSON result, the help or the version. All other text goes to the
 standard error output.
@@ -272,8 +352,8 @@ The document has the profile `morphir/command-result` of the
 | --- | --- |
 | `command` | `validate`, `migrate`, `generate`, or `morphir-blood` for the help, the version and a wrong command line |
 | `state`, `exitCode` | `succeeded` with 0, or `failed` with 1 or 2 |
-| `result` | Only after success. For `validate`: `input`, `layout` (`single-file` or `vfs`), `version`, `distribution` (`Library`, `Specs` or `Application`) and `checks`, which is always `["structure"]`. For `migrate`: `input`, `output`, `inputVersion`, `outputVersion`, `inputLayout`, `outputLayout` and `fileCount`. For `generate`: `input`, `inputLayout`, `inputVersion`, `target`, `output` (the directory of the code) and `paths` (its files). With `--output`, also `installed`, with `directory`, `writtenPaths`, `unchangedPaths` and `removedPaths`. With an extension, also `extension`, with `id`, `version`, `path` and `sha256` |
-| `error` | Only after a failure: a `message` and a `code`, which is `syntax`, `cannot_read`, `invalid_model`, `cannot_convert`, `cannot_generate`, `cannot_write` or `extension_failed`. If the extension told its name, also `extension` |
+| `result` | Only after success. For `validate`: `input`, `layout` (`single-file` or `vfs`), `version`, `distribution` (`Library`, `Specs` or `Application`) and `checks`, which is always `["structure"]`. For `migrate`: `input`, `output`, `inputVersion`, `outputVersion`, `inputLayout`, `outputLayout` and `fileCount`. For `generate`: `input`, `inputLayout`, `inputVersion`, `target`, `output` (the directory of the code) and `paths` (its files). With `--output`, also `installed`, with `directory`, `writtenPaths`, `unchangedPaths` and `removedPaths`. With an extension, also `extension`, with `id`, `version`, `path` and `sha256`. With configuration files, also `configuration` with their names |
+| `error` | Only after a failure: a `message` and a `code`, which is `syntax`, `cannot_read`, `invalid_model`, `cannot_convert`, `cannot_generate`, `cannot_write`, `configuration_invalid` or `extension_failed`. If the extension told its name, also `extension` |
 | `diagnostics` | The problems and warnings. Each has `severity`, `code`, `message`, `file` and `path`, and also `line` and `column` when the file is not JSON, or `definition` when the problem is in a definition, such as `p:a#t` |
 
 The `severity` is `error` or `warning`, and for a message of an extension also `info` or `hint`. The codes of problems in a model are the codes of

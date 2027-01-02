@@ -33,6 +33,11 @@ Each extension has its own version and release tag `extension/<short-id>/v<versi
   library `bindings/blood/morphir_extension_host` runs the extensions with
   [extism-blood-sdk](https://github.com/Eleven19/extism-blood-sdk) 0.7.0. The CLI now builds only on Linux x86-64, macOS arm64
   and Windows x86-64 (OpenSpec change `add-blood-cli-extensions`).
+- The command `generate` of the Morphir Blood CLI reads `morphir.toml` or `morphir.yaml`: the extension of a target with its `path`
+  and `sha256`, its options in `[codegen.<target>]`, `workspace.out_dir`, and the members of a workspace. `--config`
+  selects the file. The new Blood library `bindings/blood/morphir_config` finds, reads and merges the files with the rules of
+  finos/morphir. In a project with a configuration file, the output is now in `.morphir/out` of the project, and not of the
+  current directory (OpenSpec change `add-blood-cli-configuration`).
 - The release workflow and `rust:bundle` can also release an extension that is written in
   Blood: `bindings/blood/extensions.toml` declares it. `qualify:moonbit` accepts
   `--model <file>` to replace its fixtures.

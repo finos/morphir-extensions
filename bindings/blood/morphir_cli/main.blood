@@ -19,7 +19,7 @@ pub enum Command {
 
 /// The program: it gives the commands their access to the disk, and prints what they return.
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    deliver(provide { DiskInput, DiskOutput, DiskCode, std.Log.Null, extism.Live, morphir_extension_host.Wasm } { run(std.os.args()) })
+    deliver(provide { DiskConfiguration, DiskInput, DiskOutput, DiskCode, std.Log.Null, extism.Live, morphir_extension_host.Wasm } { run(std.os.args()) })
 }
 
 /// Prints an outcome and gives the exit code.
@@ -38,7 +38,7 @@ priv fn print(done: Outcome) -> u8 needs { std.sys.Stdio } fails { std.sys.IoErr
 }
 
 /// Does one command line. `args` does not have the name of the program.
-pub fn run(args: Vec<str>) -> Outcome needs { ModelInput, ModelOutput, CodeOutput, morphir_extension_host.Extensions } {
+pub fn run(args: Vec<str>) -> Outcome needs { Configuration, ModelInput, ModelOutput, CodeOutput, morphir_extension_host.Extensions } {
     let command = cli.parse_versioned<Command>(NAME, VERSION, args.clone()) catch { u => { return usage(u, wants_json(args)) } }
     match command {
         .Migrate(options) => migrate(options),

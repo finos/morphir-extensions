@@ -6,7 +6,7 @@ const RECORD: str = ".morphir/out/generate/blood.json"
 
 /// Runs any command line with the files, the environment and the clock of the caller.
 priv fn in_world(args: Vec<str>) -> Outcome needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio } {
-    provide { DiskInput, DiskOutput, DiskCode, Scripted } { run(args) }
+    provide { DiskConfiguration, DiskInput, DiskOutput, DiskCode, Scripted } { run(args) }
 }
 
 /// A Library of the package `p` with an alias of a type in each module. The type `""` has no Blood form.
@@ -48,7 +48,7 @@ priv fn expected(model: str) -> Map<str, str> {
     out
 }
 
-priv fn record() -> Record needs { std.sys.Fs } fails { std.sys.IoError, std.NotFound } { read_record(std.sys.Fs.read(RECORD)?, "generate/blood").get()? }
+priv fn record() -> Record needs { std.sys.Fs } fails { std.sys.IoError, std.NotFound } { read_record(std.sys.Fs.read(RECORD)?, "generate/blood", "").get()? }
 
 /// A record of an earlier run that also installed files.
 const INSTALLED: str = r#"{"schema":1,"task":"generate/blood","module":"","inputs":[],"value":["old.blood"],"installed":{"/work/generated":["p/m.blood"]},"completedAt":"2026-01-01T00:00:00Z"}"#
@@ -78,7 +78,7 @@ test "the first run writes the code and the record" {
 
 test "the text of a record" {
     let r = Record { value: ["a.blood"], installed: [Installed { directory: "/work/generated", paths: ["a.blood"] }], completed_at: .Some("2027-01-01T10:00:00Z"), is_tombstone: false }
-    std.r#test.assert_eq("record", r.text("generate/blood"), r#"{
+    std.r#test.assert_eq("record", r.text("generate/blood", ""), r#"{
   "schema": 1,
   "task": "generate/blood",
   "module": "",
@@ -94,17 +94,17 @@ test "the text of a record" {
   "completedAt": "2027-01-01T10:00:00Z"
 }
 "#)
-    assert read_record(r.text("generate/blood"), "generate/blood") == .Some(r.clone())
+    assert read_record(r.text("generate/blood", ""), "generate/blood", "") == .Some(r.clone())
     let stone = r.tombstone()
-    assert stone.text("generate/blood").contains("\"tombstone\": true") && stone.text("generate/blood").contains("\"value\": []")
-    assert read_record(stone.text("generate/blood"), "generate/blood") == .Some(stone.clone())
+    assert stone.text("generate/blood", "").contains("\"tombstone\": true") && stone.text("generate/blood", "").contains("\"value\": []")
+    assert read_record(stone.text("generate/blood", ""), "generate/blood", "") == .Some(stone.clone())
 }
 
 test "a record of another form is not read" {
     for (old, new) in [("\"schema\":1", "\"schema\":2"), ("generate/blood", "generate/scala"), ("[\"old.blood\"]", "[1]"), ("[\"p/m.blood\"]", "{}"), ("{\"schema\"", "{\"schema")] {
-        assert INSTALLED.contains(old) && read_record(INSTALLED.replace(old, new), "generate/blood") is .None
+        assert INSTALLED.contains(old) && read_record(INSTALLED.replace(old, new), "generate/blood", "") is .None
     }
-    assert read_record(INSTALLED, "generate/blood") is .Some(_)
+    assert read_record(INSTALLED, "generate/blood", "") is .Some(_)
 }
 
 test "each version and a tree give equal code" {
@@ -156,37 +156,6 @@ test "the option comes before the environment" {
         assert names(".")? == "build m.json morphir.toml"
         assert in_world(words("generate m.json")).err.starts_with("Generated ")
         assert names("env/generate")? == "blood.dest blood.json blood.lock blood.log"
-    }
-}
-
-test "a configuration file that the program does not read gives a warning" {
-    for name in ["morphir.toml", "morphir.yaml", ".morphir/morphir.toml", ".config/morphir/config.yaml"] {
-        provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Null } {
-            std.sys.Fs.make_dir_all(".morphir")?
-            std.sys.Fs.make_dir_all(".config/morphir")?
-            std.sys.write_text(name, "")?
-            std.sys.write_text("m.json", v4_library(UNIT))?
-            let found = in_world(words("generate m.json"))
-            assert found.code == 0 && std.sys.Fs.exists(RECORD)?
-            assert found.err.starts_with("$name: warning[configuration_not_read]: this version does not read the configuration, so the code goes to .morphir/out in the current directory; use --out-dir to select another place\n")
-        }
-    }
-}
-
-test "the nearest configuration file above a directory is found" {
-    provide { std.sys.MemFs } {
-        std.sys.Fs.make_dir_all("/home/.morphir")?
-        std.sys.Fs.make_dir_all("/home/work/app/src")?
-        std.sys.write_text("/home/.morphir/morphir.toml", "")?
-        let at = "/home/work/app/src"
-        assert configuration_from(at, .None) == .Some("/home/.morphir/morphir.toml")
-        // This file has the settings of the user.
-        assert configuration_from(at, .Some("/home")) is .None
-        std.sys.write_text("/home/morphir.toml", "")?
-        assert configuration_from(at, .Some("/home")) == .Some("/home/morphir.toml")
-        std.sys.write_text("/home/work/morphir.yaml", "")?
-        assert configuration_from(at, .Some("/home")) == .Some("/home/work/morphir.yaml")
-        assert configuration_from("/home/work", .Some("/home")) == .Some("morphir.yaml")
     }
 }
 

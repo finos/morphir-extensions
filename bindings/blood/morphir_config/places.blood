@@ -1,0 +1,116 @@
+namespace morphir_config
+
+/// What the search must know about the computer and the user.
+pub struct Place {
+    pub os: std.os.Os
+    /// The current directory, as an absolute path without symbolic links.
+    pub current: str
+    /// The home directory of the user. Without links, the search finds the personal file also in a directory above the current one.
+    pub home: Option<str>
+    /// The environment variables.
+    pub variables: Vec<(str, str)>
+}
+
+/// The three places for the file of a project. Next to each can be the file of one person.
+const PROJECT_FILES: [str; 3] = ["morphir", ".morphir/morphir", ".config/morphir/config"]
+
+/// The flavor of the paths. It is not always the flavor of this computer, so each computer can test all of them.
+fn Place.flavor(p: Place) -> std.path.PathFlavor { if p.os is .Windows { .Windows } else { .Posix } }
+
+/// `path` in the directory `base`. An absolute `path` stays as it is.
+fn Place.join(p: Place, base: str, path: str) -> str { std.path.normalize_in(p.flavor(), std.path.anchor_in(p.flavor(), base, path)) }
+
+/// The directory above, or nothing for a root.
+fn Place.above(p: Place, dir: str) -> Option<str> {
+    let .Some(parent) = std.path.parent_view_in(p.flavor(), dir) else { return .None }
+    if parent.is_empty() || parent == dir { .None } else { .Some("$parent") }
+}
+
+/// The path from the current directory, for messages and for the system.
+fn Place.short(p: Place, path: str) -> str { std.path.relative_in(p.flavor(), p.current, path) }
+
+/// Windows does not see a difference between `A` and `a`.
+fn Place.has(p: Place, paths: [str], path: str) -> bool {
+    for other in paths { if std.path.relative_in(p.flavor(), other, path) == "." { return true } }
+    false
+}
+
+/// An empty variable is as one that is not there. Windows does not see a difference between `Path` and `PATH`.
+priv fn Place.variable(p: Place, name: str) -> Option<str> {
+    for (key, value) in p.variables {
+        let is_it = key == name || (p.os is .Windows && std.text.ascii_lower_str(key) == std.text.ascii_lower_str(name))
+        if is_it && !value.is_empty() { return .Some(value.clone()) }
+    }
+    .None
+}
+
+/// A directory from a variable. The rules of finos/morphir ignore a relative path.
+priv fn Place.directory(p: Place, name: str) -> Option<str> {
+    let .Some(path) = p.variable(name) else { return .None }
+    if std.path.is_abs_in(p.flavor(), path) { .Some(path) } else { .None }
+}
+
+/// The files for all users of the computer.
+fn Place.system_files(p: Place) -> Vec<str> {
+    let root: str = if p.os is .Windows { p.directory("PROGRAMDATA") ?? "C:\\ProgramData" } else { "/etc" }
+    both(p.join(root, "morphir/morphir"))
+}
+
+/// The files for one user. Only one of them can exist.
+fn Place.personal_files(p: Place) -> Vec<str> {
+    let all: Vec<str> = []
+    if p.settings_directory() is .Some(dir) { all.append_move(both(p.join(dir, "morphir/morphir"))) }
+    if p.morphir_home() is .Some(dir) {
+        // MORPHIR_HOME can be the same directory.
+        for path in both(p.join(dir, "morphir")) { if !p.has(all, path) { all.push(path.clone()) } }
+    }
+    all
+}
+
+/// The directory where the programs of this user keep their settings.
+priv fn Place.settings_directory(p: Place) -> Option<str> {
+    let (selected, usual) = match p.os {
+        .Windows => (p.directory("APPDATA"), "AppData/Roaming"),
+        .MacOs => (p.directory("XDG_CONFIG_HOME"), "Library/Application Support"),
+        _ => (p.directory("XDG_CONFIG_HOME"), ".config"),
+    }
+    if selected is .Some(_) { return selected }
+    let .Some(home) = p.home else { return .None }
+    .Some(p.join(home, usual))
+}
+
+priv fn Place.morphir_home(p: Place) -> Option<str> {
+    if p.variable("MORPHIR_HOME") is .Some(dir) { return .Some(p.join(p.current, dir)) }
+    let .Some(home) = p.home else { return .None }
+    .Some(p.join(home, ".morphir"))
+}
+
+/// The files that are never the file of a project, although a user can work in a directory that has them. `.morphir` in the home
+/// directory is for Morphir itself, also when MORPHIR_HOME selects another directory.
+fn Place.own_files(p: Place) -> Vec<str> {
+    let all = p.system_files()
+    all.append_move(p.personal_files())
+    if p.home is .Some(home) { all.append_move(both(p.join(home, ".morphir/morphir"))) }
+    all
+}
+
+/// The directory of the project that has this file. For `shop/.config/morphir/config.toml`, this is `shop`.
+fn Place.project_directory(p: Place, file: str) -> str {
+    let dir = p.above(file) ?? p.current
+    for name in PROJECT_FILES {
+        let base = dir.clone()
+        let depth = name.split("/").len() - 1
+        for _ in 0..depth { base = p.above(base) ?? "" }
+        if !base.is_empty() && p.has(both(p.join(base, name)), file) { return base }
+    }
+    dir
+}
+
+/// The files of one person next to the file of a project. A file with another name has none.
+fn Place.user_files(p: Place, dir: str, file: str) -> Vec<str> {
+    for name in PROJECT_FILES { if p.has(both(p.join(dir, name)), file) { return both(p.join(dir, "$name.user")) } }
+    []
+}
+
+/// The two formats of one file.
+fn both(path: str) -> Vec<str> { ["$path.toml", "$path.yaml"] }

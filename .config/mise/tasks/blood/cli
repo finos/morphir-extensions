@@ -11,8 +11,7 @@ build_cli
 build_extension
 "$cli" --version
 "$cli" --help >/dev/null
-# The lock of an installation must not go to the home of the user.
-export MORPHIR_HOME="$cli_out/home"
+isolate_configuration
 work="$(mktemp -d "$cli_out/samples.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 for model in samples/*/model.json; do
@@ -32,6 +31,32 @@ diff -r "$work/pricing/out/generate/blood.dest" "$work/extension/generate/blood.
 echo "This is not a module." >"$work/text.wasm"
 expect_exit 2 generate samples/pricing/model.json --extension "$work/text.wasm" --out-dir "$work/extension"
 expect_exit 2 generate samples/pricing/model.json --extension "$module" --target avro --out-dir "$work/extension"
+# A workspace whose configuration selects the same extension, and a command in the directory of a member.
+shop="$work/shop"
+mkdir -p "$shop/tools" "$shop/packages/orders/src" "$work/person/.morphir"
+cp "$module" "$shop/tools/morphir-blood.wasm"
+cp samples/pricing/model.json "$shop/packages/orders/model.json"
+sha256="$(node -e 'console.log(require("node:crypto").createHash("sha256").update(require("node:fs").readFileSync(process.argv[1])).digest("hex"))' "$module")"
+cat >"$shop/morphir.toml" <<TOML
+[workspace]
+members = ["packages/*"]
+
+[extensions.blood]
+path = "tools/morphir-blood.wasm"
+sha256 = "$sha256"
+TOML
+printf '[project]\nname = "shop/orders"\n' >"$shop/packages/orders/morphir.toml"
+# This personal file would stop each run, but `isolate_configuration` selects other directories.
+echo '[wrong' >"$work/person/.morphir/morphir.toml"
+(cd "$shop/packages/orders/src" && HOME="$work/person" "$cli" generate ../model.json)
+orders="$shop/.morphir/out/packages/orders/generate"
+diff -r "$work/pricing/out/generate/blood.dest" "$orders/blood.dest"
+grep '^extension morphir-blood ' "$orders/blood.log"
+grep '"module": "packages/orders"' "$orders/blood.json"
+# A module with another SHA-256 does not run, and the code stays.
+printf 'extensions.blood.sha256 = "%064d"\n' 0 >"$shop/morphir.user.toml"
+(cd "$shop/packages/orders" && expect_exit 2 generate model.json)
+diff -r "$work/pricing/out/generate/blood.dest" "$orders/blood.dest"
 for model in samples/schema/model.json morphir_ir/fixtures/v3/example-project.json; do
     "$cli" migrate "$model" --output "$work/v4.json"
     "$cli" migrate "$work/v4.json" --target-version v3 --output "$work/v3.json"

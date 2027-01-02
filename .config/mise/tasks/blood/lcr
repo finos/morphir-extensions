@@ -37,8 +37,7 @@ mkdir "$cli_out/lcr"
 round_trip "$model" "$cli_out/lcr" 2>"$cli_out/lcr/warnings.txt" || { cat "$cli_out/lcr/warnings.txt" >&2; exit 1; }
 grep -v input_attributes_dropped "$cli_out/lcr/warnings.txt"
 # The command line program and the extension must give the same files.
-MORPHIR_HOME="$cli_out/home"
-export MORPHIR_HOME
+isolate_configuration
 "$cli" generate "$model" --out-dir "$cli_out/lcr/out" --output "$cli_out/lcr/code"
 diff -r -x package.lock -x .blood "$out/lcr/lcr" "$cli_out/lcr/out/generate/blood.dest"
 installs_nothing "$model" --out-dir "$cli_out/lcr/out" --output "$cli_out/lcr/code"
