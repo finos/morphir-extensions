@@ -4,17 +4,18 @@ Bead `morphir-r4wk` (label `repo:morphir-extensions`). The four groups can be on
 
 ## 1. YAML text in the library
 
-- [ ] 1.1 Add the step from YAML to JSON text with the rules and limits of the profile (YML-1, YML-3); verify each row of the two tables of the profile, each row of the table in YML-3 with its line and column, and the files in
+- [x] 1.1 Add the step from YAML to JSON text with the rules and limits of the profile (YML-1, YML-3); verify each row of the two tables of the profile, each row of the table in YML-3 with its line and column, and the files in
   `tests/fixtures/ir-yaml-profile` of finos/morphir.
-- [ ] 1.2 Add the canonical writer (YML-4); verify each rule of the profile, each row of the table in YML-4, and that random texts as keys, values and list items come back exactly.
-- [ ] 1.3 Add `read_yaml` and `write_yaml` (YML-2); verify that each JSON fixture of versions 1 to 4 gives the same model through YAML, the YAML cases of `format-version-conformance.json`, and a depth of 1,000 levels.
-- [ ] 1.4 Claim the profile `yaml` in the adapter of the kit for one file; verify that `blood:mck` has no failure and no skipped YAML case of one file, and that the extension module has the same size as before.
+- [x] 1.2 Add the canonical writer (YML-4); verify each rule of the profile, each row of the table in YML-4, and that random texts as keys, values and list items come back exactly.
+- [x] 1.3 Add `read_yaml` and `write_yaml` (YML-2); verify that each JSON fixture of versions 1 to 4 gives the same model through YAML, the YAML cases of `format-version-conformance.json`, and a depth of 1,000 levels.
+- [x] 1.4 Read and write the nodes and files of the profile `yaml` in the adapter of the kit; verify with a local build that claims the profile that each YAML case of one file passes, and that the extension module does not
+  contain the YAML parser. The kit has no claim for one file only, so the adapter claims `yaml` in task 2.3.
 
 ## 2. YAML trees
 
 - [ ] 2.1 Read a tree in the format of its manifest (YML-5); verify each scenario of "A document tree can be read" and "Each file of a tree is accounted for" in both formats, and each row of the table in YML-5.
 - [ ] 2.2 Write a YAML tree, and replace a tree of either format in a directory (YML-5); verify the same model and stable bytes, and the scenarios of "A tree is written to a directory completely or not at all".
-- [ ] 2.3 Claim YAML trees in the adapter; verify that the kit has no failure and no skipped YAML case. Remove the JSON copies of the kit cases in `fixtures/trees/kit-cases.json` when the kit covers their rules.
+- [ ] 2.3 Claim the profile `yaml` in the adapter, for one file and for trees; verify that the kit has no failure and no skipped YAML case. Remove the JSON copies of the kit cases in `fixtures/trees/kit-cases.json` when the kit covers their rules.
 - [ ] 2.4 Update the READMEs of `morphir_ir` and `morphir_ir_fs`; verify the numbers of the kit and the limits.
 
 ## 3. YAML in the CLI

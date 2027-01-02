@@ -94,7 +94,7 @@ model  →  the writer of today  →  JSON text  →  canonical YAML  →  order
 code and the same JSON Pointer:</p>
 <pre><code class="language-console">orders.json: error[missing_member] at /distribution/Library: missing member "packageName"
 orders.yaml: error[missing_member] at /distribution/Library: missing member "packageName"</code></pre>
-<p>A repeated key goes into the JSON text two times, and the reader of today refuses it with <code>duplicate_member</code>, or with <code>duplicate_format_version</code>.</p>
+<p>There is one exception. The step through JSON refuses a repeated key itself, with <code>duplicate_member</code>, because only it knows the line. In YAML, a second <code>formatVersion</code> has this code too, and not <code>duplicate_format_version</code> as in JSON. The kit (versions-0005), the profile and the migration guide say this. The older file <code>format-version-conformance.json</code> still has <code>duplicate_format_version</code> for YAML.</p>
 <p>The cost is one more text in memory while a model is read or written, 3.5 MB for the largest model that we have.</p>
 <p><strong>Alternative:</strong> a reader that works on both documents directly. It saves this text, but each of these lines then depends on an interface for two parsers. The .NET CLI also selected the step through JSON.</p>
 

@@ -4,6 +4,7 @@ Package {
     name: "morphir_ir"
     src: "."
     caps: []
+    deps: [ Dep { name: "yaml", source: .Blood } ]
     // Only the tests read files: the fixtures.
     test_caps: [.Fs]
 }

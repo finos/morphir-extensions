@@ -3,6 +3,7 @@
 /// ```
 /// let result = morphir_ir.read(text)?
 /// let again = morphir_ir.write(result.file)?
+/// let text = morphir_ir.write_yaml(result.file)?
 /// ```
 namespace morphir_ir
 
@@ -111,6 +112,14 @@ pub fn read_with(text: [u8], options: ReadOptions) -> ReadResult fails { Refusal
     ReadResult { file: File { version, distribution }, warnings: r.warnings.clone() }
 }
 
+/// Reads YAML bytes with the YAML profile of the IR specification. The result and the problems are the
+/// same as for the JSON file with the same content. YAML that the profile does not permit gives
+/// `invalid_yaml`, `unsupported_yaml_feature`, `invalid_type` or `invalid_literal`, with the line and
+/// the column. Only a program that calls this function contains the YAML parser.
+pub fn read_yaml(text: [u8], options: ReadOptions) -> ReadResult fails { Refusal } {
+    read_with(morphir_ir.codec.yaml_to_json(text, options.max_depth)?, options)?
+}
+
 /// Refuses a version of the root object that is not in `table`.
 pub fn check_supported(mut r: morphir_ir.codec.Reader, version: FormatVersion, table: SupportTable) fails { Refusal } {
     match table.check(version) {
@@ -168,6 +177,9 @@ priv fn recognized(n: std.json.DocNode) -> FormatVersion fails { Refusal } {
 
 /// Writes canonical, compact JSON with `formatVersion` first.
 pub fn write(file: File) -> str fails { Refusal } { write_to(morphir_ir.codec.Out.new(), file)? }
+
+/// Writes canonical YAML with `formatVersion` first.
+pub fn write_yaml(file: File) -> str fails { Refusal } { morphir_ir.codec.json_to_yaml(write(file)?)? }
 
 /// Writes a file without the attributes of its nodes, to compare files that differ only in
 /// attributes. In a classic file these are the types of the values, so [[read]] refuses the text.

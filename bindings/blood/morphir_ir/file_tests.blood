@@ -12,6 +12,12 @@ priv fn outcome_with(text: [u8], options: ReadOptions) -> str {
     write(result.file) catch { r => { return "write: ${r.code.text()}" } }
 }
 
+/// Reads YAML and writes it, or gives the code and the location of the refusal.
+priv fn yaml_outcome(text: str) -> str {
+    let result = read_yaml(text, ReadOptions {}) catch { r => { return "${r.code.text()} at \"${r.path}\"" } }
+    write_yaml(result.file) catch { r => { return "write: ${r.code.text()}" } }
+}
+
 /// The text without white space between the tokens. Order and numbers do not change.
 priv fn compact(text: str) -> str fails { Refusal } { Json.parse(text)?.text() }
 
@@ -101,15 +107,20 @@ test "the format version cases of the IR specification" {
             let list = root.get(group).get()?
             let it = list.elems()
             while it.next(list) is .Some(c) {
-                if c.get("format").get()?.as_str().get()? == "json" {
-                    let source = c.get("source").get()?.as_str().get()?.clone()
-                    if c.get("diagnostic") is .Some(d) {
-                        assert outcome(source).starts_with(d.as_str().get()?)
+                let source = c.get("source").get()?.as_str().get()?.clone()
+                let is_yaml = c.get("format").get()?.as_str().get()? == "yaml"
+                if c.get("diagnostic") is .Some(d) {
+                    let code = d.as_str().get()?
+                    if is_yaml {
+                        // The YAML profile is newer than this file: each repeated key is a duplicate_member.
+                        assert yaml_outcome(source).starts_with(if code == "duplicate_format_version" { "duplicate_member" } else { code })
                     } else {
-                        let warnings = read(source)?.warnings
-                        let found: str = if warnings.is_empty() { "none" } else { warnings[0].code.text() }
-                        assert found == c.get("warning").get()?.as_str().unwrap_or("none")
+                        assert outcome(source).starts_with(code)
                     }
+                } else {
+                    let result = if is_yaml { read_yaml(source, ReadOptions {})? } else { read(source)? }
+                    let found: str = if result.warnings.is_empty() { "none" } else { result.warnings[0].code.text() }
+                    assert found == c.get("warning").get()?.as_str().unwrap_or("none")
                 }
             }
         }
@@ -178,6 +189,60 @@ test "the literal tags of the version 1 and version 2 schemas" {
                 .replace("\"DerivedTypeSpecification\"", if name == "v1" { "\"derived_type_specification\"" } else { "\"DerivedTypeSpecification\"" })
             assert schema != text
             assert outcome(schema) == text
+        }
+    }
+}
+
+test "each fixture gives the same model through YAML" {
+    provide { std.sys.Host } {
+        for path in [
+            "v1/every-node.json", "v1/rentals.json", "v2/every-node.json", "v2/rentals.json"
+            "v3/every-node.json", "v3/example-project-tests-passing.json", "v3/example-project.canonical.json", "v3/example-project.json"
+            "v4/complete-example.canonical.json", "v4/complete-example.json", "trees/acme-orders/v3.1/single-file.json", "trees/acme-orders/v4/single-file.json"
+        ] {
+            let source = fixture(path)?
+            let from_json = read(source)?
+            let text = write_yaml(from_json.file)?
+            let from_yaml = read_yaml(text, ReadOptions {})?
+            assert from_yaml.file == from_json.file
+            assert write_yaml(from_yaml.file)? == text
+            // The same document in YAML, with its own order, spellings and warnings.
+            let direct = read_yaml(morphir_ir.codec.json_to_yaml(source)?, ReadOptions {})?
+            assert direct == from_json
+            // JSON is YAML too.
+            assert read_yaml(source, ReadOptions {})? == from_json
+        }
+    }
+}
+
+test "a problem in the model is the same in YAML" {
+    for source in [
+        "{\"formatVersion\":3}", "{\"formatVersion\":5}", "{\"formatVersion\":true}", "{\"formatVersion\":\"3.2.0\"}", "{\"formatVersion\":3,\"distribution\":[],\"x\":1}"
+        "{\"formatVersion\":3,\"distribution\":[\"Library\",[[\"example\"]],[],{\"modules\":[[[[\"a\"]],{\"access\":\"Open\",\"value\":{}}]]}]}"
+        "{\"formatVersion\":4,\"distribution\":{\"Library\":{\"dependencies\":{},\"def\":{\"modules\":{}}}}}"
+        EMPTY.replace("\"modules\":[]", "\"modules\":[],\"modules\":[]")
+    ] {
+        let expected = outcome(source)
+        assert expected.contains(" at ")
+        assert yaml_outcome(source) == expected
+    }
+    assert yaml_outcome(morphir_ir.codec.json_to_yaml("{\"formatVersion\":4,\"distribution\":{\"Other\":{}}}")?) == outcome("{\"formatVersion\":4,\"distribution\":{\"Other\":{}}}")
+}
+
+test "the YAML files of the IR specification" {
+    provide { std.sys.Host } {
+        assert write(read_yaml(fixture("ir-yaml-profile/v3-explicit.yaml")?, ReadOptions {})?.file)? == EMPTY
+        let readable = fixture("ir-yaml-profile/v4-readable.yaml")?
+        assert yaml_outcome(readable) == readable
+        assert yaml_outcome(fixture("ir-yaml-profile/v4-explicit.yaml")?) == readable
+        for (name, problem) in [
+            ("alias-expansion", "unsupported_yaml_feature at \"/seed\""), ("custom-tag", "unsupported_yaml_feature at \"/distribution\"")
+            ("cyclic-alias", "unsupported_yaml_feature at \"/distribution\""), ("duplicate-key", "duplicate_member at \"/formatVersion\"")
+            ("multiple-documents", "invalid_yaml at \"\""), ("non-finite-number", "invalid_literal at \"/distribution/value\"")
+            // The date is a text. The IR has no such distribution.
+            ("timestamp-coercion", "invalid_distribution_shape at \"/distribution\"")
+        ] {
+            assert "${name}: ${yaml_outcome(fixture("ir-yaml-profile/rejected/${name}.yaml")?)}" == "${name}: ${problem}"
         }
     }
 }

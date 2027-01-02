@@ -48,8 +48,8 @@ column. It MUST NOT guess the meaning of such a text. It MUST limit the size of 
 - **THEN** the binding refuses it with `invalid_yaml`
 
 #### Scenario: Repeated key
-- **WHEN** a mapping has the same key two times, with or without quotes
-- **THEN** the binding refuses it with `duplicate_member`, or with `duplicate_format_version` for the version
+- **WHEN** a mapping has the same key two times, with or without quotes, also for `formatVersion`
+- **THEN** the binding refuses it with `duplicate_member`, with the location, line and column of the second key
 
 ### Requirement: YAML output is canonical
 The binding SHALL write the canonical YAML of the profile, so that the same model gives the same bytes as in each other program
