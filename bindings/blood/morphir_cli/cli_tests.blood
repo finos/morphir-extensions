@@ -129,10 +129,10 @@ test "one run reports the problems of all files of a tree" {
 test "an input that cannot be read has exit code 2" {
     provide { std.sys.MemFs } {
         write_tree_with("t", TYPE)?
-        std.sys.write_text("model.YAML", "formatVersion: 4")?
+        std.sys.write_text("model.ION", "{}")?
         std.sys.Fs.symlink("t/pkg/p/m/t.type.json", "t/pkg/p/m/link.type.json")?
         assert on_disk(["validate", "none.json"]) == told(2, "none.json: error[cannot_read]: ${std.sys.IoKind.NotFound.message()}\n")
-        assert on_disk(["validate", "model.YAML"]) == told(2, "model.YAML: error[cannot_read]: this version reads only JSON\n")
+        assert on_disk(["validate", "model.ION"]) == told(2, "model.ION: error[cannot_read]: this program reads only JSON and YAML; if the file has one of them, give --input-format\n")
         assert on_disk(["validate", "t"]) == told(2, "t/pkg/p/m/link.type.json: error[cannot_read]: a tree cannot have symbolic links\n")
     }
 }
@@ -206,7 +206,7 @@ test "the JSON result of a success" {
         let message = doc.root().get("diagnostics").get()?.elems()
         let .Some(first) = message.next(doc.root().get("diagnostics").get()?) else { assert false; return }
         let text: str = first.get("message").get()?.as_str() ?? ""
-        std.r#test.assert_eq("result", found.out, "$HEAD\"validate\",\"state\":\"succeeded\",\"exitCode\":0,\"result\":{\"input\":\"t\",\"layout\":\"vfs\",\"version\":\"4.0.0\",\"distribution\":\"Library\",\"checks\":[\"structure\"]},\"diagnostics\":[{\"severity\":\"warning\",\"code\":\"tree_file_ignored\",\"message\":\"$text\",\"file\":\"t/pkg/p/package.json\",\"path\":\"\"}]}\n")
+        std.r#test.assert_eq("result", found.out, "$HEAD\"validate\",\"state\":\"succeeded\",\"exitCode\":0,\"result\":{\"input\":\"t\",\"layout\":\"vfs\",\"format\":\"json\",\"version\":\"4.0.0\",\"distribution\":\"Library\",\"checks\":[\"structure\"]},\"diagnostics\":[{\"severity\":\"warning\",\"code\":\"tree_file_ignored\",\"message\":\"$text\",\"file\":\"t/pkg/p/package.json\",\"path\":\"\"}]}\n")
     }
 }
 
@@ -262,6 +262,7 @@ test "the commands of the README give the text of the README" {
         provide { std.sys.MemFs, std.sys.Env.Fixed(with_home()?), std.sys.Clock.Fixed, std.sys.Stdio.Null } {
             std.sys.write_text("morphir-ir.json", model)?
             std.sys.write_text("wrong.json", WRONG)?
+            std.sys.write_text("anchor.yaml", V4_YAML.replace("packageName: p", "packageName: &name p"))?
             std.sys.write_text("located.json", v4_library(LOCATED))?
             std.sys.write_text("pricing.json", pricing)?
             std.sys.write_text("morphir-avro-0.4.0.wasm", "good")?
@@ -284,7 +285,7 @@ test "the commands of the README give the text of the README" {
                 let found = in_world(words(block[0..end]))
                 std.r#test.assert_eq("README: ${block[0..end]}", "${found.err}${found.out}", "${block[end + 1..block.len()]}")
             }
-            assert count == 18
+            assert count == 19
         }
     }
 }

@@ -48,9 +48,12 @@ test "without a target, the output is version 4 and goes to the standard output"
         std.sys.write_text("3.json", r#"{"formatVersion":3,"distribution":["Library",[["p"]],[],{"modules":[]}]}"#)?
         let found = on_disk(["migrate", "3.json"])
         assert found.code == 0 && found.err == ""
-        assert found.out.starts_with("{\n  \"formatVersion\": 4,\n") && found.out.ends_with("\n}\n")
+        assert found.out.starts_with("formatVersion: 4\ndistribution:\n") && found.out.ends_with("\n")
         // The documented option `--json` without `--output` gives the model too.
-        assert on_disk(["migrate", "3.json", "--json"]) == found
+        let json = on_disk(["migrate", "3.json", "--json"])
+        assert json.code == 0 && json.err == ""
+        assert json.out.starts_with("{\n  \"formatVersion\": 4,\n") && json.out.ends_with("\n}\n")
+        assert morphir_ir.read(json.out)?.file == morphir_ir.read_yaml(found.out, morphir_ir.ReadOptions {})?.file
         assert names(".")? == "3.json"
     }
 }
@@ -64,14 +67,14 @@ test "a model that has the major version keeps its exact version" {
             std.sys.write_text("patch.json", v4_library(UNIT).replace("\"formatVersion\":4", "\"formatVersion\":\"4.0.1\""))?
             std.sys.write_text("orders.json", single)?
             copy(morphir_ir.write_tree(morphir_ir.read(specs)?.file, morphir_ir.TreeOptions {})?, "specs")?
-            assert compact(on_disk(words("migrate specs.json --target-version v3")).out)? == specs
-            assert compact(on_disk(words("migrate specs --target-version v3")).out)? == specs
-            assert on_disk(words("migrate patch.json")).out.contains("\"formatVersion\": \"4.0.1\"")
+            assert compact(on_disk(words("migrate specs.json --target-version v3 --json")).out)? == specs
+            assert compact(on_disk(words("migrate specs --target-version v3 --json")).out)? == specs
+            assert on_disk(words("migrate patch.json --json")).out.contains("\"formatVersion\": \"4.0.1\"")
             // Version 4 to 3 gives 3.1 only when the distribution needs it.
             assert on_disk(words("migrate specs.json -o specs4.json")).code == 0
-            assert compact(on_disk(words("migrate specs4.json --target-version v3")).out)? == specs
+            assert compact(on_disk(words("migrate specs4.json --target-version v3 --json")).out)? == specs
             assert on_disk(words("migrate orders.json -o orders4.json")).code == 0
-            assert on_disk(words("migrate orders4.json --target-version v3")).out.contains("\"formatVersion\": 3,")
+            assert on_disk(words("migrate orders4.json --target-version v3 --json")).out.contains("\"formatVersion\": 3,")
             let old = on_disk(words("migrate specs.json --target-version v2"))
             assert old.code == 1 && old.out == "" && old.err.starts_with("specs.json: error[specs_before_3_1]: ")
         }
@@ -116,7 +119,7 @@ test "the version of a package goes away only with the option" {
         for to in ["v4", "v3"] {
             let refused = on_disk(words("migrate t --target-version $to"))
             assert refused == told(1, "t: error[unsupported_package_version]: one file cannot hold the package version 1.2.0; use --drop package-version to write the model without it\n")
-            let done = on_disk(words("migrate t --target-version $to --drop source-locations --drop package-version"))
+            let done = on_disk(words("migrate t --target-version $to --drop source-locations --drop package-version --json"))
             assert done.code == 0 && done.err == "t: warning[package_version_dropped]: the output does not have the package version 1.2.0\n"
             assert !done.out.contains("1.2.0") && morphir_ir.read(done.out)?.warnings.is_empty()
         }
@@ -128,8 +131,8 @@ test "line breaks do not change the model" {
         let model = std.sys.Fs.read_text("$FIXTURES/v4/complete-example.canonical.json")?
         provide { std.sys.MemFs } {
             std.sys.write_text("m.json", model)?
-            let long = on_disk(["migrate", "m.json"]).out
-            let short = on_disk(["migrate", "m.json", "--no-indent"]).out
+            let long = on_disk(["migrate", "m.json", "--json"]).out
+            let short = on_disk(["migrate", "m.json", "--json", "--no-indent"]).out
             assert long == "${std.json.format_pretty(short)?}\n"
             let lines: u64 = 0
             for _ in short.split("\n") { lines += 1 }
@@ -150,7 +153,7 @@ test "numbers and text keep their form" {
     let model = r#"{"formatVersion":4,"distribution":{"Library":{"packageName":"p","dependencies":{},"def":{"modules":{"m":{"Public":{"types":{},"values":{"v":{"Public":{"ExpressionBody":{"inputTypes":{},"outputType":"morphir/SDK:basics#int","body":{"Literal":{"literal":{"IntegerLiteral":NUMBER}}}}}}}}}}}}}}"#.replace("NUMBER", number)
     provide { std.sys.MemFs } {
         std.sys.write_text("m.json", model)?
-        for option in ["", " --no-indent"] {
+        for option in ["", " --json", " --json --no-indent"] {
             let found = on_disk(words("migrate m.json$option"))
             assert found.code == 0 && found.out.contains(number)
         }
@@ -162,9 +165,11 @@ test "a model at the depth limit gets line breaks" {
     for _ in 0..325 { deep = "{\"Tuple\":{\"elements\":[$deep]}}" }
     provide { std.sys.MemFs } {
         std.sys.write_text("deep.json", v4_library(deep))?
-        let found = on_disk(["migrate", "deep.json"])
+        let found = on_disk(["migrate", "deep.json", "--json"])
         assert found.code == 0
-        assert compact(found.out)? == compact(on_disk(["migrate", "deep.json", "--no-indent"]).out)?
+        assert compact(found.out)? == compact(on_disk(["migrate", "deep.json", "--json", "--no-indent"]).out)?
+        let yaml = on_disk(["migrate", "deep.json"])
+        assert yaml.code == 0 && morphir_ir.read_yaml(yaml.out, morphir_ir.ReadOptions {})?.file == morphir_ir.read(found.out)?.file
     }
 }
 
@@ -188,23 +193,14 @@ test "an output that cannot be used stays as it is" {
         assert on_disk(words("migrate m.json -o other/m.json")).code == 2
         assert on_disk(words("migrate m.json -o new/ --output-layout single-file")).code == 2
         assert on_disk(words("migrate m.json -o link.json --output-layout vfs --replace")) == told(2, "link.json: error[cannot_write]: this is not a directory\n")
-        for name in ["m.yaml", "m.YML", "m.ion"] {
-            let found = on_disk(words("migrate m.json -o $name --output-format json"))
-            assert found.code == 2 && found.err.contains("this version writes only JSON")
+        for line in ["m.ion", "m.ION --output-format json"] {
+            let found = on_disk(words("migrate m.json -o $line"))
+            assert found.code == 2 && found.err.ends_with("error[cannot_write]: this program writes only JSON and YAML; use a name that ends with .json, .yaml or .yml\n")
         }
         assert on_disk(["migrate", "m.json", "-o", ""]).code == 2
         assert std.sys.Fs.read_text("other")? == "mine" && names(".")? == "dir link.json m.json other"
         // Directories above the output are made.
         assert on_disk(words("migrate m.json -o new/a/m.json")).code == 0 && names("new/a")? == "m.json"
-    }
-}
-
-test "the option for the format reads a file with another extension" {
-    provide { std.sys.MemFs } {
-        std.sys.write_text("model.yaml", v4_library(UNIT))?
-        assert on_disk(words("migrate model.yaml")).code == 2
-        assert on_disk(words("migrate model.yaml --input-format json")).code == 0
-        assert on_disk(words("migrate model.yaml --input-format yaml")).code == 2
     }
 }
 
@@ -269,7 +265,7 @@ test "the JSON result of a migration" {
         std.sys.write_text("t/manifest.json", r#"{"formatVersion":4,"distribution":"Library","package":"p","pathBudget":4000,"version":"1.2.0"}"#)?
         let done = on_disk(words("migrate t --output m.json --target-version v3 --drop package-version --json"))
         assert done.code == 0 && done.err == ""
-        std.r#test.assert_eq("done", done.out, "$HEAD\"migrate\",\"state\":\"succeeded\",\"exitCode\":0,\"result\":{\"input\":\"t\",\"output\":\"m.json\",\"inputVersion\":\"4.0.0\",\"outputVersion\":\"3.0.0\",\"inputLayout\":\"vfs\",\"outputLayout\":\"single-file\",\"fileCount\":1},\"diagnostics\":[{\"severity\":\"warning\",\"code\":\"package_version_dropped\",\"message\":\"the output does not have the package version 1.2.0\",\"file\":\"t\",\"path\":\"\"}]}\n")
+        std.r#test.assert_eq("done", done.out, "$HEAD\"migrate\",\"state\":\"succeeded\",\"exitCode\":0,\"result\":{\"input\":\"t\",\"output\":\"m.json\",\"inputVersion\":\"4.0.0\",\"outputVersion\":\"3.0.0\",\"inputLayout\":\"vfs\",\"outputLayout\":\"single-file\",\"inputFormat\":\"json\",\"outputFormat\":\"json\",\"fileCount\":1},\"diagnostics\":[{\"severity\":\"warning\",\"code\":\"package_version_dropped\",\"message\":\"the output does not have the package version 1.2.0\",\"file\":\"t\",\"path\":\"\"}]}\n")
         let failed = on_disk(words("migrate t --output m.json --json"))
         std.r#test.assert_eq("failed", failed.out, "$HEAD\"migrate\",\"state\":\"failed\",\"exitCode\":1,\"error\":{\"code\":\"cannot_convert\",\"message\":\"t: one file cannot hold the package version 1.2.0; use --drop package-version to write the model without it\"},\"diagnostics\":[{\"severity\":\"error\",\"code\":\"unsupported_package_version\",\"message\":\"one file cannot hold the package version 1.2.0; use --drop package-version to write the model without it\",\"file\":\"t\",\"path\":\"\"}]}\n")
     }
@@ -280,14 +276,14 @@ test "a function input with two different types gives a warning" {
         std.sys.write_text("m.json", r#"{"formatVersion":3,"distribution":["Library",[["p"]],[],{"modules":[[[["m"]],{"access":"Public","value":{"types":[],"values":[[["f"],{"access":"Public","value":{"doc":"","value":{"inputTypes":[[["x"],["Unit",{}],["Variable",{},["a"]]]],"outputType":["Unit",{}],"body":["Unit",["Unit",{}]]}}}]]}}]]}]}"#)?
         let found = on_disk(words("migrate m.json"))
         assert found.code == 0 && found.err.starts_with("m.json: warning[input_attributes_dropped] at /modules/m/values/f/inputs/x: ")
-        assert found.out.contains("\"x\": \"a\"")
+        assert found.out.contains("x: a\n")
     }
 }
 
 test "documentation is optional" {
     provide { std.sys.MemFs } {
         std.sys.write_text("in.json", v4_library(UNIT).replace("\"doc\":\"\",", ""))?
-        let found = on_disk(words("migrate in.json --target-version v3 --no-indent"))
+        let found = on_disk(words("migrate in.json --target-version v3 --json --no-indent"))
         assert found.code == 0 && found.err == ""
         assert found.out.contains("\"doc\":\"\"")
     }
@@ -306,7 +302,7 @@ test "the layout of the output" {
         ] {
             let found = on_disk(words("migrate m.json $line"))
             assert found.code == 0 && found.err.starts_with("Migration complete: m.json (4.0.0) to ")
-            assert names(path)? == "manifest.json pkg"
+            assert names(path)? == "manifest.yaml pkg"
             assert on_disk(["migrate", path.clone()]).out == on_disk(["migrate", "m.json"]).out
         }
         for line in ["-o x", "-o y.morphir-dist --output-layout single-file"] { assert on_disk(words("migrate m.json $line")).code == 0 }
@@ -341,11 +337,11 @@ test "a model keeps its content through each layout" {
             for (version, shown) in [("v3", "3.1.0"), ("v4", "4.0.0")] {
                 assert on_disk(words("migrate $version.json -o $version/ --target-version $version")).err.ends_with(" to $version/ ($shown)\n")
                 assert on_disk(words("validate $version")).err.contains("version $shown)")
-                let back = on_disk(words("migrate $version --target-version $version")).out
+                let back = on_disk(words("migrate $version --target-version $version --json")).out
                 // A tree has the modules in the order of their names.
                 std.sys.write_text("back.json", back)?
                 assert on_disk(words("migrate back.json -o again-$version/ --target-version $version")).code == 0
-                assert on_disk(words("migrate again-$version --target-version $version")).out == back
+                assert on_disk(words("migrate again-$version --target-version $version --json")).out == back
             }
         }
     }
@@ -358,7 +354,7 @@ test "the path budget of a tree" {
         std.sys.write_text("m.json", v4_library(UNIT))?
         for (line, budget) in [("t", "200"), ("t --path-budget 300", "300"), ("m.json", "4000")] {
             assert on_disk(words("migrate $line -o out/ --replace")).code == 0
-            assert std.sys.Fs.read_text("out/manifest.json")?.contains("\"pathBudget\": $budget")
+            assert std.sys.Fs.read_text("out/manifest.yaml")?.contains("pathBudget: $budget\n")
         }
     }
 }
@@ -368,7 +364,7 @@ test "a version 4 tree keeps the version of the package" {
         write_tree_with("t", TYPE)?
         std.sys.write_text("t/manifest.json", r#"{"formatVersion":4,"distribution":"Library","package":"p","pathBudget":4000,"version":"1.2.0"}"#)?
         assert on_disk(words("migrate t -o a/")).code == 0
-        assert std.sys.Fs.read_text("a/manifest.json")?.contains("\"version\": \"1.2.0\"")
+        assert std.sys.Fs.read_text("a/manifest.yaml")?.contains("version: 1.2.0\n")
         assert on_disk(words("migrate t -o b/ --target-version v3")) == told(1, "t: error[unsupported_package_version]: a version 3 tree cannot hold the package version 1.2.0; use --drop package-version to write the model without it\n")
         assert on_disk(words("migrate t -o b/ --target-version v3 --drop package-version")).code == 0
     }
@@ -384,27 +380,29 @@ test "a tree is replaced only when the user asks for it" {
         assert on_disk(words("migrate m.json -o t --replace")) == told(2, "t/pkg/p/README.md: error[cannot_write]: this is not a part of a document tree\n")
         assert std.sys.Fs.read_text("t/manifest.json")? == old && names("t/pkg/p/m")? == "module.json t.type.json"
         std.sys.Fs.remove("t/pkg/p/README.md")?
-        assert on_disk(words("migrate m.json -o t --replace")).code == 0
+        assert on_disk(words("migrate m.json -o t --replace --output-format json")).code == 0
         assert names("t/pkg/p/m")? == "module.json new.type.json" && names(".")? == "m.json t"
         // A refused model changes nothing, and the output can be the input.
         std.sys.write_text("located.json", v4_library(LOCATED))?
         assert on_disk(words("migrate located.json -o t --replace --target-version v3")).code == 1
         assert names("t/pkg/p/m")? == "module.json new.type.json"
         assert on_disk(words("migrate t -o t --replace --target-version v3")).code == 0
-        assert std.sys.Fs.read_text("t/manifest.json")?.contains("\"formatVersion\": \"3.1.0\"")
+        // The new tree has the default format, and no file of the old one.
+        assert names("t")? == "manifest.yaml pkg" && names("t/pkg/p/m")? == "module.yaml new.type.yaml"
+        assert std.sys.Fs.read_text("t/manifest.yaml")?.starts_with("formatVersion: 3.1.0\n")
     }
 }
 
 test "a change of one type changes one file of a tree" {
     provide { std.sys.MemFs } {
         write_tree_with("t", TYPE)?
-        assert on_disk(words("migrate t -o a/")).code == 0
+        assert on_disk(words("migrate t -o a/ --output-format json")).code == 0
         std.sys.write_text("t/pkg/p/m/t.type.json", TYPE.replace(r#"{"Unit":{}}"#, r#""morphir/SDK:basics#int""#))?
-        assert on_disk(words("migrate t -o b/")).code == 0
+        assert on_disk(words("migrate t -o b/ --output-format json")).code == 0
         for file in ["manifest.json", "pkg/p/m/module.json"] { assert std.sys.Fs.read_text("a/$file")? == std.sys.Fs.read_text("b/$file")? }
         let before = std.sys.Fs.read_text("a/pkg/p/m/t.type.json")?
         assert before != std.sys.Fs.read_text("b/pkg/p/m/t.type.json")? && before.ends_with("\n}\n")
-        assert on_disk(words("migrate t -o c/ --no-indent")).code == 0
+        assert on_disk(words("migrate t -o c/ --output-format json --no-indent")).code == 0
         assert std.sys.Fs.read_text("c/manifest.json")?.starts_with("{\"formatVersion\"")
     }
 }
@@ -413,6 +411,6 @@ test "the JSON result of a migration to a tree" {
     provide { std.sys.MemFs } {
         std.sys.write_text("m.json", v4_library(UNIT))?
         let done = on_disk(words("migrate m.json -o t/ --target-version v3 --json"))
-        std.r#test.assert_eq("done", done.out, "$HEAD\"migrate\",\"state\":\"succeeded\",\"exitCode\":0,\"result\":{\"input\":\"m.json\",\"output\":\"t/\",\"inputVersion\":\"4.0.0\",\"outputVersion\":\"3.1.0\",\"inputLayout\":\"single-file\",\"outputLayout\":\"vfs\",\"fileCount\":3},\"diagnostics\":[]}\n")
+        std.r#test.assert_eq("done", done.out, "$HEAD\"migrate\",\"state\":\"succeeded\",\"exitCode\":0,\"result\":{\"input\":\"m.json\",\"output\":\"t/\",\"inputVersion\":\"4.0.0\",\"outputVersion\":\"3.1.0\",\"inputLayout\":\"single-file\",\"outputLayout\":\"vfs\",\"inputFormat\":\"json\",\"outputFormat\":\"yaml\",\"fileCount\":3},\"diagnostics\":[]}\n")
     }
 }

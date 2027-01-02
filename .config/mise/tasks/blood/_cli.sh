@@ -57,6 +57,6 @@ round_trip() {
     same_model "$to/file.json" "$to/back.json"
     # The same tree again. Now nothing can change.
     "$cli" migrate "$to/back.json" --output "$to/model.morphir-dist" --replace
-    "$cli" migrate "$to/model.morphir-dist" >"$to/again.json"
+    "$cli" migrate "$to/model.morphir-dist" --json >"$to/again.json"
     cmp "$to/back.json" "$to/again.json"
 }

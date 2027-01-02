@@ -311,7 +311,7 @@ test "the JSON results of generate" {
         let paths: Vec<str> = []
         for p in record()?.value { paths.push("\"$p\"") }
         assert found.code == 0 && found.err == ""
-        std.r#test.assert_eq("success", found.out, "$HEAD\"generate\",\"state\":\"succeeded\",\"exitCode\":0,\"result\":{\"input\":\"m.json\",\"inputLayout\":\"single-file\",\"inputVersion\":\"4.0.0\",\"target\":\"blood\",\"output\":\"$DEST\",\"paths\":[${std.text.join(paths, ",")}]},\"diagnostics\":[]}\n")
+        std.r#test.assert_eq("success", found.out, "$HEAD\"generate\",\"state\":\"succeeded\",\"exitCode\":0,\"result\":{\"input\":\"m.json\",\"inputLayout\":\"single-file\",\"inputFormat\":\"json\",\"inputVersion\":\"4.0.0\",\"target\":\"blood\",\"output\":\"$DEST\",\"paths\":[${std.text.join(paths, ",")}]},\"diagnostics\":[]}\n")
         let bad = in_world(words("generate bad.json --json"))
         assert bad.code == 1 && bad.err == ""
         std.r#test.assert_eq("failure", bad.out, "$HEAD\"generate\",\"state\":\"failed\",\"exitCode\":1,\"error\":{\"code\":\"cannot_generate\",\"message\":\"1 problem; no code was generated\"},\"diagnostics\":[{\"severity\":\"error\",\"code\":\"unsupported_type\",\"message\":\"p:a#t $REASON\",\"file\":\"bad.json\",\"path\":\"\",\"definition\":\"p:a#t\"}]}\n")

@@ -20,10 +20,10 @@ Bead `morphir-r4wk` (label `repo:morphir-extensions`). The four groups can be on
 
 ## 3. YAML in the CLI
 
-- [ ] 3.1 Find the format of the input in `validate`, `migrate` and `generate` (YML-6); verify each scenario of "The format of the input is found".
-- [ ] 3.2 Select the format of the output of `migrate` (YML-6); verify each scenario of "The format of the output is predictable", and each row of the table in the design.
-- [ ] 3.3 Add the formats to the JSON results; verify them with a test for each command.
-- [ ] 3.4 Update the README of `morphir_cli` and `CHANGELOG.md`; verify the commands with the test that runs the README commands.
+- [x] 3.1 Find the format of the input in `validate`, `migrate` and `generate` (YML-6); verify each scenario of "The format of the input is found".
+- [x] 3.2 Select the format of the output of `migrate` (YML-6); verify each scenario of "The format of the output is predictable", and each row of the table in the design.
+- [x] 3.3 Add the formats to the JSON results; verify them with a test for each command.
+- [x] 3.4 Update the README of `morphir_cli` and `CHANGELOG.md`; verify the commands with the test that runs the README commands.
 
 ## 4. Integration
 

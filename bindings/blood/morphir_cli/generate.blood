@@ -10,7 +10,7 @@ priv const LONGEST: u64 = 3600
 /// The options of `generate`.
 @derive(cli.Command)
 pub struct Generate {
-    @cli.Command(positional: true, help: "A JSON file, or the directory of a JSON document tree")
+    @cli.Command(positional: true, help: "A JSON or YAML file, or the directory of a document tree")
     input: str,
     @cli.Command(short: "o", value_name: "DIRECTORY", help: "Also install the code in this directory. Your own files there stay")
     output: Option<str>,
@@ -28,7 +28,7 @@ pub struct Generate {
     config: Option<str>,
     @cli.Command(value_name: "DIRECTORY", help: "The out directory. Default: MORPHIR_OUT_DIR, or workspace.out_dir in the configuration, or .morphir/out")
     out_dir: Option<str>,
-    @cli.Command(value_name: "FORMAT", help: "The format of the input, for a file with another extension")
+    @cli.Command(value_name: "FORMAT", help: "The format of the input file. Default: the extension of the file, or else its content")
     input_format: Option<Format>,
     @cli.Command(help: "Write the result as JSON to the standard output")
     json: bool,
@@ -48,7 +48,7 @@ pub fn generate(options: Generate) -> Outcome needs { Configuration, ModelInput,
         }
         Stopped { report } => { return after(warnings, report).outcome(options.json) }
     }
-    let model = ModelInput.load(options.input, options.input_format is .Some(_)) catch { e => {
+    let model = ModelInput.load(options.input, options.input_format) catch { e => {
         let report = after(warnings, e.report("generate"))
         return if e.error == ErrorCode.CannotRead { report.outcome(options.json) } else { logged(options, run.task, found.files, report) }
     } }
@@ -140,6 +140,7 @@ priv fn generated(options: Generate, run: Prepared, configuration: Vec<str>, war
         end: .Done(.Generated {
             input: options.input.clone()
             input_layout: model.layout
+            input_format: model.format
             input_version: model.layout.version(model.file)
             target: options.target.clone()
             configuration: configuration.clone()

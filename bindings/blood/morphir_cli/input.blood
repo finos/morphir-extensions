@@ -20,10 +20,41 @@ pub fn Layout.version(l: Layout, file: morphir_ir.File) -> morphir_ir.FormatVers
     if l == Layout.Tree && file.version().major == 3 { morphir_ir.tree.CLASSIC } else { file.version() }
 }
 
+/// The formats of a model that this program reads and writes.
+@derive(cli.Value, Copy, Eq, Show)
+pub enum Format { Json, Yaml }
+
+/// The name of the format in options and JSON results.
+pub fn Format.text(f: Format) -> str {
+    match f { .Json => "json", .Yaml => "yaml" }
+}
+
+/// The format that the name of a file tells.
+pub fn Format.of_name(path: str) -> Option<Format> {
+    let name = path.lower()
+    if name.ends_with(".json") { return .Some(.Json) }
+    if name.ends_with(".yaml") || name.ends_with(".yml") { return .Some(.Yaml) }
+    .None
+}
+
+/// The format that the text of a file tells. YAML has no first character of its own, so each text that is
+/// not JSON is YAML.
+priv fn Format.of_content(text: [u8]) -> Format {
+    for b in text {
+        match b {
+            ' ' | '\t' | '\r' | '\n' => {}
+            '{' | '[' => return .Json,
+            _ => return .Yaml,
+        }
+    }
+    .Yaml
+}
+
 /// A model with the warnings of its reader.
 pub struct Model {
     pub file: morphir_ir.File
     pub layout: Layout
+    pub format: Format
     /// The path budget of a tree.
     pub path_budget: Option<u64> = .None
     pub warnings: Vec<Diagnostic>
@@ -38,40 +69,40 @@ pub struct LoadError {
 /// Reads models and extensions. It has no operation that changes something, so a command that needs only this
 /// service cannot change or delete a file.
 pub service ModelInput {
-    /// Reads a file, or a document tree when `path` is a directory. With `any_name`, a file with the
-    /// extension of another format is read as JSON too.
-    fn load(path: str, any_name: bool) -> Model fails { LoadError };
+    /// Reads a file, or a document tree when `path` is a directory. For a file, `format` decides, then the
+    /// extension, and then the content. The manifest of a tree tells its format, so a tree does not use `format`.
+    fn load(path: str, format: Option<Format>) -> Model fails { LoadError };
     /// Reads the file of an extension. It does not look at the content.
     fn load_extension(path: str) -> Vec<u8> fails { LoadError };
 }
 
 /// Models on the disk.
 pub layer DiskInput: ModelInput needs { std.sys.Fs } {
-    fn load(path: str, any_name: bool) -> Model fails { LoadError } {
+    fn load(path: str, format: Option<Format>) -> Model fails { LoadError } {
         let stat = std.sys.Fs.stat(path) catch { e => { fail unreadable(path, e.kind.message()) } }
         if stat.kind == std.sys.FileKind.Dir { return load_tree(path)? }
-        if !any_name && has_other_format(path) { fail unreadable(path, "this version reads only JSON") }
-        load_file(path)?
+        if format is .None && has_other_format(path) { fail unreadable(path, "this program reads only JSON and YAML; if the file has one of them, give --input-format") }
+        load_file(path, format)?
     }
     fn load_extension(path: str) -> Vec<u8> fails { LoadError } {
         std.sys.Fs.read(path) catch { e => { fail unreadable(path, e.kind.message()) } }
     }
 }
 
-/// True for a name that says that the file has a format which this version does not know.
-priv fn has_other_format(path: str) -> bool {
-    let name = path.lower()
-    for other in [".yaml", ".yml", ".ion"] { if name.ends_with(other) { return true } }
-    false
-}
+/// True for a name that says that the file has a format of Morphir which this program does not know.
+priv fn has_other_format(path: str) -> bool { path.lower().ends_with(".ion") }
 
-priv fn load_file(path: str) -> Model needs { std.sys.Fs } fails { LoadError } {
+priv fn load_file(path: str, selected: Option<Format>) -> Model needs { std.sys.Fs } fails { LoadError } {
     let bytes = std.sys.Fs.read(path) catch { e => { fail unreadable(path, e.kind.message()) } }
-    let result = morphir_ir.read_with(bytes, morphir_ir.ReadOptions {}) catch {
+    let format = selected ?? Format.of_name(path) ?? Format.of_content(bytes)
+    let options = morphir_ir.ReadOptions {}
+    let result = try {
+        match format { .Json => morphir_ir.read_with(bytes, options)?, .Yaml => morphir_ir.read_yaml(bytes, options)? }
+    } catch {
         r => { fail LoadError { error: .InvalidModel, problems: [problem(path, r.path, r)] } }
     }
     let warnings: Vec<Diagnostic> = result.warnings.map { w => warning(path, w.path, w) }
-    Model { file: result.file, layout: .SingleFile, warnings }
+    Model { file: result.file, layout: .SingleFile, format, warnings }
 }
 
 priv fn load_tree(root: str) -> Model needs { std.sys.Fs } fails { LoadError } {
@@ -93,7 +124,8 @@ priv fn load_tree(root: str) -> Model needs { std.sys.Fs } fails { LoadError } {
         let (file, pointer) = place(root, w.path)
         warnings.push(warning(file, pointer, w))
     }
-    Model { file: result.file, layout: .Tree, path_budget: .Some(result.path_budget), warnings }
+    let format: Format = match result.format { .Json => .Json, .Yaml => .Yaml }
+    Model { file: result.file, layout: .Tree, format, path_budget: .Some(result.path_budget), warnings }
 }
 
 /// The file on the disk and the JSON Pointer for a location in a tree, such as
@@ -103,13 +135,17 @@ priv fn place(root: str, location: str) -> (str, str) needs { std.sys.Fs } {
     let hash = location.find("#") ?? location.len()
     let logical: str = location[0..hash]
     let pointer: str = if hash < location.len() { "${location[hash + 1..location.len()]}" } else { "" }
-    for extension in ["json", "yaml", "yml"] {
+    // A tree can have a wrong file of the other format, so the format of the tree comes first.
+    let is_yaml = !exists(std.path.join(root, "manifest.json")) && (exists(std.path.join(root, "manifest.yaml")) || exists(std.path.join(root, "manifest.yml")))
+    let extensions: Vec<str> = if is_yaml { ["yaml", "yml", "json"] } else { ["json", "yaml", "yml"] }
+    for extension in extensions {
         let file = std.path.join(root, "$logical.$extension")
-        let is_there = std.sys.Fs.exists(file) catch { std.sys.IoError { .. } => false }
-        if is_there { return (file, pointer) }
+        if exists(file) { return (file, pointer) }
     }
-    (std.path.join(root, "$logical.json"), pointer)
+    (std.path.join(root, "$logical.${extensions[0]}"), pointer)
 }
+
+priv fn exists(file: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(file) catch { std.sys.IoError { .. } => false } }
 
 priv fn unreadable(path: str, message: str) -> LoadError {
     LoadError { error: .CannotRead, problems: [Diagnostic {

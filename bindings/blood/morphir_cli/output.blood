@@ -14,7 +14,7 @@ pub service ModelOutput {
     /// Writes one file, or replaces it. The directories above it are made when they do not exist.
     fn write_file(path: str, text: str) fails { OutputError };
     /// Writes a tree to a directory that does not exist or is empty. With `replace`, the directory can
-    /// have another JSON tree, which is removed.
+    /// have another tree, which is removed.
     fn write_tree(path: str, files: Vec<morphir_ir.TreeFile>, replace: bool) fails { OutputError };
 }
 
