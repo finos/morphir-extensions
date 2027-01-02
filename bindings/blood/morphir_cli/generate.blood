@@ -16,15 +16,17 @@ pub struct Generate {
     output: Option<str>,
     @cli.Command(help: "With --output, replace different files that the program did not install")
     replace: bool,
-    @cli.Command(value_name: "TARGET", default: "blood", help: "What to generate: `blood`, or with --extension a target of the extension")
+    @cli.Command(value_name: "TARGET", default: "blood", help: "What to generate: `blood`, or a target of an extension")
     target: str,
-    @cli.Command(value_name: "FILE", help: "Generate with this Morphir extension, which is an Extism module")
+    @cli.Command(value_name: "EXTENSION", help: "Generate with this Morphir extension: a name from [extensions] in the configuration, or the file of an Extism module")
     extension: Option<str>,
     @cli.Command(long: "option", value_name: "KEY=VALUE", help: "An option for the extension. The value is JSON, or else a text. You can give the option more than one time")
     settings: Vec<str>,
     @cli.Command(value_name: "SECONDS", help: "The time limit for each call of the extension, from 1 to 3600. Default: 60")
     timeout: Option<u64>,
-    @cli.Command(value_name: "DIRECTORY", help: "The out directory. Default: MORPHIR_OUT_DIR, or .morphir/out")
+    @cli.Command(value_name: "FILE", help: "The configuration file of the project. Default: morphir.toml or morphir.yaml in this directory, or in the nearest directory above")
+    config: Option<str>,
+    @cli.Command(value_name: "DIRECTORY", help: "The out directory. Default: MORPHIR_OUT_DIR, or workspace.out_dir in the configuration, or .morphir/out")
     out_dir: Option<str>,
     @cli.Command(value_name: "FORMAT", help: "The format of the input, for a file with another extension")
     input_format: Option<Format>,
@@ -32,24 +34,32 @@ pub struct Generate {
     json: bool,
 }
 
-/// Generates code from a model. The type shows that it cannot change a model, and that it can run an
+/// Generates code from a model. The type shows that it cannot change a model or the configuration, and that it can run an
 /// extension.
-pub fn generate(options: Generate) -> Outcome needs { ModelInput, CodeOutput, morphir_extension_host.Extensions } {
-    if options.conflict() is .Some(message) {
-        return Report { command: "generate", end: .Failed { error: .Syntax, message: "error: $message" }, diagnostics: [] }.outcome(options.json)
-    }
+pub fn generate(options: Generate) -> Outcome needs { Configuration, ModelInput, CodeOutput, morphir_extension_host.Extensions } {
+    if options.conflict() is .Some(message) { return failed_early(.Syntax, "error: $message", []).outcome(options.json) }
+    let found = Configuration.load(options.config) catch { e => { return invalid(e).outcome(options.json) } }
+    let warnings = found.unused.map { u => not_used(u.origin, u.key, u.reason) }
     // Without an input there is no run, so a wrong name does not make an out directory.
-    let extension: Option<morphir_extension_host.ExtensionFile> = if options.extension is .Some(path) {
-        let module = ModelInput.load_extension(path) catch { e => { return e.report("generate").outcome(options.json) } }
-        .Some(morphir_extension_host.ExtensionFile { path: "$path", module })
-    } else { .None }
-    let out = CodeOutput.out_directory(options.out_dir)
-    let task = CodeTask { out: out.path.clone(), target: options.target.clone() }
+    let run = prepared(options, found, mut warnings) catch {
+        morphir_config.ConfigurationError { origin, position, key, problem } => {
+            let e = morphir_config.ConfigurationError { origin, position, key, problem }
+            return after(warnings, invalid(e)).outcome(options.json)
+        }
+        Stopped { report } => { return after(warnings, report).outcome(options.json) }
+    }
     let model = ModelInput.load(options.input, options.input_format is .Some(_)) catch { e => {
-        let report = e.report("generate")
-        return if e.error == ErrorCode.CannotRead { report.outcome(options.json) } else { logged(options, task, report) }
+        let report = after(warnings, e.report("generate"))
+        return if e.error == ErrorCode.CannotRead { report.outcome(options.json) } else { logged(options, run.task, found.files, report) }
     } }
-    logged(options, task, generated(options, out, task, model, extension))
+    logged(options, run.task, found.files, generated(options, run, found.files, warnings, model))
+}
+
+/// The report with the warnings about the configuration before its own.
+priv fn after(warnings: Vec<Diagnostic>, r: Report) -> Report {
+    let diagnostics = warnings.clone()
+    diagnostics.append_cloned(r.diagnostics)
+    Report { diagnostics, ..r.clone() }
 }
 
 /// A wrong command line.
@@ -57,17 +67,31 @@ priv fn Generate.conflict(g: Generate) -> Option<str> {
     if g.out_dir is .Some(path) && path.is_empty() { return .Some("--out-dir needs the name of a directory") }
     if g.output is .Some(path) && path.is_empty() { return .Some("--output needs the name of a directory") }
     if g.replace && g.output is .None { return .Some("--replace is only for an installation; give the directory with --output") }
-    if g.extension is .None {
-        if !g.settings.is_empty() { return .Some("--option is only for an extension; give its file with --extension") }
-        if g.timeout is .Some(_) { return .Some("--timeout is only for an extension; give its file with --extension") }
-        if g.target != OWN_TARGET { return .Some("the program itself has only the target `$OWN_TARGET`, not `${g.target}`; for another target, give the file of an extension with --extension") }
-    }
+    if g.config is .Some(path) && path.is_empty() { return .Some("--config needs the name of a file") }
     if g.extension is .Some(path) && path.is_empty() { return .Some("--extension needs the name of a file") }
     // The target becomes the name of files in the out directory.
     if morphir_extension_host.name_problem(g.target) is .Some(reason) { return .Some("`${g.target}` cannot be a target: it $reason") }
     if g.timeout is .Some(seconds) && (seconds < 1 || seconds > LONGEST) { return .Some("--timeout must be from 1 to $LONGEST seconds") }
     for text in g.settings { if setting(text) is .None { return .Some("--option needs KEY=VALUE, not `$text`") } }
     .None
+}
+
+/// A wrong command line when there is no extension for the target.
+fn Generate.own_conflict(g: Generate, settings: morphir_config.Settings) -> Option<str> {
+    if g.target != OWN_TARGET {
+        let table = morphir_config.dotted(["extensions", g.target.clone()])
+        let off: str = if settings.find(["extensions", g.target.clone()]) is .Some(m) { ". In ${m.origin.name()}, $table.enabled is false" } else { "" }
+        return .Some("the program itself has only the target `$OWN_TARGET`, not `${g.target}`; for another target, give an extension with --extension, or in the table [$table] of the configuration$off")
+    }
+    if !g.settings.is_empty() { return .Some("--option is only for an extension; give its file with --extension") }
+    if g.timeout is .Some(_) { return .Some("--timeout is only for an extension; give its file with --extension") }
+    .None
+}
+
+/// Does an `--option` have this name?
+fn Generate.sets(g: Generate, name: str) -> bool {
+    for text in g.settings { if setting(text) is .Some(s) && s.name == name { return true } }
+    false
 }
 
 /// `decimal_scale=4` is a number, and `representation=idl` is a text. The value can have `=`.
@@ -88,16 +112,12 @@ priv struct Made {
     extension: Option<UsedExtension>
 }
 
-priv fn generated(options: Generate, out: OutDirectory, task: CodeTask, model: Model, extension: Option<morphir_extension_host.ExtensionFile>) -> Report needs { CodeOutput, morphir_extension_host.Extensions } {
-    let diagnostics = model.warnings.clone()
-    if out.unread is .Some(file) {
-        diagnostics.push(Diagnostic {
-            severity: .Warning, code: "configuration_not_read", file: file.clone(), path: ""
-            message: "this version does not read the configuration, so the code goes to ${out.path} in the current directory; use --out-dir to select another place"
-        })
-    }
-    let made: Made = if extension is .Some(file) {
-        made_by(options, file, model) catch { e => { return failed(options, task, file, e, diagnostics) } }
+priv fn generated(options: Generate, run: Prepared, configuration: Vec<str>, warnings: Vec<Diagnostic>, model: Model) -> Report needs { CodeOutput, morphir_extension_host.Extensions } {
+    let task = run.task
+    let diagnostics = warnings.clone()
+    diagnostics.append_cloned(model.warnings)
+    let made: Made = if run.extension is .Some(file) {
+        made_by(options, file, run.settings, model) catch { e => { return failed(options, task, file, e, diagnostics) } }
     } else { made_here(options, model) }
     diagnostics.append_cloned(made.diagnostics)
     let .Some(files) = made.files else {
@@ -122,6 +142,7 @@ priv fn generated(options: Generate, out: OutDirectory, task: CodeTask, model: M
             input_layout: model.layout
             input_version: model.layout.version(model.file)
             target: options.target.clone()
+            configuration: configuration.clone()
             output: done.output
             paths: done.paths
             installation: done.installation
@@ -142,12 +163,10 @@ priv fn made_here(options: Generate, model: Model) -> Made {
 }
 
 /// The result of an extension.
-priv fn made_by(options: Generate, file: morphir_extension_host.ExtensionFile, model: Model) -> Made needs { morphir_extension_host.Extensions } fails { morphir_extension_host.ExtensionError } {
-    let settings: Vec<morphir_extension_host.Setting> = []
-    for text in options.settings { if setting(text) is .Some(s) { settings.push(s.clone()) } }
+priv fn made_by(options: Generate, file: morphir_extension_host.ExtensionFile, settings: Vec<morphir_extension_host.Setting>, model: Model) -> Made needs { morphir_extension_host.Extensions } fails { morphir_extension_host.ExtensionError } {
     let usual: u64 = 60
     let answer = morphir_extension_host.Extensions.generate(file, morphir_extension_host.Request {
-        model: model.file.clone(), target: options.target.clone(), options: settings, host_version: VERSION, timeout_seconds: options.timeout ?? usual
+        model: model.file.clone(), target: options.target.clone(), options: settings.clone(), host_version: VERSION, timeout_seconds: options.timeout ?? usual
     })?
     let diagnostics: Vec<Diagnostic> = answer.model_warnings.map { w => warning(options.input, w.path, w) }
     for d in answer.diagnostics { diagnostics.push(extension_message(options.input, d)) }
@@ -197,10 +216,11 @@ priv fn forget(task: CodeTask) -> Vec<Diagnostic> needs { CodeOutput } {
 
 /// Writes the text for people to the log, also when the user gets JSON. A log that cannot be written does not
 /// change the result of the run.
-priv fn logged(options: Generate, task: CodeTask, report: Report) -> Outcome needs { CodeOutput } {
+priv fn logged(options: Generate, task: CodeTask, configuration: Vec<str>, report: Report) -> Outcome needs { CodeOutput } {
     let extension: str = if report.extension is .Some(e) { "extension ${printable("${e.id} ${e.version} ${e.path}")} sha256 ${e.sha256}\n" } else { "" }
+    let files: str = if configuration.is_empty() { "" } else { "configuration ${printable(std.text.join(configuration, ", "))}\n" }
     let diagnostics = report.diagnostics.clone()
-    CodeOutput.log(task, "generate ${printable(options.input)}\n$extension${report.outcome(false).err}") catch { e => {
+    CodeOutput.log(task, "generate ${printable(options.input)}\n$files$extension${report.outcome(false).err}") catch { e => {
         diagnostics.push(Diagnostic { severity: .Warning, code: "log_not_written", message: e.message.clone(), file: e.path.clone(), path: "" })
     } }
     Report { diagnostics, ..report.clone() }.outcome(options.json)

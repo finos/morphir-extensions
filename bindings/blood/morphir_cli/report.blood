@@ -13,7 +13,7 @@ pub struct Outcome {
 
 /// Why a command failed.
 @derive(Copy, Eq, Show)
-pub enum ErrorCode { Syntax, CannotRead, InvalidModel, CannotConvert, CannotGenerate, CannotWrite, ExtensionFailed }
+pub enum ErrorCode { Syntax, CannotRead, InvalidModel, CannotConvert, CannotGenerate, CannotWrite, ConfigurationInvalid, ExtensionFailed }
 
 /// The stable spelling in a JSON result.
 pub fn ErrorCode.text(c: ErrorCode) -> str {
@@ -24,6 +24,7 @@ pub fn ErrorCode.text(c: ErrorCode) -> str {
         .CannotConvert => "cannot_convert",
         .CannotGenerate => "cannot_generate",
         .CannotWrite => "cannot_write",
+        .ConfigurationInvalid => "configuration_invalid",
         .ExtensionFailed => "extension_failed",
     }
 }
@@ -32,7 +33,7 @@ pub fn ErrorCode.text(c: ErrorCode) -> str {
 pub fn ErrorCode.exit_code(c: ErrorCode) -> u8 {
     match c {
         .InvalidModel | .CannotConvert | .CannotGenerate => 1,
-        .Syntax | .CannotRead | .CannotWrite | .ExtensionFailed => 2,
+        .Syntax | .CannotRead | .CannotWrite | .ConfigurationInvalid | .ExtensionFailed => 2,
     }
 }
 
@@ -76,7 +77,17 @@ pub enum Success {
         output_layout: Layout
         file_count: u64
     }
-    Generated { input: str, input_layout: Layout, input_version: morphir_ir.FormatVersion, target: str, output: str, paths: Vec<str>, installation: Option<Installation> }
+    Generated {
+        input: str
+        input_layout: Layout
+        input_version: morphir_ir.FormatVersion
+        target: str
+        /// The configuration files of the run.
+        configuration: Vec<str>
+        output: str
+        paths: Vec<str>
+        installation: Option<Installation>
+    }
 }
 
 @derive(Eq, Show)
@@ -146,7 +157,7 @@ priv fn closed(text: str) -> str { if text.ends_with("\n") { text.clone() } else
 /// The message without the word `error`, and without the help that comes after a problem with the command
 /// line.
 priv fn brief(error: ErrorCode, message: str) -> str {
-    if error != ErrorCode.Syntax && error != ErrorCode.ExtensionFailed { return message.clone() }
+    if error != ErrorCode.Syntax && error != ErrorCode.ExtensionFailed && error != ErrorCode.ConfigurationInvalid { return message.clone() }
     let end = message.find("\n\nUsage:") ?? message.len()
     let text: str = message[0..end]
     if text.starts_with("error: ") { "${text[7..text.len()]}" } else { text }
@@ -250,12 +261,13 @@ priv fn write_success(mut w: std.json.Writer, success: Success, extension: Optio
             w.field_str("outputLayout", output_layout.text())
             w.field_u64("fileCount", file_count)
         }
-        .Generated { input, input_layout, input_version, target, output, paths, installation } => {
+        .Generated { input, input_layout, input_version, target, configuration, output, paths, installation } => {
             w.field_str("input", input)
             w.field_str("inputLayout", input_layout.text())
             w.field_str("inputVersion", input_version.text())
             w.field_str("target", target)
             write_extension(mut w, extension)
+            if !configuration.is_empty() { write_list(mut w, "configuration", configuration) }
             w.field_str("output", output)
             write_list(mut w, "paths", paths)
             if installation is .Some(i) {

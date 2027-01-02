@@ -231,7 +231,7 @@ type_mappings = { "shop/orders:types#sku" = "string" }</code></pre>
 <p>The second text is for a command line with <code>--option decimal_scale=4</code>. The values of both sources merge by key, and the command line replaces the complete value.</p>
 <p>The .NET CLI takes only simple values, and its source changes <code>decimal_scale</code> to <code>decimal-scale</code> for its own generators. An extension such as <code>morphir-avro</code> has names with <code>_</code> and options that are tables, so neither rule can work for
 it. We do not copy these two rules.</p>
-<p>A TOML date has no JSON form and gives an error. A secret reference, such as <code>{ env = "TOKEN" }</code>, also gives an error: an extension that gets a secret can write it into generated code.</p>
+<p>A TOML date has no JSON form and gives an error. A secret reference, such as <code>{ env = "TOKEN" }</code>, also gives an error: an extension that gets a secret can write it into generated code. A complete table <code>[codegen.avro]</code> with only the key <code>file</code> has the form of a secret reference, so it is an error too. Without it, the option would be lost.</p>
 
 <h3 id="cfg-8">CFG-8. An error in the configuration stops the run</h3>
 <pre><code class="language-console">$ morphir-blood generate model.json --target avro
@@ -247,7 +247,7 @@ error: the configuration is not correct; no code was generated</code></pre>
 <tr><td>A wrong value that this run does not use, or a key that the program does not know</td><td>Nothing</td></tr>
 </tbody>
 </table>
-<p>In all these cases, the code of an earlier run stays, because the run did not start. The program writes no log when it does not know the out directory. A successful run writes the names of the used configuration files to the log.</p>
+<p>In all these cases, the code of an earlier run stays, because the run did not start. The program writes no log when it does not know the out directory. The log of a run has the names of the used configuration files, and the JSON result has them in <code>configuration</code>.</p>
 <p>Alternative: a warning and the own generator, as in the .NET CLI. Then an error in the file selects another generator or another out directory, and a CI run is green with the wrong code. We prefer a stop.</p>
 <p>The specification requires a check against the complete schema. This program checks only the settings that it uses. A complete check is useful in a command that shows the configuration, and not in each run of
 <code>generate</code>.</p>

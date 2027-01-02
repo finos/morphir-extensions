@@ -52,6 +52,9 @@ priv fn Workspace.excludes(w: Workspace, names: [str]) -> bool {
     false
 }
 
+/// Does this path stay in the directory where it starts? Both `/` and `\\` must not lead out, so each computer gives the same answer.
+pub fn is_inside(path: str) -> bool { !path.is_empty() && !leaves(path) }
+
 /// An absolute path, a path of Windows, or a path with `..`.
 priv fn leaves(entry: str) -> bool {
     let drive = entry.len() > 1 && entry.byte(1) == ':' && std.text.is_ascii_alpha(entry.byte(0))

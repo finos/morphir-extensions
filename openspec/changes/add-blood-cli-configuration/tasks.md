@@ -19,12 +19,12 @@ Bead `morphir-xrxu` (label `repo:morphir-extensions`). The four groups can be on
 
 ## 3. `generate` with a configuration
 
-- [ ] 3.1 Use the configuration for the out directory and the path of the member (CFG-5); verify each row of the table in the design, the member `module` of the record, and the scenarios of "The out
+- [x] 3.1 Use the configuration for the out directory and the path of the member (CFG-5); verify each row of the table in the design, the member `module` of the record, and the scenarios of "The out
   directory can be selected".
-- [ ] 3.2 Select and check the extension (CFG-6); verify each scenario of "The configuration can select the extension" and "An extension must agree with its configuration", and that a refused file never runs.
-- [ ] 3.3 Give the options to the extension (CFG-7); verify each scenario of "The configuration can have options of an extension" with a layer that returns what it gets.
-- [ ] 3.4 Report errors, warnings and the used files as text, in the log and as JSON (CFG-8); verify each row of the table in the design, and that `migrate` and `validate` work with a wrong configuration.
-- [ ] 3.5 Add the configuration to the README of `morphir_cli` and to `CHANGELOG.md`; verify the commands with the test that runs the README commands.
+- [x] 3.2 Select and check the extension (CFG-6); verify each scenario of "The configuration can select the extension" and "An extension must agree with its configuration", and that a refused file never runs.
+- [x] 3.3 Give the options to the extension (CFG-7); verify each scenario of "The configuration can have options of an extension" with a layer that returns what it gets.
+- [x] 3.4 Report errors, warnings and the used files as text, in the log and as JSON (CFG-8); verify each row of the table in the design, and that `migrate` and `validate` work with a wrong configuration.
+- [x] 3.5 Add the configuration to the README of `morphir_cli` and to `CHANGELOG.md`; verify the commands with the test that runs the README commands.
 
 ## 4. Integration
 

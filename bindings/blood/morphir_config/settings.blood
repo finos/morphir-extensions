@@ -119,6 +119,18 @@ pub fn Settings.texts(s: Settings, path: [str]) -> Option<Setting<Vec<str>>> fai
     .Some(Setting { value: all, origin: m.origin.clone() })
 }
 
+/// As `text`, for a table. It is also an error when one of the keys before the last one is not a table, because then the
+/// settings below it would be lost without a message.
+pub fn Settings.table(s: Settings, path: [str]) -> Option<Setting<Vec<Member>>> fails { ConfigurationError } {
+    let found: Option<Setting<Vec<Member>>> = .None
+    for length in 1..path.len() + 1 {
+        let .Some(m) = s.find(path[..length]) else { return .None }
+        let .Table(members) = m.value else { fail wrong_type(m, path[..length], "a table") }
+        found = .Some(Setting { value: members.clone(), origin: m.origin.clone() })
+    }
+    found
+}
+
 priv fn wrong_type(m: Member, path: [str], want: str) -> ConfigurationError {
     ConfigurationError { origin: m.origin.clone(), key: dotted(path), problem: "must be $want, not ${m.value.kind()}" }
 }

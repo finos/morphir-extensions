@@ -1,0 +1,197 @@
+/// What `generate` takes from the configuration.
+namespace morphir_cli
+
+/// The only ABI that this program runs. An extension without the key has this one.
+priv const ABI: str = "extism-kernel-v1"
+
+/// A run that stops before it starts. The code of the last run stays.
+priv struct Stopped { report: Report }
+
+/// What a run needs beside the model.
+priv struct Prepared {
+    /// There is no value for the own generator.
+    extension: Option<morphir_extension_host.ExtensionFile>
+    settings: Vec<morphir_extension_host.Setting>
+    task: CodeTask
+}
+
+priv fn prepared(options: Generate, found: morphir_config.Loaded, mut warnings: Vec<Diagnostic>) -> Prepared needs { ModelInput, CodeOutput } fails { morphir_config.ConfigurationError, Stopped } {
+    let extension = selected_extension(options, found.settings, mut warnings)?
+    if extension is .None && options.own_conflict(found.settings) is .Some(message) { fail Stopped { report: failed_early(.Syntax, "error: $message", []) } }
+    let settings = extension_settings(options, found.settings, extension is .Some(_), mut warnings)?
+    let out = out_place(found, CodeOutput.out_directory(options.out_dir))?
+    Prepared { extension, settings, task: CodeTask { out, module: found.member.clone(), target: options.target.clone() } }
+}
+
+/// The out directory from the current directory. `given` is what the user selected for this run.
+priv fn out_place(found: morphir_config.Loaded, given: Option<str>) -> str fails { morphir_config.ConfigurationError } {
+    if given is .Some(path) { return "$path" }
+    let path = ".morphir/out"
+    if found.settings.text(["workspace", "out_dir"])? is .Some(s) {
+        // The configuration can come from somebody else, so it cannot select a place outside of the workspace.
+        if !morphir_config.is_inside(s.value) {
+            fail morphir_config.ConfigurationError { origin: s.origin.clone(), key: "workspace.out_dir", problem: "must be a path in the workspace; for another place, use --out-dir" }
+        }
+        path = s.value.clone()
+    }
+    if found.root == "." { path } else { std.path.join_in(std.path.host_flavor(), found.root, path) }
+}
+
+/// The first of `--extension`, `codegen.<target>.extension` and `extensions.<target>`.
+priv fn selected_extension(options: Generate, settings: morphir_config.Settings, mut warnings: Vec<Diagnostic>) -> Option<morphir_extension_host.ExtensionFile> needs { ModelInput } fails { morphir_config.ConfigurationError, Stopped } {
+    let _ = settings.table(["extensions"])?
+    if options.extension is .Some(value) {
+        if settings.find(["extensions", value.clone()]) is .Some(_) { return .Some(configured(options, settings, value, "--extension", mut warnings)?) }
+        return .Some(morphir_extension_host.ExtensionFile { path: "$value", module: module_of(value, "")? })
+    }
+    let target = options.target.clone()
+    let _ = settings.table(["codegen", target.clone()])?
+    let key = ["codegen", target.clone(), "extension"]
+    if settings.text(key)? is .Some(name) {
+        if settings.find(["extensions", name.value.clone()]) is .None {
+            fail morphir_config.ConfigurationError { origin: name.origin.clone(), key: morphir_config.dotted(key), problem: "has a name without a table [${morphir_config.dotted(["extensions", name.value.clone()])}]" }
+        }
+        return .Some(configured(options, settings, name.value, morphir_config.dotted(key), mut warnings)?)
+    }
+    if settings.find(["extensions", target.clone()]) is .None { return .None }
+    // Nobody selected this table by its name, so the own generator can make the code.
+    if settings.boolean(["extensions", target.clone(), "enabled"])? is .Some(enabled) && !enabled.value { return .None }
+    .Some(configured(options, settings, target, "--target", mut warnings)?)
+}
+
+/// The extension of the table `extensions.<name>`. `by` is the option or the key that selected it.
+priv fn configured(options: Generate, settings: morphir_config.Settings, name: str, by: str, mut warnings: Vec<Diagnostic>) -> morphir_extension_host.ExtensionFile needs { ModelInput } fails { morphir_config.ConfigurationError, Stopped } {
+    let table = morphir_config.dotted(["extensions", name.clone()])
+    let .Some(whole) = settings.find(["extensions", name.clone()]) else { fail not_run(.File(""), "there is no table $table") }
+    // A table with only `command` has the form of a secret reference.
+    if whole.value is .Secret { fail not_run(whole.origin, "$table $NO_PATH") }
+    let _ = settings.table(["extensions", name.clone()])?
+    if settings.boolean(["extensions", name.clone(), "enabled"])? is .Some(enabled) && !enabled.value {
+        fail not_run(enabled.origin, "$table.enabled is false, but $by selects this extension")
+    }
+    if settings.text(["extensions", name.clone(), "abi"])? is .Some(abi) && abi.value != ABI {
+        fail not_run(abi.origin, "$table.abi is `${abi.value}`, and this program runs only `$ABI`")
+    }
+    let .Some(path) = settings.text(["extensions", name.clone(), "path"])? else { fail not_run(whole.origin, "$table $NO_PATH") }
+    if path.value.is_empty() { fail morphir_config.ConfigurationError { origin: path.origin.clone(), key: "$table.path", problem: "must be the name of a file" } }
+    let digest = settings.text(["extensions", name.clone(), "sha256"])?
+    if digest is .Some(d) && !is_digest(d.value) {
+        fail morphir_config.ConfigurationError { origin: d.origin.clone(), key: "$table.sha256", problem: "must have 64 hexadecimal digits" }
+    }
+    if settings.find(["extensions", name.clone(), "config"]) is .Some(m) {
+        warnings.push(not_used(m.origin, "$table.config", "the program cannot send it to an extension; options go in [${morphir_config.dotted(["codegen", options.target.clone()])}]"))
+    }
+    let file = beside(path.origin, path.value)
+    let module = module_of(file, "; $table.path in ${path.origin.name()} selects this file")?
+    if digest is .Some(d) {
+        let real = std.enc.hex_32(std.crypto.sha256(module))
+        if std.text.ascii_lower_str(d.value) != real {
+            fail not_run(d.origin, "the file $file does not have the configured SHA-256, so it did not run. $table.sha256 is ${d.value}, and the file has $real")
+        }
+    }
+    morphir_extension_host.ExtensionFile { path: file, module }
+}
+
+priv const NO_PATH: str = "has no `path`, and this program runs only an Extism module from a file"
+
+priv fn is_digest(text: str) -> bool {
+    if text.len() != 64 { return false }
+    for i in 0..text.len() { if !std.text.is_ascii_hexdigit(text.byte(i)) { return false } }
+    true
+}
+
+/// A path from the directory of the file that has it. For a variable, this is the current directory.
+priv fn beside(origin: morphir_config.Origin, path: str) -> str {
+    let .File(file) = origin else { return path.clone() }
+    let .Some(dir) = std.path.parent_view_in(std.path.host_flavor(), file) else { return path.clone() }
+    if dir.is_empty() || dir == "." { path.clone() } else { std.path.join_in(std.path.host_flavor(), "$dir", path) }
+}
+
+/// `why` comes after the problem, because the user did not give the path in the command line.
+priv fn module_of(path: str, why: str) -> Vec<u8> needs { ModelInput } fails { Stopped } {
+    ModelInput.load_extension(path) catch { e => {
+        let problems = e.problems.map { p => Diagnostic { message: "${p.message}$why", ..p.clone() } }
+        fail Stopped { report: LoadError { error: e.error, problems }.report("generate") }
+    } }
+}
+
+/// The keys of `codegen.<target>`, and then the options of the command line.
+priv fn extension_settings(options: Generate, settings: morphir_config.Settings, has_extension: bool, mut warnings: Vec<Diagnostic>) -> Vec<morphir_extension_host.Setting> fails { morphir_config.ConfigurationError } {
+    let all: Vec<morphir_extension_host.Setting> = []
+    let path: Vec<str> = ["codegen", options.target.clone()]
+    if settings.table(path)? is .Some(table) {
+        for m in table.value {
+            if m.name == "extension" { continue }
+            let key = path.clone()
+            key.push(m.name.clone())
+            if !has_extension {
+                warnings.push(not_used(m.origin, morphir_config.dotted(key), "only an extension has options, and the generator of this program makes the code"))
+                continue
+            }
+            // The command line replaces the complete value, so a wrong value does not count then.
+            if options.sets(m.name) { continue }
+            all.push(morphir_extension_host.Setting { name: m.name.clone(), value: json_of(m, key)? })
+        }
+    }
+    for text in options.settings { if setting(text) is .Some(s) { all.push(s.clone()) } }
+    all
+}
+
+priv fn json_of(m: morphir_config.Member, key: [str]) -> str fails { morphir_config.ConfigurationError } {
+    let w = std.json.Writer.new()
+    write_value(mut w, m.value, m.origin, key)?
+    w.finish()
+}
+
+priv fn write_value(mut w: std.json.Writer, v: morphir_config.Value, origin: morphir_config.Origin, key: [str]) fails { morphir_config.ConfigurationError } {
+    match v {
+        .Text(text) => { w.str(text) }
+        .Boolean(b) => { w.bool(b) }
+        .Integer(n) => { w.i64(n) }
+        .Float(n) => { w.f64(n) }
+        .List(items) => {
+            w.begin_array()
+            for item in items { write_value(mut w, item, origin, key)? }
+            w.end_array()
+        }
+        .Table(members) => {
+            w.begin_object()
+            for m in members {
+                let inner = key.to_vec()
+                inner.push(m.name.clone())
+                w.key(m.name)
+                write_value(mut w, m.value, m.origin, inner)?
+            }
+            w.end_object()
+        }
+        .Date(_) => { fail no_option(origin, key, "is a date, and a date has no JSON form; write it as a text") }
+        .Secret => { fail no_option(origin, key, "is a secret reference, and an extension could write the secret into the code") }
+    }
+}
+
+priv fn no_option(origin: morphir_config.Origin, key: [str], problem: str) -> morphir_config.ConfigurationError {
+    morphir_config.ConfigurationError { origin: origin.clone(), key: morphir_config.dotted(key), problem: problem.clone() }
+}
+
+/// The report of a run that does not start.
+priv fn failed_early(error: ErrorCode, message: str, diagnostics: Vec<Diagnostic>) -> Report {
+    Report { command: "generate", end: .Failed { error, message: message.clone() }, diagnostics: diagnostics.clone() }
+}
+
+/// The program does not run this extension, and the setting says why.
+priv fn not_run(origin: morphir_config.Origin, message: str) -> Stopped {
+    let d = Diagnostic { severity: .Error, code: ErrorCode.ExtensionFailed.text(), message: message.clone(), file: origin.name(), path: "" }
+    Stopped { report: failed_early(.ExtensionFailed, "${d.file}: ${d.message}", [d.clone()]) }
+}
+
+priv fn invalid(e: morphir_config.ConfigurationError) -> Report {
+    let position: Option<std.json.Location> = if e.position is .Some(p) { .Some(std.json.Location { offset: 0, line: p.line, column: p.column }) } else { .None }
+    let message: str = if e.key.is_empty() { e.problem.clone() } else { "${e.key} ${e.problem}" }
+    let d = Diagnostic { severity: .Error, code: ErrorCode.ConfigurationInvalid.text(), message, file: e.origin.name(), path: "", position }
+    failed_early(.ConfigurationInvalid, "error: the configuration is not correct; no code was generated", [d])
+}
+
+priv fn not_used(origin: morphir_config.Origin, key: str, reason: str) -> Diagnostic {
+    let message: str = if key.is_empty() { reason.clone() } else { "$key has no effect: $reason" }
+    Diagnostic { severity: .Warning, code: "configuration_not_used", message, file: origin.name(), path: "" }
+}
