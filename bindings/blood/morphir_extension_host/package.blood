@@ -11,8 +11,8 @@ Package {
     test_caps: [.Clock]
     deps: [
         Dep { name: "morphir_ir" }
-        // v0.7.0. Always a full commit, never a tag or a branch.
-        Dep { name: "extism", source: .Git { url: "https://github.com/Eleven19/extism-blood-sdk.git", rev: "3d211236c73b9eb453b004ec425120e981a1aa42", path: "core" }, caps: [.Fs], allow_ffi: true }
+        // v0.13.0. Always a full commit, never a tag or a branch.
+        Dep { name: "extism", source: .Git { url: "https://github.com/Eleven19/extism-blood-sdk.git", rev: "fca8639eb65957cfaee426c435e991dc479e7586", path: "core" }, caps: [.Fs], allow_ffi: true }
     ]
     test_deps: [ Dep { name: "morphir_blood_gen" } ]
 }
