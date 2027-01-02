@@ -1,0 +1,95 @@
+namespace morphir_config
+
+priv fn toml_settings(name: str, text: str) -> Settings fails { ConfigurationError } { read(name, text)? }
+
+/// The merge of TOML texts, the lowest source first.
+priv fn together(texts: [str]) -> str fails { ConfigurationError } {
+    let all: Vec<Settings> = []
+    for i in 0..texts.len() { all.push(toml_settings("$i.toml", texts[i])?) }
+    shown(.Table(merge(all).members))
+}
+
+test "the rules of the merge" {
+    let cases = [
+        ("a later source wins", "a = 1", "a = 2", "{a: 2}"),
+        ("tables merge", "[a]\nb = 1\nc = 1", "[a]\nc = 2\nd = 2", "{a: {b: 1, c: 2, d: 2}}"),
+        ("deep tables merge", "[a.b]\nc = 1", "[a.b]\nd = 2", "{a: {b: {c: 1, d: 2}}}"),
+        ("a list replaces", "a = [1, 2, 3]", "a = [4]", "{a: [4]}"),
+        ("an empty list replaces", "a = [1]", "a = []", "{a: []}"),
+        ("a list of tables replaces", "[[a]]\nb = 1", "[[a]]\nc = 2", "{a: [{c: 2}]}"),
+        ("a text replaces a table", "[a]\nb = 1", "a = \"x\"", "{a: \"x\"}"),
+        ("a table replaces a text", "a = \"x\"", "[a]\nb = 1", "{a: {b: 1}}"),
+        ("an empty table changes nothing", "[a]\nb = 1", "[a]", "{a: {b: 1}}"),
+        ("the type can change", "a = 1", "a = \"1\"", "{a: \"1\"}"),
+        ("a secret replaces a table", "[a]\nb = 1", "a = { env = \"T\" }", "{a: secret}"),
+        ("a table replaces a secret", "a = { env = \"T\" }", "[a]\nb = 1", "{a: {b: 1}}"),
+        ("two secrets do not merge", "a = { env = \"T\" }", "a = { file = \"t\" }", "{a: secret}"),
+        ("a text replaces a secret", "a = { env = \"T\" }", "a = \"x\"", "{a: \"x\"}"),
+    ]
+    for (rule, low, high, want) in cases { std.r#test.assert_eq(rule, together([low.clone(), high.clone()])?, want) }
+    assert together([])? == "{}"
+    assert together(["a = 1\nb = 1\nc = 1", "b = 2\nc = 2", "c = 3"])? == "{a: 1, b: 2, c: 3}"
+}
+
+test "a merge does not change its sources" {
+    let low = toml_settings("low.toml", "[a]\nb = 1")?
+    let high = toml_settings("high.toml", "[a]\nb = 2")?
+    let _ = merge([low.clone(), high.clone()])
+    assert low == toml_settings("low.toml", "[a]\nb = 1")?
+    assert high == toml_settings("high.toml", "[a]\nb = 2")?
+}
+
+priv fn origin_of(s: Settings, path: [str]) -> str { if s.find(path) is .Some(m) { m.origin.name() } else { "none" } }
+
+test "each value keeps its file" {
+    let all = merge([toml_settings("/home/a/morphir.toml", "[extensions.avro]\npath = \"avro.wasm\"\n[codegen.avro]\nscale = 1")?
+        toml_settings("morphir.yaml", "codegen: { avro: { scale: 2 } }")?
+        variables([("MORPHIR_CODEGEN__AVRO__NAME", "x")])])
+    assert origin_of(all, ["extensions", "avro", "path"]) == "/home/a/morphir.toml"
+    assert origin_of(all, ["codegen", "avro", "scale"]) == "morphir.yaml"
+    assert origin_of(all, ["codegen", "avro", "name"]) == "MORPHIR_CODEGEN__AVRO__NAME"
+    assert origin_of(all, ["codegen", "go"]) == "none"
+    assert origin_of(all, ["codegen", "avro", "scale", "x"]) == "none"
+    assert origin_of(all, []) == "none"
+}
+
+test "the forms of a secret reference" {
+    let cases = [
+        ("{ env = \"TOKEN\" }", true), ("{ file = \"~/t\" }", true), ("{ command = [\"gh\", \"auth\"] }", true)
+        ("{ keyring = { service = \"s\", account = \"a\" } }", true)
+        ("{ env = \"\" }", false), ("{ env = 1 }", false), ("{ env = \"A\", file = \"b\" }", false), ("{ env = \"A\", x = 1 }", false)
+        ("{ command = [] }", false), ("{ command = [\"\"] }", false), ("{ command = [\"gh\", 1] }", false), ("{ command = \"gh\" }", false)
+        ("{ keyring = { service = \"s\" } }", false), ("{ keyring = { service = \"s\", account = \"\" } }", false)
+        ("{ keyring = { service = \"s\", account = \"a\", x = 1 } }", false), ("{ token = \"x\" }", false), ("{}", false)
+    ]
+    for (form, want) in cases {
+        let all = toml_settings("a.toml", "a = $form\nlist = [$form]\n[b.c]\nd = $form")?
+        for path in [["a"].to_vec(), ["b", "c", "d"].to_vec()] {
+            let .Some(m) = all.find(path) else { std.r#test.assert_eq(form, "missing", "found"); return }
+            std.r#test.assert_eq(form, m.value is .Secret, want)
+        }
+        let .Some(list) = all.find(["list"]) else { std.r#test.assert_eq(form, "missing", "found"); return }
+        std.r#test.assert_eq(form, list.value == Value.List([.Secret]), want)
+    }
+}
+
+priv fn text_problem(s: Settings, path: [str]) -> str { try { let _ = s.text(path)?; "" } catch { e => shown_error(e) } }
+
+test "a setting with a known type" {
+    let all = toml_settings("m.toml", "text = \"x\"\nflag = true\ntexts = [\"a\", \"b\"]\nmixed = [\"a\", 1]\nsecret = { env = \"T\" }\n[table]\n\"a b\" = 1")?
+    assert all.text(["text"])? == .Some(Setting { value: "x", origin: .File("m.toml") })
+    assert all.boolean(["flag"])? == .Some(Setting { value: true, origin: .File("m.toml") })
+    assert all.texts(["texts"])? == .Some(Setting { value: ["a", "b"], origin: .File("m.toml") })
+    assert all.text(["none"])? is .None
+    assert all.boolean(["table", "none"])? is .None
+    assert all.texts(["text", "none"])? is .None
+    assert text_problem(all, ["flag"]) == "m.toml: flag: must be a text, not true or false"
+    assert text_problem(all, ["secret"]) == "m.toml: secret: must be a text, not a secret reference"
+    assert text_problem(all, ["table", "a b"]) == "m.toml: table.\"a b\": must be a text, not a number"
+    let flag: str = try { let _ = all.boolean(["table"])?; "" } catch { e => shown_error(e) }
+    assert flag == "m.toml: table: must be true or false, not a table"
+    let texts: str = try { let _ = all.texts(["mixed"])?; "" } catch { e => shown_error(e) }
+    assert texts == "m.toml: mixed: must be a list of texts, but it has a number"
+    let one: str = try { let _ = all.texts(["text"])?; "" } catch { e => shown_error(e) }
+    assert one == "m.toml: text: must be a list of texts, not a text"
+}

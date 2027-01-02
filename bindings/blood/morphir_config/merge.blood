@@ -1,0 +1,74 @@
+namespace morphir_config
+
+/// Merges the sources. A later source wins. Tables merge key by key. Each other value, also a list or a secret
+/// reference, replaces the earlier value completely.
+pub fn merge(sources: [Settings]) -> Settings {
+    let all: Vec<Member> = []
+    for s in sources { overlay(mut all, s.members) }
+    Settings { members: all }
+}
+
+priv fn overlay(mut base: Vec<Member>, over: [Member]) {
+    for m in over {
+        let found: Option<u64> = .None
+        for i in 0..base.len() { if base[i].name == m.name { found = .Some(i) } }
+        let .Some(at) = found else {
+            base.push(m.clone())
+            continue
+        }
+        let value = merged(base[at].value, m.value)
+        base[at] = Member { name: m.name.clone(), value, origin: m.origin.clone() }
+    }
+}
+
+priv fn merged(base: Value, over: Value) -> Value {
+    if base is .Table(old) && over is .Table(new) {
+        let all = old.clone()
+        overlay(mut all, new)
+        return .Table(all)
+    }
+    over.clone()
+}
+
+/// Replaces each table with the form of a secret reference by `Secret`. A reader does this before a merge, because
+/// the merge of two references would be a wrong table.
+priv fn hide_secrets(members: [Member]) -> Vec<Member> {
+    members.map { m => Member { name: m.name.clone(), value: hide_secret(m.value), origin: m.origin.clone() } }
+}
+
+priv fn hide_secret(v: Value) -> Value {
+    if is_secret(v) { return .Secret }
+    match v {
+        .Table(members) => .Table(hide_secrets(members)),
+        .List(items) => .List(items.map { item => hide_secret(item) }),
+        _ => v.clone(),
+    }
+}
+
+/// The four forms of the specification. A table with one more key is a usual table.
+priv fn is_secret(v: Value) -> bool {
+    let .Table(members) = v else { return false }
+    if members.len() != 1 { return false }
+    let only = members[0]
+    match only.name {
+        "env" | "file" => is_filled(only.value),
+        "command" => is_command(only.value),
+        "keyring" => is_keyring(only.value),
+        _ => false,
+    }
+}
+
+priv fn is_filled(v: Value) -> bool { v is .Text(text) && !text.is_empty() }
+
+priv fn is_command(v: Value) -> bool {
+    let .List(words) = v else { return false }
+    for w in words { if w is .Text(_) { continue }; return false }
+    !words.is_empty() && is_filled(words[0])
+}
+
+priv fn is_keyring(v: Value) -> bool {
+    let .Table(members) = v else { return false }
+    let known: u64 = 0
+    for m in members { if (m.name == "service" || m.name == "account") && is_filled(m.value) { known += 1 } }
+    known == 2 && members.len() == 2
+}

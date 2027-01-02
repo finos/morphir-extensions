@@ -4,12 +4,12 @@ Bead `morphir-xrxu` (label `repo:morphir-extensions`). The four groups can be on
 
 ## 1. Read and merge
 
-- [ ] 1.1 Add the package `morphir_config` with the value type and the two readers (CFG-1); verify each scenario of "Two formats have one meaning", with one table of texts that has each
+- [x] 1.1 Add the package `morphir_config` with the value type and the two readers (CFG-1); verify each scenario of "Two formats have one meaning", with one table of texts that has each
   example in TOML and in YAML.
-- [ ] 1.2 Merge sources, with the variables as one source (CFG-2); verify each rule of the merge rules in finos/morphir, the scenarios of `configuration.feature` in `moon-lander-suite` that apply to these rules, each scenario of "Sources have a fixed order" and "Secrets stay in the configuration", and
+- [x] 1.2 Merge sources, with the variables as one source (CFG-2); verify each rule of the merge rules in finos/morphir, the scenarios of `configuration.feature` in `moon-lander-suite` that apply to these rules, each scenario of "Sources have a fixed order" and "Secrets stay in the configuration", and
   that each value keeps its file and key.
-- [ ] 1.3 Select members with `members`, `exclude` and `default_member` (CFG-4); verify the patterns `*`, `?` and `**`, and entries that leave the workspace.
-- [ ] 1.4 Write the README of the package; verify that it has the table of sources and the differences from the specification.
+- [x] 1.3 Select members with `members`, `exclude` and `default_member` (CFG-4); verify the patterns `*`, `?` and `**`, and entries that leave the workspace.
+- [x] 1.4 Write the README of the package; verify that it has the table of sources and the differences from the specification.
 
 ## 2. Find the files
 

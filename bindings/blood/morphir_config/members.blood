@@ -1,0 +1,121 @@
+namespace morphir_config
+
+/// The members of a workspace, from the table `workspace`.
+@derive(Eq, Show)
+pub struct Workspace {
+    /// Paths and patterns from the directory of the workspace. `*` is any text in one name, `?` is one character, and `**` is any
+    /// number of directories.
+    pub members: Vec<str> = []
+    /// Patterns of directories that are not members.
+    pub exclude: Vec<str> = []
+    pub default_member: Option<str> = .None
+}
+
+pub fn Settings.workspace(s: Settings) -> Workspace fails { ConfigurationError } {
+    let members = s.texts(["workspace", "members"])?
+    let exclude = s.texts(["workspace", "exclude"])?
+    let default_member = s.text(["workspace", "default_member"])?
+    Workspace {
+        members: if members is .Some(m) { m.value.clone() } else { [] }
+        exclude: if exclude is .Some(e) { e.value.clone() } else { [] }
+        default_member: if default_member is .Some(d) { .Some(d.value.clone()) } else { .None }
+    }
+}
+
+/// Is a directory a member? `path` is its path from the workspace, with `/` between the names. This reads no directory. The
+/// workspace is not a member of itself.
+pub fn Workspace.has(w: Workspace, path: str) -> bool {
+    let names = names_of(path)
+    if names.is_empty() { return false }
+    for entry in w.members { if !leaves(entry) && matches(names_of(entry), names) { return !w.excludes(names) } }
+    false
+}
+
+/// The member for a command in the directory of the workspace.
+pub fn Workspace.selected(w: Workspace) -> Option<str> {
+    let .Some(entry) = w.default_member else { return .None }
+    let names = names_of(entry)
+    if leaves(entry) || names.is_empty() || w.excludes(names) { return .None }
+    .Some(std.text.join(names, "/"))
+}
+
+/// The entries that `has` and `selected` ignore, because they can select a directory outside of the workspace.
+pub fn Workspace.outside(w: Workspace) -> Vec<str> {
+    let all: Vec<str> = []
+    for entry in w.members { if leaves(entry) { all.push(entry.clone()) } }
+    if w.default_member is .Some(entry) && leaves(entry) { all.push(entry.clone()) }
+    all
+}
+
+priv fn Workspace.excludes(w: Workspace, names: [str]) -> bool {
+    for entry in w.exclude { if matches(names_of(entry), names) { return true } }
+    false
+}
+
+/// An absolute path, a path of Windows, or a path with `..`.
+priv fn leaves(entry: str) -> bool {
+    let drive = entry.len() > 1 && entry.byte(1) == ':' && std.text.is_ascii_alpha(entry.byte(0))
+    entry.starts_with("/") || entry.contains("\\") || drive || names_of(entry).contains("..")
+}
+
+/// `./packages//orders/` and `packages/orders` are one path.
+priv fn names_of(path: str) -> Vec<str> {
+    let names: Vec<str> = []
+    for name in path.split("/") { if !name.is_empty() && name != "." { names.push(name.clone()) } }
+    names
+}
+
+/// Compares the names from the left. After a mismatch, the last `**` takes one more name, so the time is not more than the
+/// product of both lengths.
+priv fn matches(pattern: [str], names: [str]) -> bool {
+    let p: u64 = 0
+    let n: u64 = 0
+    let star: Option<(u64, u64)> = .None
+    while n < names.len() {
+        if p < pattern.len() && pattern[p] == "**" {
+            star = .Some((p, n))
+            p += 1
+        } else if p < pattern.len() && name_matches(pattern[p], names[n]) {
+            p += 1
+            n += 1
+        } else {
+            let .Some((at, from)) = star else { return false }
+            star = .Some((at, from + 1))
+            p = at + 1
+            n = from + 1
+        }
+    }
+    while p < pattern.len() && pattern[p] == "**" { p += 1 }
+    p == pattern.len()
+}
+
+/// The same for the characters of one name and `*`.
+priv fn name_matches(pattern_text: str, name_text: str) -> bool {
+    let pattern = characters(pattern_text)
+    let name = characters(name_text)
+    let p: u64 = 0
+    let n: u64 = 0
+    let star: Option<(u64, u64)> = .None
+    while n < name.len() {
+        if p < pattern.len() && pattern[p] == '*' {
+            star = .Some((p, n))
+            p += 1
+        } else if p < pattern.len() && (pattern[p] == '?' || pattern[p] == name[n]) {
+            p += 1
+            n += 1
+        } else {
+            let .Some((at, from)) = star else { return false }
+            star = .Some((at, from + 1))
+            p = at + 1
+            n = from + 1
+        }
+    }
+    while p < pattern.len() && pattern[p] == '*' { p += 1 }
+    p == pattern.len()
+}
+
+priv fn characters(text: str) -> Vec<std.text.Char> {
+    let all: Vec<std.text.Char> = []
+    for c in text.chars() { all.push(c) }
+    all
+}

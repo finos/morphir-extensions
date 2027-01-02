@@ -1,0 +1,65 @@
+namespace morphir_config
+
+priv fn has(members: [str], exclude: [str], path: str) -> bool { Workspace { members: members.to_vec(), exclude: exclude.to_vec() }.has(path) }
+
+test "patterns" {
+    let cases = [
+        ("packages/orders", "packages/orders", true), ("packages/orders", "packages/prices", false), ("packages/orders", "packages", false)
+        ("packages/orders", "packages/orders/x", false)
+        ("packages/*", "packages/orders", true), ("packages/*", "packages", false), ("packages/*", "packages/a/b", false), ("*", "orders", true)
+        ("packages/ord*", "packages/orders", true), ("packages/*-api", "packages/orders-api", true), ("packages/a*c*e", "packages/abcde", true)
+        ("packages/a*c*e", "packages/abcd", false), ("packages/*", "packages/.hidden", true)
+        ("packages/v?", "packages/v1", true), ("packages/v?", "packages/v", false), ("packages/v?", "packages/v10", false), ("packages/?", "packages/é", true)
+        ("**", "a/b/c", true), ("packages/**", "packages/a/b", true), ("packages/**", "packages", true), ("packages/**/orders", "packages/orders", true)
+        ("packages/**/orders", "packages/a/b/orders", true), ("packages/**/orders", "packages/a/b", false), ("**/a/**/b", "a/x/a/y/b", true)
+        ("packages/a**", "packages/abc", true), ("packages/a**", "packages/abc/d", false)
+        ("./packages//orders/", "packages/orders", true), ("Packages/*", "packages/orders", false), ("[a]", "a", false)
+        // The workspace itself.
+        (".", "", false), ("**", "", false), ("**", ".", false)
+        // Entries that leave the workspace.
+        ("../other", "other", false), ("packages/../../other", "other", false), ("/packages/*", "packages/orders", false), ("C:/x", "x", false), ("packages\\*", "packages/orders", false)
+    ]
+    for (pattern, path, want) in cases { std.r#test.assert_eq("$pattern $path", has([pattern.clone()], [], path), want) }
+}
+
+test "excluded directories" {
+    assert !has(["packages/*"], ["packages/old-*"], "packages/old-orders")
+    assert has(["packages/*"], ["packages/old-*"], "packages/orders")
+    assert !has(["a", "packages/*"], ["b", "**/orders"], "packages/orders")
+    assert !has([], [], "packages/orders")
+}
+
+test "a pattern with many wildcards is fast" {
+    let pattern = "${std.text.repeat("**/a/", 200)}b"
+    assert !has([pattern], [], "${std.text.repeat("a/", 400)}c")
+    let name = "${std.text.repeat("*a", 200)}b"
+    assert !has([name], [], "${std.text.repeat("a", 400)}c")
+}
+
+priv fn selected(default_member: str, exclude: [str] = []) -> Option<str> {
+    Workspace { members: ["packages/*"], exclude: exclude.to_vec(), default_member: .Some(default_member.clone()) }.selected()
+}
+
+test "the default member" {
+    assert selected("packages/orders") == .Some("packages/orders")
+    assert selected("./packages/orders/") == .Some("packages/orders")
+    // It does not have to be in `members`, as in morphir-rust.
+    assert selected("tools/demo") == .Some("tools/demo")
+    assert selected("packages/orders", ["packages/o*"]) is .None
+    for entry in [".", "", "../other", "/packages/orders"] { assert selected(entry) is .None }
+    assert Workspace {}.selected() is .None
+}
+
+test "entries that leave the workspace" {
+    let w = Workspace { members: ["packages/*", "../other", "/abs"], exclude: ["../x"], default_member: .Some("../other") }
+    assert w.outside() == ["../other", "/abs", "../other"]
+    assert Workspace { members: ["packages/*"] }.outside().is_empty()
+}
+
+test "the table of the workspace" {
+    let all = read("morphir.toml", "[workspace]\nmembers = [\"packages/*\"]\nexclude = [\"packages/old\"]\ndefault_member = \"packages/orders\"")?
+    assert all.workspace()? == Workspace { members: ["packages/*"], exclude: ["packages/old"], default_member: .Some("packages/orders") }
+    assert read("morphir.toml", "[project]\nname = \"x\"")?.workspace()? == Workspace {}
+    let problem: str = try { let _ = read("morphir.toml", "[workspace]\nmembers = \"packages/*\"")?.workspace()?; "" } catch { e => shown_error(e) }
+    assert problem == "morphir.toml: workspace.members: must be a list of texts, not a text"
+}

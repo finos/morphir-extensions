@@ -1,0 +1,107 @@
+namespace morphir_config
+
+/// A YAML file while it is read.
+priv struct Page {
+    priv bytes: [u8]
+    priv doc: yaml.Doc
+    priv origin: Origin
+}
+
+priv fn yaml_members(bytes: [u8], origin: Origin) -> Vec<Member> fails { ConfigurationError } {
+    let doc = yaml.Doc.parse(bytes, yaml_options()) catch { e => {
+        fail ConfigurationError { origin: origin.clone(), position: .Some(Position { line: e.line, column: e.col }), problem: e.msg.clone() }
+    } }
+    let .Some(root) = doc.root_id() else {
+        fail ConfigurationError { origin: origin.clone(), problem: "the file has no content; write {} for a configuration without settings" }
+    }
+    let page = Page { bytes, doc, origin: origin.clone() }
+    let .Table(members) = page.value(root, root, [])? else { fail page.problem(root, [], "the file must have keys at its top level") }
+    members.clone()
+}
+
+priv fn yaml_options() -> yaml.Options { yaml.Options { allow_duplicate_keys: false, validate_aliases: true } }
+
+/// `place` is the node for the position in a message: for the value of a key, this is the key.
+priv fn Page.value(p: Page, id: yaml.NodeId, place: yaml.NodeId, path: [str]) -> Value fails { ConfigurationError } {
+    if p.doc.anchor(id) is .Some(name) { fail p.problem(place, path, "the anchor &${std.text.from_utf8_lossy(name)} is not permitted in a configuration") }
+    if p.doc.alias_name(id) is .Some(name) { fail p.problem(place, path, "the alias *${std.text.from_utf8_lossy(name)} is not permitted in a configuration") }
+    if p.doc.tag(id) is .Some(_) { fail p.problem(place, path, "a tag is not permitted in a configuration") }
+    match p.doc.kind(id) {
+        .Map => .Table(p.members(id, path)?),
+        .Seq => {
+            let all: Vec<Value> = []
+            let next = p.doc.first_child(id)
+            while next is .Some(child) {
+                all.push(p.value(child, child, path)?)
+                next = p.doc.next_child(id, child)
+            }
+            .List(all)
+        }
+        .Scalar => p.scalar(id, place, path)?,
+        .Doc | .Alias => fail p.problem(place, path, "this YAML is not permitted in a configuration"),
+    }
+}
+
+/// The children of a mapping are a key, its value, the next key, and so on.
+priv fn Page.members(p: Page, id: yaml.NodeId, path: [str]) -> Vec<Member> fails { ConfigurationError } {
+    let all: Vec<Member> = []
+    let next = p.doc.first_child(id)
+    while next is .Some(key) {
+        let name = p.key(key, path)?
+        let .Some(child) = p.doc.next_child(id, key) else { break }
+        let value = p.value(child, key, below(path, name))?
+        all.push(Member { name, value, origin: p.origin.clone() })
+        next = p.doc.next_child(id, child)
+    }
+    all
+}
+
+priv fn Page.key(p: Page, id: yaml.NodeId, path: [str]) -> str fails { ConfigurationError } {
+    let plain = p.doc.scalar_style(id) == yaml.ScalarStyle.Plain
+    if p.doc.kind(id) == yaml.NodeKind.Scalar {
+        if p.doc.is_null(id) { fail p.problem(id, path, "null cannot be a key; put a text in quotes") }
+        if p.value(id, id, path)? is .Text(name) {
+            if plain && name == "<<" { fail p.problem(id, path, "the merge key << is not permitted in a configuration") }
+            return name.clone()
+        }
+        fail p.problem(id, path, "a key must be a text; put it in quotes")
+    }
+    // An anchor or an alias has its own message.
+    let _ = p.value(id, id, path)?
+    fail p.problem(id, path, "a key must be a text, not a list or a table")
+}
+
+/// The types of the YAML 1.2 core schema. So `yes` is a text.
+priv fn Page.scalar(p: Page, id: yaml.NodeId, place: yaml.NodeId, path: [str]) -> Value fails { ConfigurationError } {
+    if p.doc.is_null(id) { fail p.problem(place, path, "null is not permitted in a configuration; remove the key") }
+    if p.doc.as_bool(id) is .Some(b) { return .Boolean(b) }
+    if p.doc.as_i64(id) is .Some(n) { return .Integer(n) }
+    if p.doc.as_f64(id) is .Some(n) {
+        if !n.is_finite() { fail p.problem(place, path, INFINITE) }
+        return .Float(n)
+    }
+    let text = p.doc.as_str(id) ?? ""
+    if p.doc.scalar_style(id) == yaml.ScalarStyle.Plain && is_whole(text) { fail p.problem(place, path, "the number does not fit in 64 bits; put a text in quotes") }
+    .Text(text)
+}
+
+/// A whole number of any size in the core schema.
+priv fn is_whole(text: str) -> bool {
+    if text.starts_with("0x") { return text.len() > 2 && text.skip_bytes(2) { b => std.enc.hex_nibble(b) is .Some(_) } == text.len() }
+    if text.starts_with("0o") { return text.len() > 2 && text.skip_bytes(2) { b => b >= '0' && b <= '7' } == text.len() }
+    let from: u64 = if text.starts_with("-") || text.starts_with("+") { 1 } else { 0 }
+    text.len() > from && text.skip_bytes(from) { b => std.text.is_ascii_digit(b) } == text.len()
+}
+
+priv fn Page.problem(p: Page, id: yaml.NodeId, path: [str], problem: str) -> ConfigurationError {
+    ConfigurationError { origin: p.origin.clone(), position: p.position(id), key: dotted(path), problem: problem.clone() }
+}
+
+/// The parser does not keep positions, but it reports one when a file has too many nodes. So the limit `n` gives the position
+/// of node `n`.
+priv fn Page.position(p: Page, id: yaml.NodeId) -> Option<Position> {
+    try {
+        let _ = yaml.Doc.parse(p.bytes, yaml.Options { max_nodes: id.idx.to_u64(), ..yaml_options() })?
+        .None
+    } catch { e => .Some(Position { line: e.line, column: e.col }) }
+}

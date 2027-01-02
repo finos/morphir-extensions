@@ -1,0 +1,29 @@
+namespace morphir_config
+
+/// The example of the README.
+priv fn representation(project: [u8], vars: [(str, str)]) -> str fails { morphir_config.ConfigurationError } {
+    let settings = morphir_config.merge([morphir_config.read("morphir.toml", project)?, morphir_config.variables(vars)])
+    let found = settings.text(["codegen", "avro", "representation"])?
+    if found is .Some(setting) { setting.value.clone() } else { "schema" }
+}
+
+test "the example" {
+    assert representation("", [])? == "schema"
+    assert representation("[codegen.avro]\nrepresentation = \"idl\"", [])? == "idl"
+    assert representation("[codegen.avro]\nrepresentation = \"idl\"", [("MORPHIR_CODEGEN__AVRO__REPRESENTATION", "schema")])? == "schema"
+}
+
+test "the variables of the README" {
+    let all = variables([("MORPHIR_CODEGEN__AVRO__DECIMAL_SCALE", "4"), ("MORPHIR_CODEGEN__AVRO__NAME", "1.5"), ("MORPHIR_CODEGEN__TARGETS", "[\"avro\"]")
+        ("MORPHIR_CODEGEN", "{\"avro\": {\"scale\": 4}}"), ("MORPHIR_CODEGEN__AVRO__SCALE", "5")])
+    assert shown(.Table(all.members)) == "{codegen: {avro: {decimal_scale: 4, name: \"1.5\", scale: 4}, targets: [\"avro\"]}}"
+}
+
+test "the known limit of secret references" {
+    let project = read("morphir.toml", "[logging]\nfile = \"logs/morphir.log\"")?
+    let user = read("morphir.user.toml", "[logging]\nlevel = \"debug\"")?
+    assert shown(.Table(merge([project.clone(), user.clone()]).members)) == "{logging: {level: \"debug\"}}"
+    assert project.find(["logging", "file"]) is .None
+    let longer = read("morphir.toml", "[logging]\nfile = \"logs/morphir.log\"\nformat = \"text\"")?
+    assert shown(.Table(merge([longer, user]).members)) == "{logging: {file: \"logs/morphir.log\", format: \"text\", level: \"debug\"}}"
+}

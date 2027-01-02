@@ -1,0 +1,8 @@
+/// `morphir_config`: reads and merges the Morphir configuration, `morphir.toml` or `morphir.yaml`. The
+/// caller gives the texts and the variables.
+Package {
+    name: "morphir_config"
+    src: "."
+    caps: []
+    deps: [ Dep { name: "toml", source: .Blood }, Dep { name: "yaml", source: .Blood } ]
+}

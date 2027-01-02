@@ -1,0 +1,63 @@
+namespace morphir_config
+
+/// Reads one file. The end of `path` selects TOML 1.0 (`.toml`) or YAML 1.2 (`.yaml`, `.yml`).
+///
+/// It refuses what the configuration cannot have, also when nobody uses it: an infinite number, and in YAML also null, an
+/// anchor, an alias, a tag, `<<`, and a key that is not a text.
+pub fn read(path: str, bytes: [u8]) -> Settings fails { ConfigurationError } {
+    let origin = Origin.File(path.clone())
+    let name = std.text.ascii_lower_str(path)
+    let members: Vec<Member> = if name.ends_with(".toml") {
+        toml_members(bytes, origin)?
+    } else if name.ends_with(".yaml") || name.ends_with(".yml") {
+        yaml_members(bytes, origin)?
+    } else {
+        fail ConfigurationError { origin, problem: "the name of a configuration file must end with .toml or .yaml" }
+    }
+    Settings { members: hide_secrets(members) }
+}
+
+priv fn toml_members(bytes: [u8], origin: Origin) -> Vec<Member> fails { ConfigurationError } {
+    // Some editors on Windows write a byte order mark.
+    let marked = bytes.len() >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf
+    let root = toml.parse_bytes_with(if marked { bytes[3..] } else { bytes }, .V1_0) catch { toml.Error { line, col, msg, .. } => {
+        fail ConfigurationError { origin: origin.clone(), position: .Some(Position { line, column: col }), problem: msg }
+    } }
+    if root is .Table { entries } { from_entries(entries, [], origin)? } else { [] }
+}
+
+priv fn from_entries(entries: [toml.Entry], path: [str], origin: Origin) -> Vec<Member> fails { ConfigurationError } {
+    let all: Vec<Member> = []
+    for e in entries {
+        all.push(Member { name: e.key.clone(), value: from_toml(e.value, below(path, e.key), origin)?, origin: origin.clone() })
+    }
+    all
+}
+
+priv fn from_toml(v: toml.Value, path: [str], origin: Origin) -> Value fails { ConfigurationError } {
+    match v {
+        .Str { v: text } => .Text(text.clone()),
+        .Int { v: n } => .Integer(n),
+        .Bool { v: b } => .Boolean(b),
+        .DateTime { raw, .. } => .Date(raw.clone()),
+        .Float { v: n } => {
+            if !n.is_finite() { fail ConfigurationError { origin: origin.clone(), key: dotted(path), problem: INFINITE } }
+            .Float(n)
+        }
+        .Array { items } => {
+            let all: Vec<Value> = []
+            for item in items { all.push(from_toml(item, path, origin)?) }
+            .List(all)
+        }
+        .Table { entries } => .Table(from_entries(entries, path, origin)?),
+    }
+}
+
+/// The path of a key in the table at `path`.
+priv fn below(path: [str], key: str) -> Vec<str> {
+    let all = path.to_vec()
+    all.push(key.clone())
+    all
+}
+
+priv const INFINITE: str = "the number is not finite, or too large"

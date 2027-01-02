@@ -1,0 +1,143 @@
+/// The Morphir configuration: reads `morphir.toml` and `morphir.yaml`, and merges all sources with the
+/// rules of finos/morphir.
+///
+/// ```
+/// let project = morphir_config.read("morphir.toml", bytes)?
+/// let settings = morphir_config.merge([project, morphir_config.variables(vars)])
+/// let extension = settings.text(["codegen", "avro", "extension"])?
+/// ```
+///
+/// This package reads no file and no variable itself.
+namespace morphir_config
+
+/// A value of the configuration. TOML and YAML with the same content give the same value.
+@derive(Eq, Show)
+pub enum Value {
+    Text(str),
+    Boolean(bool),
+    Integer(i64),
+    /// Always finite.
+    Float(f64),
+    /// A date or a time of TOML, as it is in the file. YAML has no dates.
+    Date(str),
+    List(Vec<Value>),
+    Table(Vec<Member>),
+    /// A reference to a secret, such as `{ env = "TOKEN" }`. This package does not keep what it refers to, so
+    /// nobody can give it to an extension.
+    Secret,
+}
+
+/// One key of a table.
+@derive(Eq, Show)
+pub struct Member {
+    pub name: str
+    pub value: Value
+    /// Where the value comes from. For a table, this is the last source that has the table, and each
+    /// member has its own origin.
+    pub origin: Origin
+}
+
+@derive(Eq, Show)
+pub enum Origin {
+    /// The path of a file, as the caller gave it.
+    File(str),
+    /// The name of an environment variable.
+    Variable(str),
+}
+
+/// The name for messages.
+pub fn Origin.name(o: Origin) -> str {
+    match o { .File(path) => path.clone(), .Variable(name) => name.clone() }
+}
+
+/// One source, or the result of a merge.
+@derive(Eq, Show)
+pub struct Settings { pub members: Vec<Member> = [] }
+
+/// A setting with a known type.
+@derive(Eq, Show)
+pub struct Setting<T> {
+    pub value: T
+    pub origin: Origin
+}
+
+/// A problem in one source. No message has a value from the configuration, because it could be a secret.
+@derive(Eq, Show)
+pub struct ConfigurationError {
+    pub origin: Origin
+    pub position: Option<Position> = .None
+    /// The key as TOML writes it, such as `extensions.avro.path`. It is empty when only the position is known.
+    pub key: str = ""
+    pub problem: str
+}
+
+/// Both numbers start at 1.
+@derive(Copy, Eq, Show)
+pub struct Position {
+    pub line: u64
+    pub column: u64
+}
+
+/// Finds a key, for example `["codegen", "avro"]`.
+pub fn Settings.find(s: Settings, path: [str]) -> Option<view Member> from { s } { lookup(s.members, path) }
+
+priv fn lookup(members: [Member], path: [str]) -> Option<view Member> from { members } {
+    if path.is_empty() { return .None }
+    for m in members {
+        if m.name != path[0] { continue }
+        if path.len() == 1 { return .Some(m) }
+        return if m.value is .Table(inner) { lookup(inner, path[1..]) } else { .None }
+    }
+    .None
+}
+
+/// Nothing when no source has the key. A value of another type is an error.
+pub fn Settings.text(s: Settings, path: [str]) -> Option<Setting<str>> fails { ConfigurationError } {
+    let .Some(m) = s.find(path) else { return .None }
+    let .Text(value) = m.value else { fail wrong_type(m, path, "a text") }
+    .Some(Setting { value: value.clone(), origin: m.origin.clone() })
+}
+
+/// As `text`, for `true` and `false`.
+pub fn Settings.boolean(s: Settings, path: [str]) -> Option<Setting<bool>> fails { ConfigurationError } {
+    let .Some(m) = s.find(path) else { return .None }
+    let .Boolean(value) = m.value else { fail wrong_type(m, path, "true or false") }
+    .Some(Setting { value, origin: m.origin.clone() })
+}
+
+/// As `text`, for a list of texts.
+pub fn Settings.texts(s: Settings, path: [str]) -> Option<Setting<Vec<str>>> fails { ConfigurationError } {
+    let .Some(m) = s.find(path) else { return .None }
+    let .List(items) = m.value else { fail wrong_type(m, path, "a list of texts") }
+    let all: Vec<str> = []
+    for item in items {
+        let .Text(text) = item else {
+            fail ConfigurationError { origin: m.origin.clone(), key: dotted(path), problem: "must be a list of texts, but it has ${item.kind()}" }
+        }
+        all.push(text.clone())
+    }
+    .Some(Setting { value: all, origin: m.origin.clone() })
+}
+
+priv fn wrong_type(m: Member, path: [str], want: str) -> ConfigurationError {
+    ConfigurationError { origin: m.origin.clone(), key: dotted(path), problem: "must be $want, not ${m.value.kind()}" }
+}
+
+/// The type of the value, for messages.
+pub fn Value.kind(v: Value) -> str {
+    match v {
+        .Text(_) => "a text",
+        .Boolean(_) => "true or false",
+        .Integer(_) | .Float(_) => "a number",
+        .Date(_) => "a date",
+        .List(_) => "a list",
+        .Table(_) => "a table",
+        .Secret => "a secret reference",
+    }
+}
+
+/// A key as TOML writes it, for example `codegen."acme.sql".dialect`.
+pub fn dotted(path: [str]) -> str {
+    let names = path.map { name => if toml.is_valid_bare_key(name) { name.clone() } else { toml.format_toml_string(name) } }
+    std.text.join(names, ".")
+}

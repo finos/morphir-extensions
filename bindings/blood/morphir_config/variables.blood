@@ -1,0 +1,99 @@
+namespace morphir_config
+
+/// Variables of Morphir programs that are not settings. The names that start with `MORPHIR_LOG_` are also not settings.
+priv fn is_reserved(name: str) -> bool {
+    match name {
+        "MORPHIR_HOME" | "MORPHIR_OUT_DIR" | "MORPHIR_CONFIG" | "MORPHIR_CONFIG_FILE" | "MORPHIR_PROFILES" | "MORPHIR_PROJECT"
+        | "MORPHIR_WORKSPACE" | "MORPHIR_ISOLATED" | "MORPHIR_DISCOVERY_BOUNDARY" => true,
+        _ => name.starts_with("MORPHIR_LOG_"),
+    }
+}
+
+priv struct Variable {
+    name: str
+    path: Vec<str>
+    value: Value
+}
+
+/// The variables `MORPHIR_…` as one source. `__` goes one level down: `MORPHIR_CODEGEN__AVRO__DECIMAL_SCALE=4` is
+/// `codegen.avro.decimal_scale`. When one variable has a value for the key of another, as `MORPHIR_IR=x` with
+/// `MORPHIR_IR__MODE=y`, the shorter name wins.
+pub fn variables(vars: [(str, str)]) -> Settings {
+    let found: Vec<Variable> = []
+    for (name, text) in vars {
+        let path = key_of(name)
+        if !path.is_empty() { found.push(Variable { name: name.clone(), path, value: typed(name, text) }) }
+    }
+    // The last one wins. The name decides between two names for one key, such as `MORPHIR_A` and `MORPHIR__A`.
+    found.sort_by { a, b =>
+        if a.path.len() != b.path.len() { return if a.path.len() > b.path.len() { .Less } else { .Greater } }
+        std.text.cmp(a.name, b.name)
+    }
+    let all: Vec<Member> = []
+    for v in found { overlay(mut all, [nested(v, 0)]) }
+    Settings { members: hide_secrets(all) }
+}
+
+/// The key for a variable. It is empty when the variable is not a setting.
+priv fn key_of(name: str) -> Vec<str> {
+    // Windows ignores the case of a name.
+    let upper = std.text.ascii_upper_str(name)
+    if !upper.starts_with("MORPHIR_") || is_reserved(upper) { return [] }
+    let path: Vec<str> = []
+    let from = upper.skip_bytes("MORPHIR".len()) { b => b == '_' }
+    let lower = std.text.ascii_lower_str(upper)
+    let key: str = lower[from..].clone()
+    for part in key.split("__") { if !part.is_empty() { path.push(part.clone()) } }
+    path
+}
+
+priv fn nested(v: Variable, level: u64) -> Member {
+    let value = if level + 1 == v.path.len() { v.value.clone() } else { Value.Table([nested(v, level + 1)]) }
+    Member { name: v.path[level].clone(), value, origin: .Variable(v.name.clone()) }
+}
+
+/// `true`, `false` and whole numbers have their own type, and also JSON that starts with `[` or `{`. Everything else is a
+/// text, for example `1.5` or ` []`.
+priv fn typed(name: str, text: str) -> Value {
+    if std.text.eq_ignore_ascii_case(text, "true") { return .Boolean(true) }
+    if std.text.eq_ignore_ascii_case(text, "false") { return .Boolean(false) }
+    let number: Option<i64> = try { .Some(std.num.parse_i64(text)?) } catch { std.Malformed { .. } => .None, std.Overflow { .. } => .None }
+    if number is .Some(n) { return .Integer(n) }
+    if text.starts_with("[") || text.starts_with("{") {
+        let json: Option<Value> = try { from_json(std.json.Value.parse(text)?, .Variable(name.clone())) } catch { std.json.Bad { .. } => .None }
+        if json is .Some(value) { return value.clone() }
+    }
+    .Text(text.clone())
+}
+
+/// Nothing when the configuration has no such value: a null in a list, or a number that is too large. A key with null does
+/// not change an earlier value, so it is left out.
+priv fn from_json(v: std.json.Value, origin: Origin) -> Option<Value> {
+    match v {
+        .Null => .None,
+        .Bool { value } => .Some(.Boolean(value)),
+        .Str { value } => .Some(.Text(value.clone())),
+        .Number { value } => {
+            if v.as_i64() is .Some(n) { return .Some(.Integer(n)) }
+            let whole = !value.text.contains(".") && !value.text.contains("e") && !value.text.contains("E")
+            let n = v.as_f64() ?? std.f64.NAN
+            if whole || !n.is_finite() { .None } else { .Some(.Float(n)) }
+        }
+        .List { items } => {
+            let all: Vec<Value> = []
+            for i in 0..items.len() { all.push(from_json(items[i], origin) ?? { return .None }) }
+            .Some(.List(all))
+        }
+        .Object { keys, values } => {
+            let all: Vec<Member> = []
+            for i in 0..keys.len() {
+                if values[i] is .Null { continue }
+                let value = from_json(values[i], origin) ?? { return .None }
+                // JSON permits a key two times. The last one is valid.
+                all.retain { m => m.name != keys[i] }
+                all.push(Member { name: keys[i].clone(), value, origin: origin.clone() })
+            }
+            .Some(.Table(all))
+        }
+    }
+}
