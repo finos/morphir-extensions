@@ -85,7 +85,7 @@ test "an extension generates the files of its target" {
         assert read_record(text, "generate/avro", "").get()?.value == ["pricing/quotes/Quote.avsc", "pricing/quotes/Status.avsc"]
         std.r#test.assert_eq("log", std.sys.Fs.read_text(AVRO_LOG)?, "1970-01-01T00:00:00Z morphir-blood $VERSION generate m.json\nextension morphir-avro 0.4.0 x.wasm sha256 $GOOD\n$MADE")
         let json = with("good", " --json")?
-        std.r#test.assert_eq("json", json, Outcome { code: 0, err: "", out: "$HEAD\"generate\",\"state\":\"succeeded\",\"exitCode\":0,\"result\":{\"input\":\"m.json\",\"inputLayout\":\"single-file\",\"inputVersion\":\"4.0.0\",\"target\":\"avro\",\"extension\":{\"id\":\"morphir-avro\",\"version\":\"0.4.0\",\"path\":\"x.wasm\",\"sha256\":\"$GOOD\"},\"output\":\"$AVRO_DEST\",\"paths\":[\"pricing/quotes/Quote.avsc\",\"pricing/quotes/Status.avsc\"]},\"diagnostics\":[]}\n" })
+        std.r#test.assert_eq("json", json, Outcome { code: 0, err: "", out: "$HEAD\"generate\",\"state\":\"succeeded\",\"exitCode\":0,\"result\":{\"input\":\"m.json\",\"inputLayout\":\"single-file\",\"inputFormat\":\"json\",\"inputVersion\":\"4.0.0\",\"target\":\"avro\",\"extension\":{\"id\":\"morphir-avro\",\"version\":\"0.4.0\",\"path\":\"x.wasm\",\"sha256\":\"$GOOD\"},\"output\":\"$AVRO_DEST\",\"paths\":[\"pricing/quotes/Quote.avsc\",\"pricing/quotes/Status.avsc\"]},\"diagnostics\":[]}\n" })
     }
 }
 

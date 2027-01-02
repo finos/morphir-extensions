@@ -7,6 +7,8 @@ namespace morphir_ir
 @derive(Copy, Eq, Show)
 pub enum Code {
     InvalidJson
+    InvalidYaml
+    UnsupportedYamlFeature
     NestingTooDeep
     DuplicateMember
     DuplicateName
@@ -46,6 +48,8 @@ pub enum Code {
 pub fn Code.text(c: Code) -> str {
     match c {
         .InvalidJson => "invalid_json",
+        .InvalidYaml => "invalid_yaml",
+        .UnsupportedYamlFeature => "unsupported_yaml_feature",
         .NestingTooDeep => "nesting_too_deep",
         .DuplicateMember => "duplicate_member",
         .DuplicateName => "duplicate_name",
@@ -87,8 +91,8 @@ pub fn Code.text(c: Code) -> str {
 /// `path` is an RFC 6901 JSON Pointer to the value with the problem; the empty text is the whole
 /// document. In a document tree, the logical path of the file and `#` come first, for example
 /// `pkg/acme/orders/domain/order.type#/def`; for a file that is not there, `path` is only the
-/// logical path. `position` is present only when the text is not acceptable JSON, because then there
-/// is no value to point to.
+/// logical path. `position` is present when the text is not acceptable JSON, or when the YAML profile does
+/// not permit it. In the second case, `path` also has the location of the value.
 @derive(Eq, Show)
 pub struct Refusal {
     pub code: Code

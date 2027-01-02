@@ -1,0 +1,294 @@
+/// The YAML profile of the IR specification. YAML text becomes JSON text, so that the readers of the
+/// IR have one input. The package `yaml` reads all of YAML 1.2; this code accepts only the profile.
+namespace morphir_ir.codec
+
+/// The largest number of values, and of bytes, in one YAML text.
+const MAX_YAML_NODES: u64 = 20_000_000
+const MAX_YAML_BYTES: u64 = 268_435_456
+
+/// A YAML text while it is read.
+priv struct YamlText {
+    bytes: [u8]
+    doc: yaml.Doc
+    options: yaml.Options
+}
+
+/// Gives the JSON text with the same content as `text`. Members keep their order and numbers keep their
+/// digits. Fails with `invalid_yaml`, `unsupported_yaml_feature`, `duplicate_member`, `invalid_type`,
+/// `invalid_literal` or `nesting_too_deep`; the refusal has the line and the column.
+pub fn yaml_to_json(text: [u8], max_depth: u64) -> str fails { morphir_ir.Refusal } {
+    if directive(text) is .Some(position) {
+        fail morphir_ir.Refusal { code: .UnsupportedYamlFeature, path: "", message: "directives are not part of the profile", position: .Some(position) }
+    }
+    let options = yaml.Options {
+        // The parser also counts the document.
+        max_depth: max_depth.saturating_add(1)
+        max_nodes: MAX_YAML_NODES
+        max_input_bytes: MAX_YAML_BYTES
+        max_decoded_bytes: MAX_YAML_BYTES
+        // The code below refuses aliases and repeated keys, because it knows the JSON Pointer.
+        validate_aliases: false
+        allow_duplicate_keys: true
+    }
+    let doc = yaml.Doc.parse(text, options) catch { e => { fail syntax_refusal(e) } }
+    if doc.doc_count() == 0 {
+        fail morphir_ir.Refusal { code: .InvalidYaml, path: "", message: ONE_DOCUMENT, position: .Some(std.json.Location { offset: 0, line: 1, column: 1 }) }
+    }
+    let o = Out.new()
+    match doc.root_id() {
+        .Some(root) => {
+            let page = YamlText { bytes: text, doc, options }
+            let r = Reader.new()
+            page.value(root, mut r, mut o)?
+        }
+        // A document marker without content is one empty value.
+        .None => o.null(),
+    }
+    o.finish()
+}
+
+const ONE_DOCUMENT: str = "expected exactly one document"
+
+priv fn syntax_refusal(e: yaml.Error) -> morphir_ir.Refusal {
+    let message: str = match e.kind {
+        .MultipleDocuments => ONE_DOCUMENT,
+        .NodeLimit => "the text has more than ${MAX_YAML_NODES} values",
+        .InputTooLarge | .DecodedLimit => "the text has more than ${MAX_YAML_BYTES} bytes",
+        _ => e.msg.clone(),
+    }
+    let code: morphir_ir.Code = if e.kind is .DepthLimit { .NestingTooDeep } else { .InvalidYaml }
+    morphir_ir.Refusal { code, path: "", message, position: .Some(location_of(e)) }
+}
+
+priv fn location_of(e: yaml.Error) -> std.json.Location { std.json.Location { offset: e.offset, line: e.line, column: e.col } }
+
+/// The place of a directive. Only empty lines and comments can be before it.
+priv fn directive(text: [u8]) -> Option<std.json.Location> {
+    let at: u64 = if text.len() >= 3 && text[0] == 0xef && text[1] == 0xbb && text[2] == 0xbf { 3 } else { 0 }
+    let line: u64 = 1
+    while at < text.len() {
+        if text[at] == '%' { return .Some(std.json.Location { offset: at, line, column: 1 }) }
+        let first = at
+        while first < text.len() && (text[first] == ' ' || text[first] == '\t' || text[first] == '\r') { first += 1 }
+        if first < text.len() && text[first] != '\n' && text[first] != '#' { return .None }
+        while first < text.len() && text[first] != '\n' { first += 1 }
+        at = first + 1
+        line += 1
+    }
+    .None
+}
+
+/// Writes the value of a node as JSON.
+priv fn YamlText.value(p: YamlText, id: yaml.NodeId, mut r: Reader, mut o: Out) fails { morphir_ir.Refusal } {
+    p.check_properties(id, r)?
+    match p.doc.kind(id) {
+        .Map => {
+            o.open_object()
+            let seen: Set<str> = Set.new()
+            let next = p.doc.first_child(id)
+            while next is .Some(key) {
+                let name = p.key(key, mut r)?
+                let .Some(value) = p.doc.next_child(id, key) else { break }
+                let mark = r.enter(name)
+                if !seen.insert(name.clone()) { fail p.refuse(key, r, .DuplicateMember, "the key is in the mapping two times") }
+                o.key(name)
+                p.value(value, mut r, mut o)?
+                r.leave(mark)
+                next = p.doc.next_child(id, value)
+            }
+            o.close_object()
+        }
+        .Seq => {
+            o.open_array()
+            let index: u64 = 0
+            let next = p.doc.first_child(id)
+            while next is .Some(item) {
+                let mark = r.enter_item(index)
+                p.value(item, mut r, mut o)?
+                r.leave(mark)
+                index += 1
+                next = p.doc.next_child(id, item)
+            }
+            o.close_array()
+        }
+        .Scalar => {
+            let text = p.scalar_text(id, r)?
+            if p.doc.scalar_style(id) != yaml.ScalarStyle.Plain {
+                o.str(text)
+                return
+            }
+            match resolve(text) {
+                .Text => o.str(text),
+                .Json(json) => o.raw(json),
+                .Wrong(problem) => fail p.refuse(id, r, .InvalidLiteral, problem),
+            }
+        }
+        .Doc | .Alias => fail p.refuse(id, r, .InvalidYaml, "expected a value"),
+    }
+}
+
+/// A key is text. The location of a problem is the mapping, because such a key has no JSON Pointer.
+priv fn YamlText.key(p: YamlText, id: yaml.NodeId, mut r: Reader) -> str fails { morphir_ir.Refusal } {
+    p.check_properties(id, r)?
+    if p.doc.kind(id) != yaml.NodeKind.Scalar { fail p.refuse(id, r, .InvalidType, "mapping keys must be strings") }
+    let text = p.scalar_text(id, r)?
+    if p.doc.scalar_style(id) == yaml.ScalarStyle.Plain {
+        if !(resolve(text) is .Text) { fail p.refuse(id, r, .InvalidType, "mapping keys must be strings") }
+        if text == "<<" {
+            let mark = r.enter(text)
+            let refusal = p.refuse(id, r, .UnsupportedYamlFeature, "merge keys are not part of the profile")
+            r.leave(mark)
+            fail refusal
+        }
+    }
+    text
+}
+
+priv fn YamlText.check_properties(p: YamlText, id: yaml.NodeId, r: Reader) fails { morphir_ir.Refusal } {
+    if p.doc.kind(id) == yaml.NodeKind.Alias { fail p.refuse(id, r, .UnsupportedYamlFeature, NO_ANCHORS) }
+    if p.doc.anchor(id) is .Some(_) {
+        fail morphir_ir.Refusal { position: p.property_position(id, '&'), ..r.refuse(.UnsupportedYamlFeature, NO_ANCHORS) }
+    }
+    if p.doc.tag(id) is .Some(_) {
+        fail morphir_ir.Refusal { position: p.property_position(id, '!'), ..r.refuse(.UnsupportedYamlFeature, "tags are not part of the profile") }
+    }
+}
+
+const NO_ANCHORS: str = "anchors and aliases are not part of the profile"
+
+/// The position of the anchor or the tag of a node. It is before the node, and `mark` is a character of
+/// it: the parser gives the position of the node, and the text before it has the property.
+priv fn YamlText.property_position(p: YamlText, id: yaml.NodeId, mark: u8) -> Option<std.json.Location> {
+    let node = p.position(id)?
+    let at = node.offset
+    while at > 0 && p.bytes[at - 1] != mark { at -= 1 }
+    if at == 0 { return .Some(node) }
+    at -= 1
+    while at > 0 && !ends_before_property(p.bytes[at - 1]) { at -= 1 }
+    let line: u64 = 1
+    let column: u64 = 1
+    for b in p.bytes[..at] {
+        column += 1
+        if b == '\n' {
+            line += 1
+            column = 1
+        }
+    }
+    .Some(std.json.Location { offset: at, line, column })
+}
+
+priv fn ends_before_property(b: u8) -> bool {
+    match b {
+        ' ' | '\t' | '\n' | '\r' | '[' | '{' | ',' | ':' => true,
+        _ => false,
+    }
+}
+
+priv fn YamlText.scalar_text(p: YamlText, id: yaml.NodeId, r: Reader) -> str fails { morphir_ir.Refusal } {
+    match p.doc.as_str(id) {
+        .Some(text) => text,
+        .None => fail p.refuse(id, r, .InvalidYaml, "the text is not UTF-8"),
+    }
+}
+
+/// A refusal at the current location, with the line and the column of the node.
+priv fn YamlText.refuse(p: YamlText, id: yaml.NodeId, r: Reader, code: morphir_ir.Code, message: str) -> morphir_ir.Refusal {
+    morphir_ir.Refusal { position: p.position(id), ..r.refuse(code, message) }
+}
+
+/// The parser does not keep positions, but it reports one when a text has too many nodes. So the limit
+/// `n` gives the position of node `n`. This second read occurs only for a refusal.
+priv fn YamlText.position(p: YamlText, id: yaml.NodeId) -> Option<std.json.Location> {
+    try {
+        let _ = yaml.Doc.parse(p.bytes, yaml.Options { max_nodes: id.idx.to_u64(), ..p.options })?
+        .None
+    } catch { e => .Some(location_of(e)) }
+}
+
+/// What a plain scalar means.
+priv enum Plain {
+    Text
+    /// A number, `true`, `false` or `null`, as JSON.
+    Json(str)
+    /// A number that JSON cannot have.
+    Wrong(str)
+}
+
+/// The section "Scalar resolution" of the profile.
+priv fn resolve(text: str) -> Plain {
+    match text {
+        "true" | "True" | "TRUE" => return .Json("true"),
+        "false" | "False" | "FALSE" => return .Json("false"),
+        "" | "~" | "null" | "Null" | "NULL" => return .Json("null"),
+        _ => {}
+    }
+    if is_not_finite(text) { return .Wrong("non-finite numbers are not part of the profile") }
+    if is_based(text) { return .Wrong("write decimal") }
+    let .Some(number) = Decimal.split(text) else { return .Text }
+    if number.whole.len() > 1 && number.whole.starts_with("0") { return .Wrong("leading zeros are not part of the profile") }
+    .Json(number.json())
+}
+
+/// The spellings `.inf` and `.nan`, with an optional sign before `.inf`.
+priv fn is_not_finite(text: str) -> bool {
+    if text.len() > 5 { return false }
+    match std.text.ascii_lower_str(text) {
+        ".inf" | "+.inf" | "-.inf" | ".nan" => true,
+        _ => false,
+    }
+}
+
+/// An octal or hexadecimal whole number.
+priv fn is_based(text: str) -> bool {
+    let bytes: [u8] = text
+    let from: u64 = if text.starts_with("-") || text.starts_with("+") { 1 } else { 0 }
+    if bytes.len() < from + 3 || bytes[from] != '0' { return false }
+    let digits = from + 2
+    let end = match bytes[from + 1] {
+        'x' | 'X' => text.skip_bytes(digits) { b => std.enc.hex_nibble(b) is .Some(_) },
+        'o' | 'O' => text.skip_bytes(digits) { b => b >= '0' && b <= '7' },
+        _ => return false,
+    }
+    end == bytes.len()
+}
+
+/// The parts of a decimal number in YAML. `fraction` has the point.
+priv struct Decimal {
+    negative: bool
+    whole: str
+    fraction: str
+    exponent: str
+}
+
+/// The parts of a text with the form `[-+]?(\.[0-9]+|[0-9]+(\.[0-9]*)?)([eE][-+]?[0-9]+)?`.
+priv fn Decimal.split(text: str) -> Option<Decimal> {
+    let bytes: [u8] = text
+    let start: u64 = if text.starts_with("-") || text.starts_with("+") { 1 } else { 0 }
+    let point = digits_end(text, start)
+    let at = point
+    if at < bytes.len() && bytes[at] == '.' {
+        at = digits_end(text, point + 1)
+        if point == start && at == point + 1 { return .None }
+    } else if point == start {
+        return .None
+    }
+    let power = at
+    if at < bytes.len() && (bytes[at] == 'e' || bytes[at] == 'E') {
+        let first = at + 1
+        if first < bytes.len() && (bytes[first] == '-' || bytes[first] == '+') { first += 1 }
+        at = digits_end(text, first)
+        if at == first { return .None }
+    }
+    if at != bytes.len() { return .None }
+    .Some(Decimal { negative: text.starts_with("-"), whole: text[start..point].clone(), fraction: text[point..power].clone(), exponent: text[power..].clone() })
+}
+
+priv fn digits_end(text: str, from: u64) -> u64 { text.skip_bytes(from) { b => std.text.is_ascii_digit(b) } }
+
+/// The same digits as a JSON number.
+priv fn Decimal.json(d: Decimal) -> str {
+    let sign: str = if d.negative { "-" } else { "" }
+    let whole: str = if d.whole.is_empty() { "0" } else { d.whole.clone() }
+    let fraction: str = if d.fraction == "." { ".0" } else { d.fraction.clone() }
+    "${sign}${whole}${fraction}${d.exponent}"
+}

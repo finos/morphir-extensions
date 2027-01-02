@@ -1,0 +1,262 @@
+namespace morphir_ir.codec
+
+/// The JSON text, or the code, the location, the position and the message of the refusal.
+priv fn json_of(yaml_text: [u8]) -> str { json_within(yaml_text, 1000) }
+
+priv fn json_within(yaml_text: [u8], max_depth: u64) -> str {
+    yaml_to_json(yaml_text, max_depth) catch { r => {
+        let place: str = match r.position {
+            .Some(p) => "${p.line}:${p.column}",
+            .None => "no position",
+        }
+        "${r.code.text()} at \"${r.path}\" ${place}: ${r.message}"
+    } }
+}
+
+test "YAML becomes JSON with the same order and the same digits" {
+    assert json_of("b: 1.50\na:\n  - x\n  - [1, 2]\n  - {}\n  - c: 'd'\n") == "{\"b\":1.50,\"a\":[\"x\",[1,2],{},{\"c\":\"d\"}]}"
+    assert json_of("--- # note\n{\"a\": [true, null, \"\\u00e9\"]}\n...\n") == "{\"a\":[true,null,\"é\"]}"
+    assert json_of("7\n") == "7"
+    assert json_of("---\n") == "null"
+    assert json_of("a:\nb: \"\"\n") == "{\"a\":null,\"b\":\"\"}"
+    assert json_of("a: |\n  one\n  2\nb: >-\n  3\n  4\n") == "{\"a\":\"one\\n2\\n\",\"b\":\"3 4\"}"
+    assert json_of("a: 1\r\nb: 2\r\n") == "{\"a\":1,\"b\":2}"
+    assert json_of("a: \"\\ud83d\\ude00\"\n") == "{\"a\":\"😀\"}"
+    let marked: Vec<u8> = [0xef, 0xbb, 0xbf, 'a', ':', ' ', '1']
+    assert json_of(marked) == "{\"a\":1}"
+}
+
+test "a repeated key, with or without quotes" {
+    assert json_of("a: 1\n'a': 2\n") == "duplicate_member at \"/a\" 2:1: the key is in the mapping two times"
+    assert json_of("b:\n  - {a/b: 1, c: 2, \"a/b\": 3}\n") == "duplicate_member at \"/b/0/a~1b\" 2:20: the key is in the mapping two times"
+    assert json_of("a: {b: 1}\nc: {b: 1}\n") == "{\"a\":{\"b\":1},\"c\":{\"b\":1}}"
+}
+
+test "the meaning of a plain scalar" {
+    let same = ["true", "false", "null", "0", "-0", "42", "-7", "1.0", "0.5", "1.5E3", "1e3", "1e-3", "0e0", "123456789012345678901234567890"]
+    for text in same { assert json_of(text) == text }
+    for (text, json) in [
+        ("True", "true"), ("TRUE", "true"), ("False", "false"), ("FALSE", "false"), ("Null", "null"), ("NULL", "null"), ("~", "null")
+        ("+1", "1"), ("+0", "0"), (".5", "0.5"), ("5.", "5.0"), ("+1.5", "1.5"), ("+.5e3", "0.5e3"), ("-.5", "-0.5"), ("-5.", "-5.0"), ("5.e2", "5.0e2")
+    ] {
+        assert "${text} ${json_of(text)}" == "${text} ${json}"
+    }
+    for text in [
+        "yes", "no", "on", "off", "y", "tRUE", "nULL", "2026-01-15", "2001-12-14t21:59:43.10-05:00", "3.1.0", "1.2.3", "1_000", "1:30", "12e", "1e+", "+", "."
+        ".e1", "e1", "1.5.", "--1", "0x", "0xG", "0o8", "0b1", "inf", ".infinity", "+.nan", "-.nan", "a b", "morphir/SDK:basics#int", "$$meta", "a<<"
+    ] {
+        assert json_of("k: ${text}") == "{\"k\":\"${text}\"}"
+    }
+}
+
+test "a quoted scalar and a block scalar are texts" {
+    for text in ["1", "true", "null", "~", "", ".inf", "0x1F", "007", "<<"] {
+        assert json_of("'${text}'") == "\"${text}\""
+        assert json_of("\"${text}\"") == "\"${text}\""
+    }
+    assert json_of("|-\n  12\n") == "\"12\""
+    assert json_of(">-\n  true\n") == "\"true\""
+    assert json_of("'1': a\n'<<': b\n\"true\": c\n") == "{\"1\":\"a\",\"<<\":\"b\",\"true\":\"c\"}"
+}
+
+test "numbers that JSON cannot have" {
+    for text in ["0x1F", "0xff", "0o17", "-0x1F", "0X1f", "0O17"] {
+        assert json_of("a:\n  - 1\n  - ${text}\n") == "invalid_literal at \"/a/1\" 3:5: write decimal"
+    }
+    for text in ["007", "01", "-007", "+01", "00", "01.5", "00.5", "01e2"] {
+        assert json_of("a: ${text}\n") == "invalid_literal at \"/a\" 1:4: leading zeros are not part of the profile"
+    }
+    for text in [".inf", "+.inf", "-.inf", ".Inf", ".INF", ".nan", ".NaN", ".NAN"] {
+        assert json_of("a: ${text}\n") == "invalid_literal at \"/a\" 1:4: non-finite numbers are not part of the profile"
+    }
+}
+
+test "YAML that the profile does not permit" {
+    for (text, problem) in [
+        ("a: 1\nb: &x [2]\nc: *x\n", "unsupported_yaml_feature at \"/b\" 2:4: anchors and aliases are not part of the profile")
+        ("a: &x 1\n", "unsupported_yaml_feature at \"/a\" 1:4: anchors and aliases are not part of the profile")
+        ("a: &x\n", "unsupported_yaml_feature at \"/a\" 1:4: anchors and aliases are not part of the profile")
+        ("a:\n  - *x\n", "unsupported_yaml_feature at \"/a/0\" 2:5: anchors and aliases are not part of the profile")
+        ("&x a: 1\n", "unsupported_yaml_feature at \"\" 1:1: anchors and aliases are not part of the profile")
+        ("&x a\n", "unsupported_yaml_feature at \"\" 1:1: anchors and aliases are not part of the profile")
+        ("a: !!int 1\n", "unsupported_yaml_feature at \"/a\" 1:4: tags are not part of the profile")
+        ("a: !own {}\n", "unsupported_yaml_feature at \"/a\" 1:4: tags are not part of the profile")
+        ("- [1, &x !!int 2]\n", "unsupported_yaml_feature at \"/0/1\" 1:7: anchors and aliases are not part of the profile")
+        ("a:\n  - !!map\n    b: 1\n", "unsupported_yaml_feature at \"/a/0\" 2:5: tags are not part of the profile")
+        ("a: ! b\n", "unsupported_yaml_feature at \"/a\" 1:4: tags are not part of the profile")
+        ("a: !!null\n", "unsupported_yaml_feature at \"/a\" 1:4: tags are not part of the profile")
+        ("!!str a: 1\n", "unsupported_yaml_feature at \"\" 1:1: tags are not part of the profile")
+        ("a:\n  <<: {}\n", "unsupported_yaml_feature at \"/a/<<\" 2:3: merge keys are not part of the profile")
+        ("%YAML 1.2\n---\na: 1\n", "unsupported_yaml_feature at \"\" 1:1: directives are not part of the profile")
+        ("\n# note\n  # note\n%TAG ! x\n---\na: 1\n", "unsupported_yaml_feature at \"\" 4:1: directives are not part of the profile")
+        ("a:\n  1: b\n", "invalid_type at \"/a\" 2:3: mapping keys must be strings")
+        ("true: b\n", "invalid_type at \"\" 1:1: mapping keys must be strings")
+        ("null: b\n", "invalid_type at \"\" 1:1: mapping keys must be strings")
+        (": b\n", "invalid_type at \"\" 1:1: mapping keys must be strings")
+        ("0x1F: b\n", "invalid_type at \"\" 1:1: mapping keys must be strings")
+        ("[a]: b\n", "invalid_type at \"\" 1:2: mapping keys must be strings")
+        ("? {a: 1}\n: b\n", "invalid_type at \"\" 1:3: mapping keys must be strings")
+        ("", "invalid_yaml at \"\" 1:1: expected exactly one document")
+        ("# only a note\n", "invalid_yaml at \"\" 1:1: expected exactly one document")
+        ("4\n---\n4\n", "invalid_yaml at \"\" 2:1: expected exactly one document")
+        ("4\n...\n4\n", "invalid_yaml at \"\" 3:1: expected exactly one document")
+    ] {
+        assert "${std.text.fmt_quoted(text)} ${json_of(text)}" == "${std.text.fmt_quoted(text)} ${problem}"
+    }
+}
+
+test "a percent sign is a directive only before the document" {
+    assert json_of("a: 5%\nb: |\n  %YAML\n") == "{\"a\":\"5%\",\"b\":\"%YAML\\n\"}"
+    assert json_of("a\n") == "\"a\""
+}
+
+test "YAML with a wrong syntax" {
+    for text in ["a: [1, 2\n", "a: b: c\n", "a: 1\n b: 2\n", "'a\n", "a:\n\t- 1\n", "\"\\ud800\"\n"] {
+        assert json_of(text).starts_with("invalid_yaml at \"\" ")
+    }
+    let bad: Vec<u8> = ['a', ':', ' ', 0xff]
+    assert json_of(bad).starts_with("invalid_yaml at \"\" 1:4: ")
+}
+
+test "the depth limit of YAML is the same as for JSON" {
+    for depth in [1u64, 2, 3, 7, 1000] {
+        let flow = "${"[".repeat(depth)}${"]".repeat(depth)}"
+        assert json_within(flow, depth) == flow
+        assert json_within(flow, depth - 1).starts_with("nesting_too_deep at \"\" 1:")
+        assert (try open(flow, depth)) is .Ok(_)
+        assert (try open(flow, depth - 1)) is .Err(_)
+    }
+    let list = "${"- ".repeat(999)}a\n"
+    assert json_within(list, 999).len() == 999 * 2 + 3
+    assert json_within(list, 998).starts_with("nesting_too_deep")
+}
+
+/// Writes `json` as YAML and reads it again.
+priv fn yaml_of(json: str) -> str fails { morphir_ir.Refusal } {
+    let text = json_to_yaml(json)?
+    assert yaml_to_json(text, 2000)? == json
+    text
+}
+
+test "mappings and lists in canonical YAML" {
+    for (json, text) in [
+        ("42", "42\n"), ("1.50", "1.50\n"), ("true", "true\n"), ("null", "null\n"), ("\"a b\"", "a b\n"), ("{}", "{}\n"), ("[]", "[]\n"), ("[1,[\"a\"]]", "[1, [a]]\n")
+        ("{\"b\":1,\"a\":{}}", "b: 1\na: {}\n")
+        ("{\"a\":{\"b\":{\"c\":[]}}}", "a:\n  b:\n    c: []\n")
+        ("{\"just\":[[\"value\",\"a\"]]}", "just: [[value, a]]\n")
+        ("{\"a\":[1,{\"b\":2,\"c\":{\"d\":3}},[\"x\"],[]]}", "a:\n  - 1\n  - b: 2\n    c:\n      d: 3\n  - [x]\n  - []\n")
+        ("[[[{\"a\":1}],2],{\"b\":[{\"c\":1}]}]", "- - - a: 1\n  - 2\n- b:\n    - c: 1\n")
+        ("{\"a\":[{}]}", "a:\n  - {}\n")
+        ("{\"Reference\":[\"morphir/SDK:list#list\",\"a\"]}", "Reference: [\"morphir/SDK:list#list\", a]\n")
+        ("{\"a\":\"morphir/SDK:basics#int\",\"$$meta\":\"math:abs\"}", "a: morphir/SDK:basics#int\n$$meta: math:abs\n")
+    ] {
+        assert yaml_of(json)? == text
+    }
+}
+
+test "a text has quotes only when it is necessary" {
+    for text in [
+        "a", "a b", "a:b", "a#b", "yes", "2026-01-15", "3.1.0", "5%", "it's", "a\"b", "a\\b", "é", "😀", "a-", "$$a", "(a)", "0x", "0o8", ".infinity", "+.nan", "...a", "a...", "<<a", "a<<", "="
+    ] {
+        assert json_to_yaml(std.json.encode(text))? == "${text}\n"
+    }
+    for text in [
+        "", " ", " a", "a ", "a:", "a: b", "a #b", "true", "True", "TRUE", "false", "False", "FALSE", "null", "Null", "NULL", "~", "42", "-1", "+1", "1e3", "1.", ".5", "007"
+        "0x1F", "0o17", ".inf", ".INF", "+.inf", ".nan", "-a", "?a", ":a", ",a", "[a", "]a", "{a", "}a", "#a", "&a", "*a", "!a", "|a", ">a", "'a", "%a", "@a", "`a", "---", "...", "... a"
+    ] {
+        assert json_to_yaml(std.json.encode(text))? == "\"${text}\"\n"
+        assert yaml_of(std.json.encode(text))? == "\"${text}\"\n"
+    }
+    for text in ["a[b", "a]b", "a{b", "a}b", "a,b", "a:b", "a#b"] {
+        assert yaml_of("[${std.json.encode(text)}]")? == "[\"${text}\"]\n"
+        assert yaml_of("{\"k\":${std.json.encode(text)}}")? == "k: ${text}\n"
+    }
+}
+
+test "characters with an escape" {
+    for (json, text) in [
+        ("\"a\\nb\\tc\\rd\"", "\"a\\nb\\tc\\rd\"\n")
+        ("\"\\b\\f\\u0000\\u001b\\u007f\"", "\"\\b\\f\\u0000\\u001b\\u007f\"\n")
+        ("\"\\u0080\\u0085\\u009f\\u00a0\"", "\"\\u0080\\u0085\\u009f\u{a0}\"\n")
+        ("\"\\ufeffa\\u2028\\u2029\\ufffe\\uffff\\ufffd\"", "\"\\ufeffa\\u2028\\u2029\\ufffe\\uffff\u{fffd}\"\n")
+        ("\"-\\\"\\\\\"", "\"-\\\"\\\\\"\n")
+    ] {
+        let found = json_to_yaml(json)?
+        assert found == text
+        // The JSON writer has other escapes, so this compares the texts and not the JSON.
+        assert open(yaml_to_json(found, 10)?, 10)?.root().as_str() == open(json, 10)?.root().as_str()
+    }
+}
+
+test "a key that is too long for one line, and the key <<" {
+    let fits = "k".repeat(1024)
+    assert yaml_of("{\"${fits}\":1}")? == "${fits}: 1\n"
+    let long = "k".repeat(1025)
+    assert yaml_of("{\"${long}\":1}")? == "? ${long}\n: 1\n"
+    assert yaml_of("{\"a\":[{\"${long}\":{\"b\":1},\"c\":2}]}")? == "a:\n  - ? ${long}\n    :\n      b: 1\n    c: 2\n"
+    let accents = "é".repeat(1024)
+    assert yaml_of("{\"${accents}\":1}")? == "${accents}: 1\n"
+    // The quotes are a part of the limit.
+    let spaces = " ".repeat(1022)
+    assert yaml_of("{\"${spaces}\":1}")? == "\"${spaces}\": 1\n"
+    assert yaml_of("{\"${spaces} \":1}")? == "? \"${spaces} \"\n: 1\n"
+    assert yaml_of("{\"<<\":1}")? == "\"<<\": 1\n"
+}
+
+test "a deep value in canonical YAML" {
+    let lists = "${"[".repeat(1000)}{}${"]".repeat(1000)}"
+    assert yaml_of(lists)?.starts_with("- - - ")
+    let maps = "${"{\"a\":".repeat(1000)}1${"}".repeat(1000)}"
+    assert yaml_of(maps)?.starts_with("a:\n  a:\n    a:\n")
+}
+
+/// A short text from characters that have a meaning in YAML. `state` is the state of the generator.
+priv fn random_text(mut state: u64) -> str {
+    let parts = [
+        "a", "b", "0", "1", "9", " ", " ", ":", "#", "-", "?", ",", "[", "]", "{", "}", "&", "*", "!", "|", ">", "'", "\"", "%", "@", "`", "\\", "/", ".", "~", "<", "=", "+", "_", "e", "x"
+        "\n", "\r", "\t", "\u{0}", "\u{7f}", "\u{85}", "\u{a0}", "\u{2028}", "\u{feff}", "\u{ffff}", "é", "😀", "true", "null", "...", "---", "<<", ": ", " #"
+    ]
+    let out: str = ""
+    for _ in 0..next_random(mut state) % 7 { out.push(parts[next_random(mut state) % parts.len()]) }
+    out
+}
+
+/// xorshift64. The same numbers in each run.
+priv fn next_random(mut state: u64) -> u64 {
+    state = state ^ (state << 13)
+    state = state ^ (state >> 7)
+    state = state ^ (state << 17)
+    state
+}
+
+test "random texts as keys, values and list items come back" {
+    let state: u64 = 20270102
+    for round in 0..300 {
+        let o = Out.new()
+        o.open_object()
+        o.key(random_text(mut state).replace("0", ""))
+        o.null()
+        for i in 0..20 {
+            o.key("${i}${random_text(mut state)}")
+            if i % 3 == 0 {
+                o.str(random_text(mut state))
+            } else {
+                o.open_array()
+                for _ in 0..3 { o.str(random_text(mut state)) }
+                if i % 3 == 2 {
+                    o.open_object()
+                    o.key(random_text(mut state))
+                    o.str(random_text(mut state))
+                    o.close_object()
+                }
+                o.close_array()
+            }
+        }
+        o.close_object()
+        let json = o.finish()
+        let text = json_to_yaml(json)?
+        let back = yaml_to_json(text, 10)?
+        assert "${round} ${back}" == "${round} ${json}"
+        assert json_to_yaml(back)? == text
+    }
+}

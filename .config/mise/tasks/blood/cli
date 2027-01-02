@@ -23,7 +23,8 @@ for model in samples/*/model.json; do
     "$cli" generate "$model" --out-dir "$to/out" --output "$to/code"
     diff -r -x morphir_sdk "$(dirname "$model")/output" "$to/out/generate/blood.dest"
     diff -r "$to/out/generate/blood.dest" "$to/code"
-    installs_nothing "$to/model.morphir-dist" --out-dir "$to/out" --output "$to/code"
+    installs_nothing "$to/yaml.morphir-dist" --out-dir "$to/out" --output "$to/code"
+    same_code "$to" "$to/out/generate/blood.dest"
 done
 # The program runs the extension in Wasmtime. The extension has the same generator as the program.
 "$cli" generate samples/pricing/model.json --extension "$module" --out-dir "$work/extension"

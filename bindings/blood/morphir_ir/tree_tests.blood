@@ -57,7 +57,28 @@ priv fn edited(files: Vec<TreeFile>, path: str, old: str, new: str) -> Vec<TreeF
 /// `ok` with each warning, or the code and the location of each problem.
 priv fn tree_outcome(files: Vec<TreeFile>) -> str { tree_outcome_with(files, ReadOptions {}) }
 
+/// Each scenario must have the same outcome in the other format, so this does both.
 priv fn tree_outcome_with(files: Vec<TreeFile>, options: ReadOptions) -> str {
+    let found = one_tree_outcome(files, options)
+    let other = one_tree_outcome(in_other_format(files), options)
+    // Only the code for a wrong syntax has the name of the format.
+    assert other.replace("invalid_yaml", "invalid_json") == found
+    found
+}
+
+/// The JSON files as YAML files, and the YAML files as JSON files. A text that is not JSON stays.
+priv fn in_other_format(files: Vec<TreeFile>) -> Vec<TreeFile> {
+    files.map { f => match morphir_ir.tree.document(f.path) {
+        .Some(d) => if d.format == morphir_ir.tree.Format.Json {
+            TreeFile { path: "${d.logical}.yaml", text: morphir_ir.codec.json_to_yaml(f.text) ?? f.text }
+        } else {
+            TreeFile { path: "${d.logical}.json", text: f.text.clone() }
+        },
+        .None => f.clone(),
+    } }
+}
+
+priv fn one_tree_outcome(files: Vec<TreeFile>, options: ReadOptions) -> str {
     let result = read_tree_files(files, options) catch {
         TreeRefusal { problems } => {
             let out: Vec<str> = []
@@ -79,6 +100,9 @@ test "the trees of the IR specification are equal to their single files" {
             assert result.file.version().to_json() == declared
             assert result.warnings.len() == 0
             assert result.path_budget == 4000
+            let in_yaml = read_tree_files(in_other_format(tree_fixture("acme-orders/$version/tree")?), ReadOptions {})?
+            assert result.format == morphir_ir.tree.Format.Json && in_yaml.format == morphir_ir.tree.Format.Yaml
+            assert in_yaml.file == result.file && in_yaml.warnings == result.warnings && in_yaml.path_budget == 4000
         }
     }
 }
@@ -193,9 +217,63 @@ test "each file belongs to the tree" {
     assert tree_outcome(with(orders(), "deps/morphir/_sdk/@/package.json", "{")) == "ok; tree_file_ignored at deps/morphir/_sdk/@/package#"
 }
 
-test "a tree with a YAML manifest" {
-    assert tree_outcome(with(orders(), "manifest.yaml", "")) == "invalid_distribution_shape at manifest#"
-    assert tree_outcome(with(without(orders(), "manifest.json"), "manifest.yml", "")) == "invalid_distribution_shape at manifest#"
+/// The YAML tree of [[orders]].
+priv fn yaml_orders() -> Vec<TreeFile> { in_other_format(orders()) }
+
+/// The message of the first problem.
+priv fn first_message(files: Vec<TreeFile>) -> str {
+    read_tree_files(files, ReadOptions {}) catch { TreeRefusal { problems } => { return problems[0].message.clone() } }
+    "ok"
+}
+
+test "a tree has one manifest" {
+    for (first, second) in [("manifest.json", "manifest.yaml"), ("manifest.json", "manifest.yml"), ("manifest.yaml", "manifest.yml")] {
+        let files = with(with(without(orders(), "manifest.json"), first, orders()[0].text), second, orders()[0].text)
+        assert one_tree_outcome(files, ReadOptions {}) == "invalid_distribution_shape at manifest#"
+        assert first_message(files) == "a tree has one manifest, but this tree has $first and $second"
+    }
+    assert first_message(without(orders(), "manifest.json")) == "the tree has no file manifest.json, manifest.yaml or manifest.yml"
+}
+
+test "the extension .yml in a YAML tree" {
+    let files: Vec<TreeFile> = []
+    for f in yaml_orders() { files.push(TreeFile { path: f.path.replace(".yaml", ".yml"), text: f.text.clone() }) }
+    let expected = read_tree_files(yaml_orders(), ReadOptions {})?
+    assert read_tree_files(files, ReadOptions {})? == expected
+    // A tree can have both, but not for one document.
+    let mixed = without(files, "manifest.yml")
+    mixed.push(yaml_orders()[0].clone())
+    assert read_tree_files(mixed, ReadOptions {})? == expected
+    let twice = with(yaml_orders(), "${DOMAIN}/order.type.yml", "{}")
+    assert one_tree_outcome(twice, ReadOptions {}) == "invalid_distribution_shape at ${DOMAIN}/order.type#"
+    assert first_message(twice) == "the tree has the files ${DOMAIN}/order.type.yaml and ${DOMAIN}/order.type.yml for one document"
+}
+
+test "a file in the other format" {
+    for (files, path, format) in [(orders(), "${DOMAIN}/order.type.yaml", "JSON"), (yaml_orders(), "${DOMAIN}/old.type.json", "YAML")] {
+        let message = "the tree has the file $path, but all files of a tree must have the format of its manifest, which is $format"
+        assert first_message(with(files, path, "{}")) == message
+    }
+    assert first_message(without(yaml_orders(), "${DOMAIN}/order.type.yaml")).ends_with("there is no file ${DOMAIN}/order.type.yaml")
+}
+
+test "wrong YAML in one file of a tree" {
+    for (path, old, new, problem) in [
+        ("${DOMAIN}/order.type.yaml", "Public:", "Public: &x", "unsupported_yaml_feature at ${DOMAIN}/order.type#/def/Public 4:11")
+        ("${DOMAIN}/order.type.yaml", "name: order", "name: order\nname: order", "duplicate_member at ${DOMAIN}/order.type#/name 3:1")
+        ("${DOMAIN}/module.yaml", "path: domain", "path: !!str domain", "unsupported_yaml_feature at ${DOMAIN}/module#/path 2:7")
+        ("manifest.yaml", "pathBudget: 4000", "pathBudget: 0xFF", "invalid_literal at manifest#/pathBudget 4:13")
+        ("manifest.yaml", "formatVersion: 4", "4\n---\n4", "invalid_yaml at manifest# 2:1")
+    ] {
+        read_tree_files(edited(yaml_orders(), path, old, new), ReadOptions {}) catch {
+            TreeRefusal { problems } => {
+                let p = problems[0].position.get()?
+                assert problems.len() == 1 && "${problems[0].code.text()} at ${problems[0].path} ${p.line}:${p.column}" == problem
+                continue
+            }
+        }
+        assert false
+    }
 }
 
 test "a source that gives a file two times" {

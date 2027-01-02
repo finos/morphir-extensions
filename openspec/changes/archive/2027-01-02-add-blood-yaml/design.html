@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>add-blood-yaml: design</title>
+<meta name="color-scheme" content="light dark">
+<style>
+:root { color-scheme: light dark; --bg: #fafafa; --fg: #18212f; --muted: #526071;
+  --line: #cbd5e1; --panel: #eef2f6; --link: #075caa; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #111827; --fg: #e5e7eb; --muted: #b0bdce;
+    --line: #475569; --panel: #1e293b; --link: #8cc8ff; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg);
+  font: 1rem/1.6 system-ui, sans-serif; }
+main { max-width: 70rem; margin: auto; padding: clamp(1rem, 4vw, 3rem); }
+h1, h2, h3 { line-height: 1.25; overflow-wrap: anywhere; }
+h2 { margin-top: 2rem; border-bottom: 1px solid var(--line); padding-bottom: .4rem; }
+a { color: var(--link); }
+a:focus-visible { outline: 3px solid var(--link); outline-offset: 3px; }
+.meta { color: var(--muted); }
+.toc, pre, details { background: var(--panel); border: 1px solid var(--line);
+  border-radius: .4rem; padding: 1rem; }
+code { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+pre { overflow-x: auto; } pre code { overflow-wrap: normal; }
+table { border-collapse: collapse; width: 100%; }
+th, td { border: 1px solid var(--line); padding: .6rem; text-align: left;
+  overflow-wrap: anywhere; }
+svg { max-width: 100%; height: auto; }
+@media print { main { max-width: none; padding: 0; } pre, tr { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<main>
+<h1>add-blood-yaml: design</h1>
+<p class="meta">OpenSpec change | 2027-01-02 | Damian approved YML-1 to YML-7 on 2027-01-02</p>
+
+<nav class="toc" aria-label="Contents">
+<ul>
+<li><a href="#context">Context</a></li>
+<li><a href="#goals">Goals and non-goals</a></li>
+<li><a href="#decisions">Decisions</a></li>
+<li><a href="#risks">Risks and trade-offs</a></li>
+<li><a href="#migration">Migration plan</a></li>
+</ul>
+</nav>
+
+<h2 id="context">Context</h2>
+<p>See <a href="proposal.md">proposal.md</a> for the reason. This page follows one model, <code>orders</code>, from JSON to YAML, to a YAML tree and to code:</p>
+<pre><code class="language-console">$ morphir-blood migrate orders.json --output orders.yaml
+Migration complete: orders.json (3.0.0) to orders.yaml (4.0.0)
+$ morphir-blood migrate orders.yaml --output orders.morphir-dist
+Migration complete: orders.yaml (4.0.0) to orders.morphir-dist (4.0.0)
+$ morphir-blood generate orders.morphir-dist
+Generated Blood code: orders.morphir-dist (4.0.0) to .morphir/out/generate/blood.dest (23 files)</code></pre>
+<p>The <a href="https://github.com/finos/morphir/blob/main/docs/spec/ir/schemas/v4/yaml-profile.md">YAML profile</a> of finos/morphir defines the format completely: what a reader refuses and with which code, the meaning of each plain
+scalar, and each byte of the output. It says that a YAML reader gives the same values as the JSON reader for the equivalent document. The <a href="https://github.com/finos/morphir/tree/main/spec/ir/mck">compatibility kit</a> is the authority for the output.
+The profile is for version 4. The <a href="https://github.com/finos/morphir/blob/main/docs/spec/ir/schemas/v3/document-tree-files.md">version 3.1 trees</a> use the same form for their values.</p>
+<p>This is the situation in the other programs:</p>
+<table>
+<thead><tr><th>Program</th><th>YAML</th></tr></thead>
+<tbody>
+<tr><td>.NET CLI</td><td>Reads files of versions 1 to 4 and trees, and <code>compile</code> writes both. It changes YAML to JSON first, and its IR reader sees only JSON</td></tr>
+<tr><td>MoonBit CLI</td><td>Reads files and trees</td></tr>
+<tr><td>Rust CLI, which finos/morphir retires</td><td><code>migrate</code> reads and writes both, with YAML as the default. Its guide gave the options of our <code>migrate</code></td></tr>
+<tr><td>TypeScript library</td><td>The reference for the canonical writer</td></tr>
+</tbody>
+</table>
+<p>A throwaway program with the package <code>yaml</code> of Blood 0.0.30 showed that the package is sufficient:</p>
+<table>
+<thead><tr><th>Test</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td>13 models of our samples and fixtures, from JSON to YAML and back</td><td>Equal, with the same digits</td></tr>
+<tr><td>60,000 random texts with YAML syntax and control characters, 30,000 of them also as keys and 20,000 in lists</td><td>Equal</td></tr>
+<tr><td>1,000 nested lists, and about 1,000 levels of lists and mappings</td><td>Read</td></tr>
+<tr><td>The Liquidity Coverage Ratio model in version 3: 9.2 MB of YAML with 737,756 values</td><td>36 ms to read and to write as JSON, on macOS arm64</td></tr>
+<tr><td>The same model in version 4</td><td>7.2 MB of YAML. As JSON, it has 12.1 MB with line breaks and 2.8 MB without</td></tr>
+<tr><td>The .NET CLI 0.5.0-alpha.7 generates OpenAPI from our YAML of the sample "pricing"</td><td>The same file as from JSON</td></tr>
+</tbody>
+</table>
+
+<h2 id="goals">Goals and non-goals</h2>
+<p><strong>Goals:</strong> JSON and YAML always give the same model, warnings and problems; the output has the same bytes as the other Morphir programs; each YAML case of the kit passes; a program that uses only JSON does not become larger.</p>
+<p><strong>Non-goals:</strong> see the last item of the impact in the proposal. Also not in this change: an edit of a YAML file that keeps its comments, because the library reads a model and not a text.</p>
+
+<h2 id="decisions">Decisions</h2>
+
+<h3 id="yml-1">YML-1. YAML becomes JSON text, and one reader has all IR rules</h3>
+<pre><code>orders.yaml  →  YAML rules (profile)  →  JSON text  →  the reader of today  →  model
+model  →  the writer of today  →  JSON text  →  canonical YAML  →  orders.yaml</code></pre>
+<p>The library has about 4,200 lines that read and write the IR in JSON. They stay as they are. New code knows only YAML, and no IR rule. So a difference between the two formats is not possible in the model, and a problem has the same
+code and the same JSON Pointer:</p>
+<pre><code class="language-console">orders.json: error[missing_member] at /distribution/Library: missing member "packageName"
+orders.yaml: error[missing_member] at /distribution/Library: missing member "packageName"</code></pre>
+<p>There is one exception. The step through JSON refuses a repeated key itself, with <code>duplicate_member</code>, because only it knows the line. In YAML, a second <code>formatVersion</code> has this code too, and not <code>duplicate_format_version</code> as in JSON. The kit (versions-0005), the profile and the migration guide say this. The older file <code>format-version-conformance.json</code> still has <code>duplicate_format_version</code> for YAML.</p>
+<p>The cost is one more text in memory while a model is read or written, 3.5 MB for the largest model that we have.</p>
+<p><strong>Alternative:</strong> a reader that works on both documents directly. It saves this text, but each of these lines then depends on an interface for two parsers. The .NET CLI also selected the step through JSON.</p>
+
+<h3 id="yml-2">YML-2. Functions of their own in <code>morphir_ir</code></h3>
+<pre><code class="language-blood">let result = morphir_ir.read_yaml(bytes, morphir_ir.ReadOptions {})?
+let text = morphir_ir.write_yaml(result.file)?
+
+// Trees: the manifest decides when reading.
+let tree = morphir_ir.read_tree(morphir_ir.ReadOptions {})?
+let files = morphir_ir.write_tree(tree.file, morphir_ir.TreeOptions { format: .Yaml })?</code></pre>
+<p><code>read</code>, <code>read_with</code> and <code>write</code> stay JSON only. A format as an option of <code>read_with</code> looks simpler, but then each program that reads JSON also contains the YAML parser. The extension <code>morphir-blood</code> is such a
+program: a WebAssembly module of 1.5 MB that gets only JSON. With separate functions, Blood leaves the parser out, and a task checks the size.</p>
+<p>The package <code>yaml</code> is the first dependency of the library. It has no permissions and no C code, and the toolchain contains it. <code>morphir_config</code> uses it too.</p>
+<p><strong>Alternative:</strong> a package <code>morphir_ir_yaml</code>. It keeps the library without dependencies, but the tree reader is in the library, looks for the manifest there, and must know both formats.</p>
+
+<h3 id="yml-3">YML-3. The reader refuses what the profile refuses</h3>
+<p>The package <code>yaml</code> reads the complete YAML 1.2. Our code then looks at each value and accepts only the profile:</p>
+<table>
+<thead><tr><th>Input</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td><code>doc: yes</code>, <code>doc: 2026-01-15</code>, <code>formatVersion: 3.1.0</code></td><td>Text</td></tr>
+<tr><td><code>+1</code>, <code>.5</code>, <code>5.</code>, <code>1.5E3</code></td><td>The numbers <code>1</code>, <code>0.5</code>, <code>5.0</code>, <code>1.5E3</code></td></tr>
+<tr><td><code>0x1F</code>, <code>0o17</code>, <code>007</code>, <code>.inf</code></td><td><code>invalid_literal</code></td></tr>
+<tr><td><code>&amp;a</code>, <code>*a</code>, <code>!!int 1</code>, <code>&lt;&lt;: …</code>, <code>%YAML 1.2</code></td><td><code>unsupported_yaml_feature</code></td></tr>
+<tr><td>The plain keys <code>1</code>, <code>true</code> and <code>null</code>, or a list as a key</td><td><code>invalid_type</code></td></tr>
+<tr><td>A syntax error, no document, two documents</td><td><code>invalid_yaml</code></td></tr>
+<tr><td>More than 1,000 levels</td><td><code>nesting_too_deep</code>, as for JSON</td></tr>
+<tr><td>More than 256 MB, or more than 20 million values</td><td><code>invalid_yaml</code>, with the limit in the message</td></tr>
+</tbody>
+</table>
+<p>The package stops at one million values by default. The Liquidity Coverage Ratio model has 737,756, so we set our own limit.</p>
+<p>Each of these refusals has the place in the model, and also the line and the column:</p>
+<pre><code class="language-console">$ morphir-blood validate orders.yaml
+orders.yaml:14:13: error[unsupported_yaml_feature] at /distribution/Library/dependencies: anchors and aliases are not part of the YAML profile</code></pre>
+<p>The package does not keep positions. As in <code>morphir_config</code>, the program finds one only after an error, with a second read that stops at this value.</p>
+
+<h3 id="yml-4">YML-4. Our own writer, with the bytes of the kit</h3>
+<p>The writer follows the section "Canonical writer" of the profile. The function <code>emit</code> of the package selects other quotes and line breaks, so we do not use it. This is a part of <code>orders.yaml</code>:</p>
+<pre><code class="language-yaml">formatVersion: 4
+distribution:
+  Library:
+    packageName: acme/orders
+    dependencies: {}
+    def:
+      modules:
+        domain:
+          Public:
+            types:
+              order:
+                Public:
+                  doc: "Status: open or closed."
+                  TypeAliasDefinition:
+                    typeParams: []
+                    typeExp:
+                      Record:
+                        fields:
+                          id: morphir/SDK:string#string
+                          items:
+                            Reference: ["morphir/SDK:list#list", "acme/orders:domain#item"]</code></pre>
+<p>A list without a mapping is on one line. A text has quotes only when it is necessary. The profile does not describe these rare cases. We take the solution of the .NET CLI, except for the last row:</p>
+<table>
+<thead><tr><th>Case</th><th>Output</th></tr></thead>
+<tbody>
+<tr><td>A text that is or starts with a document marker, such as <code>...</code></td><td>In quotes</td></tr>
+<tr><td>A byte order mark, a Unicode line separator, and other characters that YAML does not permit without quotes</td><td>In quotes, as <code>\ufeff</code></td></tr>
+<tr><td>A key with more than 1,024 characters, which YAML does not permit as <code>key:</code></td><td><code>? key</code>, and the value on the next line</td></tr>
+<tr><td>The text <code>&lt;&lt;</code> as a key</td><td>In quotes. The .NET CLI refuses it also with quotes, but then it is a text and not a merge key. No name in the IR can have this form</td></tr>
+</tbody>
+</table>
+<p>We will propose these rows as an addition to the profile in finos/morphir.</p>
+<p>Versions 1 and 2 use the same rules. No specification describes YAML for them, but the .NET CLI reads it, and a special refusal is more code than the support.</p>
+
+<h3 id="yml-5">YML-5. A tree has the format of its manifest</h3>
+<table>
+<thead><tr><th>Files</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td><code>manifest.json</code></td><td>A JSON tree</td></tr>
+<tr><td><code>manifest.yaml</code> or <code>manifest.yml</code></td><td>A YAML tree. Each other file can also have one of these two extensions</td></tr>
+<tr><td>Two of these manifests</td><td>Refused: the specification requires it</td></tr>
+<tr><td>A YAML tree with <code>order.type.json</code> under <code>pkg/</code></td><td>Refused: <code>invalid_distribution_shape</code>. All files must have one format</td></tr>
+<tr><td><code>order.type.yaml</code> and <code>order.type.yml</code></td><td>Refused: two files for one document</td></tr>
+</tbody>
+</table>
+<p>The writer gives only <code>.yaml</code>. This extension has the same length as <code>.json</code>, so the path budget gives the same short names in both formats. The locations in messages have no extension, so they do not change.</p>
+<p><code>replace_directory</code> removes the files of a tree of either format. So <code>migrate a.json --output a.morphir-dist --replace</code> can change a JSON tree to a YAML tree. A file that is not a part of a tree still stops the command before it
+changes something.</p>
+
+<h3 id="yml-6">YML-6. The formats in the CLI, and YAML as the default of <code>migrate</code></h3>
+<p><strong>Input:</strong> <code>--input-format</code>, then the extension, then the first character of the content. <code>{</code> and <code>[</code> are JSON. This is the rule of the guide and of the .NET CLI. A directory needs no option, because its manifest decides.</p>
+<p><strong>Output:</strong></p>
+<table>
+<thead><tr><th>Command line</th><th>Now</th><th>After this change</th></tr></thead>
+<tbody>
+<tr><td><code>migrate a.json --output b.json</code></td><td>JSON</td><td>JSON</td></tr>
+<tr><td><code>migrate a.json --output b.yaml</code></td><td>Refused</td><td>YAML</td></tr>
+<tr><td><code>migrate a.json --output b --output-format json</code></td><td>JSON</td><td>JSON</td></tr>
+<tr><td><code>migrate a.json --output b.json --output-format yaml</code></td><td>Refused: no such format</td><td>Refused: the two do not agree</td></tr>
+<tr><td><code>migrate a.json</code></td><td>JSON</td><td><strong>YAML</strong></td></tr>
+<tr><td><code>migrate a.json --json</code></td><td>JSON</td><td>JSON</td></tr>
+<tr><td><code>migrate a.json --output b.morphir-dist</code></td><td>A JSON tree</td><td><strong>A YAML tree</strong></td></tr>
+<tr><td><code>migrate a.json --no-indent</code></td><td>JSON on one line</td><td>Refused: the option is only for JSON. Add <code>--json</code> or <code>--output-format json</code></td></tr>
+</tbody>
+</table>
+<p>The two rows in bold change the result of a command that works today. We recommend it for three reasons. finos/morphir decided for YAML as the primary format of <code>migrate</code> (finos/morphir#732), and its guide says so. YAML is the better text for a
+person: the example above has 12.1 MB as JSON with line breaks and 7.2 MB as YAML. And there is no release yet, so this is the last time that the change costs nothing.</p>
+<p><strong>Alternative:</strong> keep JSON as the default. Programs such as morphir-elm read only JSON, the .NET command <code>model convert</code> writes only JSON, and <code>[ir] format</code> has the default <code>json</code> for <code>compile</code>. But a user who needs JSON
+usually gives a file name with <code>.json</code>, and then nothing changes. The default is one line of code, so the rest of the plan does not depend on this decision.</p>
+<p>An extension always gets JSON, also from a YAML model. The JSON result has the new members <code>format</code> for <code>validate</code>, <code>inputFormat</code> for <code>migrate</code> and <code>generate</code>, and <code>outputFormat</code> for <code>migrate</code>.</p>
+
+<h3 id="yml-7">YML-7. The kit is the evidence</h3>
+<p>The kit has most of its trees only in YAML. Until now, we tested these rules with copies in JSON. With the profile <code>yaml</code> in the adapter, the kit tests them directly:</p>
+<table>
+<thead><tr><th>Checks of the kit</th><th>Now</th><th>Expected</th></tr></thead>
+<tbody>
+<tr><td>Pass</td><td>708</td><td>1,068</td></tr>
+<tr><td>Skipped: YAML, one file</td><td>292</td><td>0</td></tr>
+<tr><td>Skipped: YAML trees</td><td>68</td><td>0</td></tr>
+<tr><td>Skipped: Ion, or pending in the kit</td><td>82</td><td>82</td></tr>
+</tbody>
+</table>
+<p>The checks run in the existing CI job. If a case of the kit and the text of the profile do not agree, the kit is correct, as the profile says.</p>
+
+<h3 id="dotnet">The result with the .NET CLI</h3>
+<p>We ran the .NET CLI 0.5.0-alpha.7 (Native AOT, macOS arm64) by hand on 2027-01-02. "Equal" means the same generated files from JSON, from a YAML file and from a YAML tree:</p>
+<table>
+<thead><tr><th>Direction</th><th>Test</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td>This program reads</td><td>A model that <code>morphir compile</code> made from C#, as a JSON or YAML file and as a JSON or YAML tree, in version 4</td><td>The same model from each. When this program writes the YAML file and the YAML tree again, each byte is the same</td></tr>
+<tr><td>The .NET CLI reads</td><td>The seven samples with the extension <code>morphir-blood</code></td><td>Equal</td></tr>
+<tr><td>The .NET CLI reads</td><td>The samples "customer", "pricing" and "schema" with <code>morphir-avro</code> 0.4.0 and <code>morphir-openapi</code> 0.5.0</td><td>Equal from JSON and from a YAML file. The .NET CLI cannot give a tree to these two releases, also not a JSON tree of its own</td></tr>
+<tr><td>The .NET CLI reads</td><td>"customer" with its C# and F# generators, and "schema" with its C# generator</td><td>Equal</td></tr>
+<tr><td>The .NET CLI reads</td><td>The version 3 example project, and the Liquidity Coverage Ratio model in version 4, with <code>morphir-blood</code></td><td>Equal</td></tr>
+</tbody>
+</table>
+<p>The generators in the table refuse the other samples, and the problem is the same in JSON and in YAML. We found these limits of this .NET version:</p>
+<ul>
+<li>The record <code>.morphir-generated.json</code> of the .NET CLI has its files in another order for a tree, because a tree has its modules in the order of their names.</li>
+<li><code>model verify</code> and <code>model convert</code> read only JSON.</li>
+<li>It refuses the Liquidity Coverage Ratio model in version 3 as YAML with <code>yaml_event_limit</code>.</li>
+<li>It refuses a version 1 value with a documentation text. This program always writes this text, as morphir-elm does, so the .NET CLI refuses our version 1 output in JSON and in YAML.</li>
+<li>Its C# frontend writes only version 4, and the Native AOT program has no F# frontend. So there is no test with version 3 YAML from the .NET CLI.</li>
+</ul>
+
+<h2 id="risks">Risks and trade-offs</h2>
+<table>
+<thead><tr><th>Risk</th><th>Mitigation</th></tr></thead>
+<tbody>
+<tr><td>The catalog of Blood calls the package <code>yaml</code> "early"</td><td>The kit, random texts and a comparison of each sample. Our code decides the meaning of each scalar, and not the package</td></tr>
+<tr><td>A script reads the standard output of <code>migrate</code> as JSON</td><td>There is no release. The README already says to give the format. The CHANGELOG names the change</td></tr>
+<tr><td>The .NET CLI stops at a limit for a very large YAML file. It refused the Liquidity Coverage Ratio model in version 3 with <code>yaml_event_limit</code>, and it read the same model in version 4</td><td>The README names JSON for very large version 3 models</td></tr>
+<tr><td>The library gets larger for programs that read trees</td><td>Only for them, see YML-2. A task compares the size of the extension module</td></tr>
+<tr><td>YAML text from another person can need much memory</td><td>The limits of YML-3. Aliases, which can make a small file very large, are refused</td></tr>
+</tbody>
+</table>
+
+<h2 id="migration">Migration plan</h2>
+<p>A program that uses <code>morphir_ir</code> for JSON needs no change. A script that uses <code>migrate</code> without a file name ending in <code>.json</code> adds <code>--output-format json</code>. To go back, revert the pull request: no file format of an earlier version changes.</p>
+
+</main>
+</body>
+</html>

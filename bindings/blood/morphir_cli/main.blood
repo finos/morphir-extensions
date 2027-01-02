@@ -6,7 +6,7 @@ const NAME: str = "morphir-blood"
 /// There is no release yet.
 const VERSION: str = "0.1.0-dev"
 
-/// Checks and migrates Morphir models, and generates code from them. A model is a JSON file or a JSON document tree.
+/// Checks and migrates Morphir models, and generates code from them. A model is a JSON or YAML file, or a document tree.
 @derive(cli.Command)
 pub enum Command {
     @cli.Command(help: "Convert a model to another IR version or layout")

@@ -61,7 +61,7 @@ priv fn source_error(path: str, e: std.sys.IoError) -> morphir_ir.SourceError {
 pub enum WriteProblem {
     /// The target has files, or is not a directory. A symbolic link is not a directory here.
     TargetInUse
-    /// The target of a replacement has a file that is not a part of a JSON tree.
+    /// The target of a replacement has a file that is not a part of a tree.
     OtherFile
     /// The path of the target or of a file cannot be used.
     BadPath
@@ -106,10 +106,11 @@ pub fn write_files(root: str, files: Vec<DataFile>) needs { std.sys.Fs } fails {
     write_beside(target, files)?
 }
 
-/// Writes the files to `root`, and removes the JSON tree that is there.
+/// Writes the files to `root`, and removes the tree that is there. The two trees can have different
+/// formats.
 ///
-/// Only the files of a JSON tree can be removed: `manifest.json`, and `module.json`, `*.type.json`
-/// and `*.value.json` under `pkg` and `deps`. When `root` has another file, the function changes
+/// Only the files of a JSON or YAML tree can be removed: `manifest`, and `module`, `*.type` and
+/// `*.value` under `pkg` and `deps`, with the extension `.json`, `.yaml` or `.yml`. When `root` has another file, the function changes
 /// nothing. When `root` does not exist or is empty, the function is [[write_directory]].
 ///
 /// The new tree is on the disk before the old tree goes away. After an error, `root` has the old
@@ -241,7 +242,7 @@ priv struct OldTree {
     dirs: Vec<str>
 }
 
-/// Finds what is in the target, and refuses each file that is not a part of a JSON tree.
+/// Finds what is in the target, and refuses each file that is not a part of a tree.
 priv fn old_tree(target: str, stat: std.sys.Stat) -> OldTree needs { std.sys.Fs } fails { WriteError } {
     if stat.kind != std.sys.FileKind.Dir { fail not_a_directory(target) }
     let out = OldTree { files: [], dirs: [""] }
@@ -262,7 +263,7 @@ priv fn old_tree(target: str, stat: std.sys.Stat) -> OldTree needs { std.sys.Fs 
                 .File => is_tree_file(path),
                 .Symlink | .Other => false,
             }
-            if !is_known { fail WriteError { problem: .OtherFile, path: std.path.join(target, path), message: "this is not a part of a JSON document tree" } }
+            if !is_known { fail WriteError { problem: .OtherFile, path: std.path.join(target, path), message: "this is not a part of a document tree" } }
             if e.kind == std.sys.FileKind.Dir { out.dirs.push(path) } else { out.files.push(path) }
         }
     }
@@ -271,7 +272,6 @@ priv fn old_tree(target: str, stat: std.sys.Stat) -> OldTree needs { std.sys.Fs 
 
 priv fn is_tree_file(path: str) -> bool {
     let .Some(document) = morphir_ir.tree.document(path) else { return false }
-    if document.format != morphir_ir.tree.Format.Json { return false }
     match morphir_ir.tree.place(document.logical) {
         .Manifest | .Module { .. } | .Entry { .. } => true,
         .Unknown | .Outside => false,

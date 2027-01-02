@@ -9,9 +9,15 @@ if (imports.length > 0) {
 }
 
 const results = ["ok", "nesting_too_deep", "another result"];
-const shapes = ["version 3 calls", "version 3 definitions", "version 4 definitions", "version 3 calls in a tree", "version 4 definitions in a tree"];
+const shapes = [
+  "version 3 calls", "version 3 definitions", "version 4 definitions", "version 3 calls in a tree", "version 4 definitions in a tree",
+  "version 3 calls in YAML", "version 4 definitions in YAML", "version 4 definitions in a YAML tree",
+];
 let failed = false;
-const runs = [[1000, 0, 0], [1001, 0, 1], [1000, 1, 0], [1000, 2, 0], [1000, 3, 0], [1001, 3, 1], [998, 4, 0], [1002, 4, 1]];
+const runs = [
+  [1000, 0, 0], [1001, 0, 1], [1000, 1, 0], [1000, 2, 0], [1000, 3, 0], [1001, 3, 1], [998, 4, 0], [1002, 4, 1],
+  [1000, 5, 0], [1001, 5, 1], [1000, 6, 0], [998, 7, 0], [1002, 7, 1],
+];
 for (const [levels, shape, expected] of runs) {
   // A new instance for each run: an instance is not usable after a trap.
   const { exports } = new WebAssembly.Instance(module);

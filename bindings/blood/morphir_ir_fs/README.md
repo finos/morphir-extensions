@@ -26,14 +26,15 @@ tree or nothing, also after an error.
 
 `write_files` does the same for files with any bytes, such as generated code.
 
-`replace_directory` also accepts a directory with a JSON tree, and removes this tree:
+`replace_directory` also accepts a directory with a tree, and removes this tree. The two trees can have
+different formats:
 
 ```blood
 morphir_ir_fs.replace_directory("orders-copy", files)?
 ```
 
-- It removes only `manifest.json`, and `module.json`, `*.type.json` and `*.value.json` under `pkg/` and
-  `deps/`. When the directory has another file or a symbolic link, the function changes nothing.
+- It removes only `manifest`, and `module`, `*.type` and `*.value` under `pkg/` and `deps/`, with the
+  extension `.json`, `.yaml` or `.yml`. When the directory has another file or a symbolic link, the function changes nothing.
 - The new tree is on the disk before the old tree goes away. The two directories change places in one
   step. On a file system that cannot do this, there are two renames. If the computer stops between them,
   the old tree is beside the target, in a directory with a name such as `.orders-copy.123-4-0.tmp`.
@@ -46,7 +47,7 @@ A `WriteError` has a `problem`, a `path` and a `message`:
 | `problem` | Cause |
 | --- | --- |
 | `TargetInUse` | The target has files, or is a file or a symbolic link |
-| `OtherFile` | Only for `replace_directory`: the target has a file that is not a part of a JSON tree |
+| `OtherFile` | Only for `replace_directory`: the target has a file that is not a part of a tree |
 | `BadPath` | The target has no name of its own, such as `.`, or a path in the list is not a path in a tree |
 | `Io` | An error of the file system |
 

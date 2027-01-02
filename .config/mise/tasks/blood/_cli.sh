@@ -45,18 +45,47 @@ installs_nothing() {
     }
 }
 
-# Takes a model through the layouts, and checks that it stays the same. The files go to the
+# Takes a model through the formats and the layouts, and checks that it stays the same. The files go to the
 # directory $2, which must not have files.
 round_trip() {
-    local model="$1" to="$2"
+    local model="$1" to="$2" format tree
     "$cli" validate "$model"
     "$cli" migrate "$model" --output "$to/file.json"
-    "$cli" migrate "$model" --output "$to/model.morphir-dist"
-    "$cli" validate "$to/model.morphir-dist"
-    "$cli" migrate "$to/model.morphir-dist" --output "$to/back.json"
-    same_model "$to/file.json" "$to/back.json"
-    # The same tree again. Now nothing can change.
-    "$cli" migrate "$to/back.json" --output "$to/model.morphir-dist" --replace
-    "$cli" migrate "$to/model.morphir-dist" >"$to/again.json"
-    cmp "$to/back.json" "$to/again.json"
+    "$cli" migrate "$model" --output "$to/file.yaml"
+    "$cli" validate "$to/file.yaml"
+    "$cli" migrate "$to/file.yaml" --output "$to/from-yaml.json"
+    cmp "$to/file.json" "$to/from-yaml.json"
+    for format in json yaml; do
+        tree="$to/$format.morphir-dist"
+        "$cli" migrate "$model" --output "$tree" --output-format "$format"
+        has_format "$tree" "$format"
+        "$cli" validate "$tree"
+        "$cli" migrate "$tree" --output "$to/back-$format.json"
+        same_model "$to/file.json" "$to/back-$format.json"
+        # The same tree again. Now nothing can change.
+        "$cli" migrate "$to/back-$format.json" --output "$tree" --output-format "$format" --replace
+        "$cli" migrate "$tree" --json >"$to/again.json"
+        cmp "$to/back-$format.json" "$to/again.json"
+    done
+    cmp "$to/back-json.json" "$to/back-yaml.json"
+}
+
+# Checks that each file of a tree has the extension of its format.
+has_format() {
+    local other
+    test -f "$1/manifest.$2"
+    other="$(find "$1" -type f ! -name "*.$2")"
+    if [ -n "$other" ]; then
+        echo "The tree $1 has files that are not $2: $other" >&2
+        exit 1
+    fi
+}
+
+# Checks that the files of `round_trip` in the directory $1 give the same Blood code as the directory $2.
+same_code() {
+    local to="$1" want="$2" input
+    for input in file.yaml json.morphir-dist yaml.morphir-dist; do
+        "$cli" generate "$to/$input" --out-dir "$to/code-of-$input"
+        diff -r "$want" "$to/code-of-$input/generate/blood.dest"
+    done
 }

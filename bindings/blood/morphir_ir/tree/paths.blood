@@ -3,8 +3,9 @@ namespace morphir_ir.tree
 /// The logical path of the file that describes a tree.
 pub const MANIFEST: str = "manifest"
 
-/// The extension of the files of a JSON tree.
-pub const JSON: str = ".json"
+/// The length of the extension of a file that a writer makes: `.json` and `.yaml`. So the two formats
+/// have the same short file names.
+priv const EXTENSION_LENGTH: u64 = 5
 
 /// The smallest path budget that the IR specification permits.
 pub const MIN_PATH_BUDGET: u64 = 64
@@ -41,9 +42,24 @@ pub enum Place {
     Outside
 }
 
-/// How the text of a file is written.
+/// How the text of a file is written. All files of a tree have one format.
 @derive(Copy, Eq, Show)
 pub enum Format { Json, Yaml }
+
+/// The extension that a writer uses.
+pub fn Format.extension(f: Format) -> str {
+    match f {
+        .Json => ".json",
+        .Yaml => ".yaml",
+    }
+}
+
+priv fn format_name(f: Format) -> str {
+    match f {
+        .Json => "JSON",
+        .Yaml => "YAML",
+    }
+}
 
 /// A path without its extension.
 @derive(Eq, Show)
@@ -123,7 +139,7 @@ pub struct ModuleStems {
 /// file name, with space for the longer extension, when one of the two paths is too long.
 pub fn module_stems(dir: str, types: Vec<morphir_ir.Name>, values: Vec<morphir_ir.Name>, budget: u64) -> ModuleStems fails { morphir_ir.Refusal } {
     let module = module_path(dir)
-    if module.len() + JSON.len() > budget { fail over_budget(module, budget) }
+    if module.len() + EXTENSION_LENGTH > budget { fail over_budget(module, budget) }
     let with_value: Set<str> = Set.new()
     for name in values { with_value.insert(name.text()) }
     let short: Vec<ShortName> = []
@@ -149,7 +165,7 @@ pub fn module_stems(dir: str, types: Vec<morphir_ir.Name>, values: Vec<morphir_i
 priv fn stem(dir: str, name: morphir_ir.Name, kind: EntryKind, budget: u64, mut short: Vec<ShortName>) -> str fails { morphir_ir.Refusal } {
     let escaped = escape(name)
     let path = entry_path(dir, escaped, kind)
-    let length = path.len() + JSON.len()
+    let length = path.len() + EXTENSION_LENGTH
     if length <= budget { return escaped }
     let others = length - escaped.len()
     if others >= budget { fail over_budget(path, budget) }

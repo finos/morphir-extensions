@@ -4,13 +4,13 @@ namespace morphir_mck_adapter
 /// The kit has one problem for each answer, so this is the first problem of the tree.
 priv fn read_tree(request: std.json.DocNode) -> Decoded fails { Problem } {
     let profile = member(request, "profile")
-    if profile != "json" { fail semantic("unsupported_profile", "this binding reads json, not ${profile}") }
+    let format = tree_format(profile)?
     let node = member(request, "node")
     if node != "IRFile" && node != "Distribution" { fail semantic("unknown_node", "a tree is an IRFile or a Distribution, not ${node}") }
     let files: Vec<morphir_ir.TreeFile> = []
     if request.get("files") is .Some(list) {
         let it = list.elems()
-        while it.next(list) is .Some(f) { files.push(morphir_ir.TreeFile { path: "${member(f, "path")}.json", text: member(f, "content") }) }
+        while it.next(list) is .Some(f) { files.push(morphir_ir.TreeFile { path: "${member(f, "path")}${format.extension()}", text: member(f, "content") }) }
     }
     let result = morphir_ir.read_tree_files(files, morphir_ir.ReadOptions { supported: morphir_ir.SupportTable.from_version_3() }) catch {
         morphir_ir.TreeRefusal { problems } => { fail problem_of(problems[0]) }
@@ -25,16 +25,25 @@ priv fn read_tree(request: std.json.DocNode) -> Decoded fails { Problem } {
 priv fn write_tree(request: std.json.DocNode) -> Vec<morphir_ir.TreeFile> fails { Problem } {
     let .Some(policy) = request.get("policy") else { fail semantic("protocol_error", "writeTree needs a policy") }
     let profile = member(policy, "profile")
-    if profile != "json" { fail semantic("unsupported_profile", "this binding writes json, not ${profile}") }
+    let format = tree_format(profile)?
     let path_budget = match policy.get("pathBudget") {
         .Some(n) => n.as_u64() ?? 0,
         .None => 0,
     }
-    let input = member(request, "input")
+    // The input has the profile of the tree.
+    let input = json_input(request, profile)?
     let version = version_member(request)
     if is_other_version(input, version) { fail other_version(version) }
     let result = morphir_ir.read_with(input, morphir_ir.ReadOptions { supported: morphir_ir.SupportTable.from_version_3() }) catch { r => { fail problem_of(r) } }
-    morphir_ir.write_tree(result.file, morphir_ir.TreeOptions { path_budget }) catch { r => { fail problem_of(r) } }
+    morphir_ir.write_tree(result.file, morphir_ir.TreeOptions { path_budget, format }) catch { r => { fail problem_of(r) } }
+}
+
+priv fn tree_format(profile: str) -> morphir_ir.tree.Format fails { Problem } {
+    match profile {
+        "json" => .Json,
+        "yaml" => .Yaml,
+        _ => fail semantic("unsupported_profile", "this binding has json and yaml trees, not ${profile}"),
+    }
 }
 
 priv fn files_text(id: str, files: Vec<morphir_ir.TreeFile>) -> str {
@@ -49,9 +58,11 @@ priv fn files_text(id: str, files: Vec<morphir_ir.TreeFile>) -> str {
     for f in files {
         o.open_object()
         o.key("path")
-        o.str(f.path.replace(".json", ""))
+        // Each path of a writer has one of these extensions.
+        let is_json = f.path.ends_with(".json")
+        o.str(f.path.strip_suffix(if is_json { ".json" } else { ".yaml" }) ?? f.path)
         o.key("content")
-        o.str(spaced(f.text))
+        o.str(if is_json { spaced(f.text) } else { f.text.clone() })
         o.close_object()
     }
     o.close_array()

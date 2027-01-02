@@ -41,6 +41,7 @@ isolate_configuration
 "$cli" generate "$model" --out-dir "$cli_out/lcr/out" --output "$cli_out/lcr/code"
 diff -r -x package.lock -x .blood "$out/lcr/lcr" "$cli_out/lcr/out/generate/blood.dest"
 installs_nothing "$model" --out-dir "$cli_out/lcr/out" --output "$cli_out/lcr/code"
+same_code "$cli_out/lcr" "$cli_out/lcr/out/generate/blood.dest"
 # The program runs the same extension in Wasmtime.
 "$cli" generate "$model" --extension "$module" --out-dir "$cli_out/lcr/extension"
 diff -r "$cli_out/lcr/out/generate/blood.dest" "$cli_out/lcr/extension/generate/blood.dest"

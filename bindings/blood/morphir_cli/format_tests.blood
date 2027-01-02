@@ -1,0 +1,188 @@
+/// JSON and YAML in the commands.
+namespace morphir_cli
+
+/// The same model as `v4_library(UNIT)`.
+const V4_YAML: str = r#"formatVersion: 4
+distribution:
+  Library:
+    packageName: p
+    dependencies: {}
+    def:
+      modules:
+        m:
+          Public:
+            types:
+              t:
+                Public:
+                  TypeAliasDefinition:
+                    typeParams: []
+                    typeExp: { "Unit": {} }
+            values: {}
+"#
+
+/// What a file has, found with the two readers of the library.
+priv fn format_of(text: str) -> str fails { morphir_ir.Refusal } {
+    if text.starts_with("{") { let _ = morphir_ir.read(text)?; return "json" }
+    let _ = morphir_ir.read_yaml(text, morphir_ir.ReadOptions {})?
+    "yaml"
+}
+
+test "the format of the input comes from the option, the extension and the content" {
+    provide { std.sys.MemFs } {
+        for (name, text, option, format) in [
+            ("a.yaml", V4_YAML, "", "yaml"),
+            ("b.YML", V4_YAML, "", "yaml"),
+            ("c.json", v4_library(UNIT), "", "json"),
+            ("model.data", V4_YAML, "", "yaml"),
+            ("text", " \n\t${v4_library(UNIT)}", "", "json"),
+            ("d.ion", V4_YAML, " --input-format yaml", "yaml"),
+            ("e.ion", v4_library(UNIT), " --input-format json", "json"),
+            ("f.yaml", v4_library(UNIT), " --input-format json", "json"),
+            ("g.json", V4_YAML, " --input-format yaml", "yaml"),
+        ] {
+            std.sys.write_text(name, text)?
+            let checked = on_disk(words("validate $name$option"))
+            std.r#test.assert_eq(name, checked, told(0, "$name: the structure is correct (Library, version 4.0.0). Types and references are not checked.\n"))
+            assert on_disk(words("validate $name$option --json")).out.contains("\"layout\":\"single-file\",\"format\":\"$format\",\"version\"")
+            assert on_disk(words("migrate $name$option -o out.json --json")).out.contains("\"inputFormat\":\"$format\",\"outputFormat\":\"json\"")
+        }
+        // The extension decides before the content, and the option before the extension.
+        std.sys.write_text("h.json", V4_YAML)?
+        assert on_disk(words("validate h.json")).err.starts_with("h.json:1:1: error[invalid_json]: ")
+        let wrong = on_disk(words("validate a.yaml --input-format json"))
+        assert wrong.code == 1 && wrong.err.starts_with("a.yaml:1:1: error[invalid_json]: ")
+        assert on_disk(words("validate a.yaml --input-format ion")).code == 2
+    }
+}
+
+test "a file with the format Ion is not a wrong model" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+        std.sys.write_text("m.ion", "{}")?
+        for command in ["validate", "migrate", "generate"] {
+            let found = in_world(words("$command m.ion"))
+            assert found.code == 2 && found.out == "" && found.err.contains("m.ion: error[cannot_read]: this program reads only JSON and YAML")
+        }
+    }
+}
+
+test "a problem in YAML has its line and its column" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("orders.yaml", V4_YAML.replace("typeParams: []", "typeParams: &a []"))?
+        let found = on_disk(words("validate orders.yaml"))
+        assert found.code == 1 && found.err.starts_with("orders.yaml:14:33: error[unsupported_yaml_feature] at /distribution/Library/def/modules/m/Public/types/t/Public/TypeAliasDefinition/typeParams: ")
+        let json = on_disk(words("validate orders.yaml --json"))
+        assert json.code == 1 && json.out.contains(r#""file":"orders.yaml","path":"/distribution/Library/def/modules/m/Public/types/t/Public/TypeAliasDefinition/typeParams","line":14,"column":33}]}"#)
+        std.sys.write_text("member.yaml", V4_YAML.replace("    packageName: p\n", ""))?
+        assert on_disk(words("validate member.yaml")).err.starts_with("member.yaml: error[missing_member] at /distribution/Library: missing member \"packageName\"\n")
+    }
+}
+
+test "a problem in a YAML tree names the file of this tree" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("m.yaml", V4_YAML)?
+        assert on_disk(words("migrate m.yaml -o t/")).code == 0
+        assert on_disk(words("validate t --json")).out.contains("\"layout\":\"vfs\",\"format\":\"yaml\"")
+        // The manifest decides, also when the option has the other format.
+        assert on_disk(words("validate t --input-format json")).code == 0
+        std.sys.Fs.remove("t/pkg/p/m/t.type.yaml")?
+        assert on_disk(words("validate t")).err.starts_with("t/pkg/p/m/t.type.yaml: error[missing_member]: ")
+        std.sys.write_text("t/pkg/p/m/t.type.yaml", "&a 1")?
+        assert on_disk(words("validate t")).err.starts_with("t/pkg/p/m/t.type.yaml:1:1: error[unsupported_yaml_feature]: ")
+        std.sys.write_text("t/pkg/p/m/t.type.json", TYPE)?
+        assert on_disk(words("validate t")).err.contains("t.type.json, but all files of a tree must have the format of its manifest, which is YAML")
+    }
+}
+
+test "the format of the output" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("a.json", v4_library(UNIT))?
+        std.sys.write_text("a.yaml", V4_YAML)?
+        for input in ["a.json", "a.yaml"] {
+            for (line, output, format) in [
+                ("--output b.json", "b.json", "json"),
+                ("--output b.yaml", "b.yaml", "yaml"),
+                ("--output b.YML", "b.YML", "yaml"),
+                ("--output b --output-format json", "b", "json"),
+                ("--output b", "b", "yaml"),
+                ("--output b.json --output-format json", "b.json", "json"),
+                ("", "", "yaml"),
+                ("--output-format json", "", "json"),
+                ("--json", "", "json"),
+                ("--json --output-format json", "", "json"),
+                ("--output b.yaml --json", "b.yaml", "yaml"),
+                ("--output c.morphir-dist --replace", "c.morphir-dist/manifest", "yaml"),
+                ("--output c.morphir-dist --replace --output-format json", "c.morphir-dist/manifest", "json"),
+                // The name of a directory tells no format.
+                ("--output d.json --output-layout vfs --replace", "d.json/manifest", "yaml"),
+            ] {
+                let command = if line.is_empty() { "migrate $input" } else { "migrate $input $line" }
+                let found = on_disk(words(command))
+                assert found.code == 0
+                if output.ends_with("/manifest") {
+                    let files = names("${output[0..output.len() - 9]}/pkg/p/m")?
+                    std.r#test.assert_eq(command, files, "module.$format t.type.$format")
+                    assert std.sys.Fs.exists("$output.$format")?
+                    continue
+                }
+                let text: str = if output.is_empty() { found.out } else { std.sys.Fs.read_text(output)? }
+                std.r#test.assert_eq(command, format_of(text)?, format)
+            }
+        }
+    }
+}
+
+test "two formats that do not agree write nothing" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("a.json", v4_library(UNIT))?
+        for (line, message) in [
+            ("--output b.json --output-format yaml", "--output-format yaml does not agree with the name b.json; change one of them"),
+            ("--output b.yml --output-format json", "--output-format json does not agree with the name b.yml; change one of them"),
+            ("--json --output-format yaml", "without --output, --json writes the model as JSON, which does not agree with --output-format yaml; remove one of them"),
+            ("--no-indent", "--no-indent is only for JSON, and the output is YAML; add --json or --output-format json, or remove the option"),
+            ("--output b --no-indent", "--no-indent is only for JSON, and the output is YAML; add --output-format json, or remove the option"),
+            ("--output b/ --no-indent --json", "--no-indent is only for JSON, and the output is YAML; add --output-format json, or remove the option"),
+            ("--output b.yaml --no-indent", "--no-indent is only for JSON, and the output is YAML; use a name that ends with .json, or remove the option"),
+            ("--output-format yaml --no-indent", "--no-indent is only for JSON, and the output is YAML; remove one of them"),
+        ] {
+            let found = on_disk(words("migrate a.json $line"))
+            assert found.code == 2
+            if line.contains("--output b/") { assert found.out.contains(r#""error":{"code":"syntax","message":"--no-indent is only for JSON"#) } else { std.r#test.assert_eq(line, found.err, "error: $message\n") }
+        }
+        assert names(".")? == "a.json"
+    }
+}
+
+test "a model keeps its content through YAML" {
+    provide { std.sys.Host } {
+        for path in ["v1/rentals.json", "v2/every-node.json", "v3/example-project.json", "v4/complete-example.canonical.json"] {
+            let text = std.sys.Fs.read_text("$FIXTURES/$path")?
+            let version: str = path[0..2]
+            provide { std.sys.MemFs } {
+                std.sys.write_text("a.json", text)?
+                assert on_disk(words("migrate a.json --target-version $version -o direct.json")).code == 0
+                assert on_disk(words("migrate a.json --target-version $version -o b.yaml")).code == 0
+                assert on_disk(words("migrate b.yaml --target-version $version -o back.json")).code == 0
+                assert std.sys.Fs.read_text("back.json")? == std.sys.Fs.read_text("direct.json")?
+                // The canonical form is stable.
+                assert on_disk(words("migrate b.yaml --target-version $version")).out == std.sys.Fs.read_text("b.yaml")?
+            }
+        }
+    }
+}
+
+test "a YAML file and a YAML tree give the same code as JSON" {
+    provide { std.sys.Host } {
+        let model = std.sys.Fs.read_text("samples/pricing/model.json")?
+        provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+            std.sys.write_text("m.json", model)?
+            assert in_world(words("migrate m.json -o m.yaml")).code == 0
+            assert in_world(words("migrate m.json -o m.morphir-dist")).code == 0
+            assert in_world(words("generate m.json --out-dir want")).code == 0
+            for (input, layout) in [("m.yaml", "single-file"), ("m.morphir-dist", "vfs")] {
+                let found = in_world(words("generate $input --out-dir $input.out --json"))
+                assert found.code == 0 && found.out.contains("\"inputLayout\":\"$layout\",\"inputFormat\":\"yaml\",")
+                assert files_in("$input.out/generate/blood.dest")? == files_in("want/generate/blood.dest")?
+            }
+        }
+    }
+}

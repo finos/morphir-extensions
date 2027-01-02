@@ -107,13 +107,13 @@ test "the example of the IR specification with a budget of 64" {
     let dir = "pkg/my-org/my-project/domain"
     let stems = module_stems(dir, [name(LONG)?], [], MIN_PATH_BUDGET)?
     assert stems.types[0] == "customer-relati__44a101f8"
-    assert entry_path(dir, stems.types[0], .Type).len() + JSON.len() == 64
+    assert entry_path(dir, stems.types[0], .Type).len() + EXTENSION_LENGTH == 64
     assert stems.short == [ShortName { name: name(LONG)?, stem: "customer-relati__44a101f8" }]
 }
 
 test "the budget counts the complete path and includes its last character" {
     let dir = "pkg/a/b"
-    let length = entry_path(dir, LONG, .Type).len() + JSON.len()
+    let length = entry_path(dir, LONG, .Type).len() + EXTENSION_LENGTH
     assert module_stems(dir, [name(LONG)?], [], length)?.short.is_empty()
     assert module_stems(dir, [name(LONG)?], [], length - 1)?.short.len() == 1
 }
@@ -121,11 +121,11 @@ test "the budget counts the complete path and includes its last character" {
 test "a type and a value of one name have one short file name" {
     let dir = "pkg/a/b"
     // The path of the type has space, but the path of the value is one character too long.
-    let budget = entry_path(dir, LONG, .Type).len() + JSON.len()
+    let budget = entry_path(dir, LONG, .Type).len() + EXTENSION_LENGTH
     let stems = module_stems(dir, [name(LONG)?], [name(LONG)?], budget)?
     assert stems.types == stems.values
     assert stems.short.len() == 1
-    assert entry_path(dir, stems.values[0], .Value).len() + JSON.len() <= budget
+    assert entry_path(dir, stems.values[0], .Value).len() + EXTENSION_LENGTH <= budget
 }
 
 test "a directory or a name without space" {

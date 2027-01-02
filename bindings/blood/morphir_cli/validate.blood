@@ -4,20 +4,23 @@ namespace morphir_cli
 /// The options of `validate`.
 @derive(cli.Command)
 pub struct Validate {
-    @cli.Command(positional: true, help: "A JSON file, or the directory of a JSON document tree")
+    @cli.Command(positional: true, help: "A JSON or YAML file, or the directory of a document tree")
     input: str,
+    @cli.Command(value_name: "FORMAT", help: "The format of the input file. Default: the extension of the file, or else its content")
+    input_format: Option<Format>,
     @cli.Command(help: "Write the result as JSON to the standard output")
     json: bool,
 }
 
 /// Checks the structure of a model. The type shows that it only reads: it has no way to change a file.
 pub fn validate(options: Validate) -> Outcome needs { ModelInput } {
-    let model = ModelInput.load(options.input, false) catch { e => { return e.report("validate").outcome(options.json) } }
+    let model = ModelInput.load(options.input, options.input_format) catch { e => { return e.report("validate").outcome(options.json) } }
     Report {
         command: "validate"
         end: .Done(.Validated {
             input: options.input.clone()
             layout: model.layout
+            format: model.format
             version: model.layout.version(model.file)
             distribution: kind(model.file)
         })

@@ -12,7 +12,7 @@ Each extension has its own version and release tag `extension/<short-id>/v<versi
 - `bindings/blood/morphir_ir`, a Blood library that reads, builds, writes and converts
   Morphir IR versions 1, 2, 3.0, 3.1 and 4.0 as single JSON files. It passes each case
   that it claims in the Morphir Compatibility Kit of finos/morphir CLI 0.4.0-beta.12 (IR
-  3.0, 3.1 and 4.0, JSON). YAML is not supported yet. There is no
+  3.0, 3.1 and 4.0). There is no
   release; use a Git dependency with a full commit (OpenSpec change
   `add-blood-ir-binding`).
 - `morphir_ir` reads and writes JSON document trees of IR versions 3.1 and 4.0
@@ -38,6 +38,11 @@ Each extension has its own version and release tag `extension/<short-id>/v<versi
   selects the file. The new Blood library `bindings/blood/morphir_config` finds, reads and merges the files with the rules of
   finos/morphir. In a project with a configuration file, the output is now in `.morphir/out` of the project, and not of the
   current directory (OpenSpec change `add-blood-cli-configuration`).
+- YAML for the Blood binding and its CLI. `morphir_ir` reads and writes the YAML profile of the IR (`read_yaml`, `write_yaml`) and
+  YAML document trees, and it passes the YAML cases of the Morphir Compatibility Kit. In the Morphir Blood CLI, `validate`, `migrate` and
+  `generate` read YAML files and trees, and `--input-format` selects the format. **`migrate` now writes YAML when neither
+  the name of the output nor `--output-format` selects JSON**, also for a document tree and for the standard output. The JSON results have the format of the
+  input and the output (OpenSpec change `add-blood-yaml`).
 - The release workflow and `rust:bundle` can also release an extension that is written in
   Blood: `bindings/blood/extensions.toml` declares it. `qualify:moonbit` accepts
   `--model <file>` to replace its fixtures.

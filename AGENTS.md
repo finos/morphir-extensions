@@ -88,11 +88,12 @@ A guest may import only `extism:host/env`. `rust:wasm` fails on any other import
 
 `bindings/blood/` is one [Blood](https://github.com/anomalyco/blood) workspace
 (OpenSpec changes `add-blood-ir-binding`, `add-blood-extension`, `add-blood-document-trees`,
-`add-blood-cli`, `add-blood-cli-generate`, `add-blood-cli-extensions` and `add-blood-cli-configuration`):
+`add-blood-cli`, `add-blood-cli-generate`, `add-blood-cli-extensions`, `add-blood-cli-configuration` and
+`add-blood-yaml`):
 
 | Package | Purpose |
 | --- | --- |
-| `morphir_ir` | The library: reads, writes and converts IR versions 1 to 4 |
+| `morphir_ir` | The library: reads, writes and converts IR versions 1 to 4, in JSON and YAML |
 | `morphir_ir_fs` | Document trees in directories, for `morphir_ir` |
 | `morphir_cli` | The command line program `morphir-blood`: `generate`, `migrate` and `validate`. `generate` calls `morphir_blood_gen` directly, and with `--extension` or a configuration it runs a Morphir extension |
 | `morphir_config` | Finds, reads and merges `morphir.toml` and `morphir.yaml`, for `morphir_cli`. Pure: the caller gives the variables and a function that reads a file |
@@ -138,6 +139,8 @@ MISE_ENV=blood mise run blood:sdk-spec      # after a change of the morphir-elm 
   A test compares their names and types with `morphir_sdk`. List each function that
   `morphir_sdk` does not have in its README.
 - `morphir_mck_adapter/allowed-failing.json` stays empty. Fix the library instead.
+- All IR rules are in the JSON reader and writer. `morphir_ir/codec/yaml_reader.blood` and `yaml_writer.blood` only change YAML
+  to JSON text and back, so a new node kind needs no change there.
 - Give each new node kind with children its own `@inline(never)` function in the
   readers, writers and conversion. One large function uses too much stack at the
   depth limit.

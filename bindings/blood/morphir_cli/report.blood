@@ -56,7 +56,7 @@ pub struct Diagnostic {
     pub path: str
     /// The full Morphir name of the definition, when the problem is in one and has no pointer.
     pub definition: Option<str> = .None
-    /// The place in the text, when the file is not JSON.
+    /// The place in the text, when the text is not correct JSON or YAML.
     pub position: Option<std.json.Location> = .None
 }
 
@@ -65,7 +65,7 @@ pub struct Diagnostic {
 pub enum Success {
     Help { text: str }
     Version { text: str }
-    Validated { input: str, layout: Layout, version: morphir_ir.FormatVersion, distribution: str }
+    Validated { input: str, layout: Layout, format: Format, version: morphir_ir.FormatVersion, distribution: str }
     /// A model for the standard output.
     Model { text: str }
     Migrated {
@@ -75,11 +75,14 @@ pub enum Success {
         output_version: morphir_ir.FormatVersion
         input_layout: Layout
         output_layout: Layout
+        input_format: Format
+        output_format: Format
         file_count: u64
     }
     Generated {
         input: str
         input_layout: Layout
+        input_format: Format
         input_version: morphir_ir.FormatVersion
         target: str
         /// The configuration files of the run.
@@ -241,9 +244,10 @@ priv fn write_success(mut w: std.json.Writer, success: Success, extension: Optio
     match success {
         .Help { text } => { w.field_str("help", text) }
         .Version { text } => { w.field_str("version", text) }
-        .Validated { input, layout, version, distribution } => {
+        .Validated { input, layout, format, version, distribution } => {
             w.field_str("input", input)
             w.field_str("layout", layout.text())
+            w.field_str("format", format.text())
             w.field_str("version", version.text())
             w.field_str("distribution", distribution)
             w.key("checks")
@@ -252,18 +256,21 @@ priv fn write_success(mut w: std.json.Writer, success: Success, extension: Optio
             w.end_array()
         }
         .Model { text } => { w.field_str("model", text) }
-        .Migrated { input, output, input_version, output_version, input_layout, output_layout, file_count } => {
+        .Migrated { input, output, input_version, output_version, input_layout, output_layout, input_format, output_format, file_count } => {
             w.field_str("input", input)
             w.field_str("output", output)
             w.field_str("inputVersion", input_version.text())
             w.field_str("outputVersion", output_version.text())
             w.field_str("inputLayout", input_layout.text())
             w.field_str("outputLayout", output_layout.text())
+            w.field_str("inputFormat", input_format.text())
+            w.field_str("outputFormat", output_format.text())
             w.field_u64("fileCount", file_count)
         }
-        .Generated { input, input_layout, input_version, target, configuration, output, paths, installation } => {
+        .Generated { input, input_layout, input_format, input_version, target, configuration, output, paths, installation } => {
             w.field_str("input", input)
             w.field_str("inputLayout", input_layout.text())
+            w.field_str("inputFormat", input_format.text())
             w.field_str("inputVersion", input_version.text())
             w.field_str("target", target)
             write_extension(mut w, extension)

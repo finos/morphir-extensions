@@ -20,10 +20,6 @@ priv fn Target.major(t: Target) -> u64 {
     match t { .Latest | .V4 => 4, .Classic | .V3 => 3, .V2 => 2, .V1 => 1 }
 }
 
-/// The formats that this version knows.
-@derive(cli.Value, Copy, Eq, Show)
-pub enum Format { Json }
-
 /// Content that a user can permit to go away.
 @derive(cli.Value, Copy, Eq, Show)
 pub enum Content { SourceLocations, PackageVersion }
@@ -31,7 +27,7 @@ pub enum Content { SourceLocations, PackageVersion }
 /// The options of `migrate`.
 @derive(cli.Command)
 pub struct Migrate {
-    @cli.Command(positional: true, help: "A JSON file, or the directory of a JSON document tree")
+    @cli.Command(positional: true, help: "A JSON or YAML file, or the directory of a document tree")
     input: str,
     @cli.Command(short: "o", value_name: "PATH", help: "The file or directory to write. Without it, the model goes to the standard output")
     output: Option<str>,
@@ -39,9 +35,9 @@ pub struct Migrate {
     target_version: Target,
     @cli.Command(value_name: "LAYOUT", help: "One file or a document tree. Default: a tree for a directory, and for a name that ends with / or .morphir-dist")
     output_layout: Option<Layout>,
-    @cli.Command(value_name: "FORMAT", help: "The format of the input, for a file with another extension")
+    @cli.Command(value_name: "FORMAT", help: "The format of the input file. Default: the extension of the file, or else its content")
     input_format: Option<Format>,
-    @cli.Command(value_name: "FORMAT", help: "The format of the output")
+    @cli.Command(value_name: "FORMAT", help: "The format of the output. Default: the extension of the output file, or else yaml")
     output_format: Option<Format>,
     @cli.Command(long: "drop", value_name: "CONTENT", help: "Permit the loss of this content. You can give the option more than one time")
     dropped: Vec<Content>,
@@ -49,9 +45,9 @@ pub struct Migrate {
     replace: bool,
     @cli.Command(value_name: "LENGTH", help: "The longest path in a document tree. Default: the value of the input tree, or 4000")
     path_budget: Option<u64>,
-    @cli.Command(help: "Write each document on one line")
+    @cli.Command(help: "Write each JSON document on one line")
     no_indent: bool,
-    @cli.Command(help: "With --output, write the result as JSON to the standard output")
+    @cli.Command(help: "With --output, write the result as JSON to the standard output. Without it, write the model as JSON")
     json: bool,
 }
 
@@ -70,9 +66,9 @@ pub fn migrate(options: Migrate) -> Outcome needs { ModelInput, ModelOutput } {
         return Report { command: "migrate", end: .Failed { error: .Syntax, message: "error: $message" }, diagnostics: [] }.outcome(json)
     }
     if options.output is .Some(path) && layout == Layout.SingleFile && has_other_format(path) {
-        return OutputError { path: "$path", message: "this version writes only JSON; use a name that ends with .json" }.report("migrate").outcome(json)
+        return OutputError { path: "$path", message: "this program writes only JSON and YAML; use a name that ends with .json, .yaml or .yml" }.report("migrate").outcome(json)
     }
-    let model = ModelInput.load(options.input, options.input_format is .Some(_)) catch { e => { return e.report("migrate").outcome(json) } }
+    let model = ModelInput.load(options.input, options.input_format) catch { e => { return e.report("migrate").outcome(json) } }
     let done = converted(options, layout, model.file) catch { r => { return refused(options.input, r).outcome(json) } }
     let files = documents(options, layout, model.path_budget, done.file) catch { r => { return refused(options.input, r).outcome(json) } }
     let diagnostics = model.warnings.clone()
@@ -95,6 +91,8 @@ pub fn migrate(options: Migrate) -> Outcome needs { ModelInput, ModelOutput } {
             output_version: layout.version(done.file)
             input_layout: model.layout
             output_layout: layout
+            input_format: model.format
+            output_format: options.format(layout)
             file_count: files.len()
         })
         diagnostics
@@ -116,8 +114,42 @@ priv fn Migrate.layout(m: Migrate) -> Layout needs { ModelOutput } {
     if path.ends_with("/") || path.ends_with(".morphir-dist") || ModelOutput.is_directory(path) { .Tree } else { .SingleFile }
 }
 
+/// The format that the name of the output tells. The name of a directory tells nothing.
+priv fn Migrate.named_format(m: Migrate, layout: Layout) -> Option<Format> {
+    if layout == Layout.SingleFile && m.output is .Some(path) { Format.of_name(path) } else { .None }
+}
+
+/// The format of the output. YAML is the primary format of `migrate` in finos/morphir.
+priv fn Migrate.format(m: Migrate, layout: Layout) -> Format {
+    let usual: Format = if m.json && m.output is .None { .Json } else { .Yaml }
+    m.output_format ?? m.named_format(layout) ?? usual
+}
+
 /// Options that cannot be together.
 priv fn Migrate.conflict(m: Migrate, layout: Layout) -> Option<str> {
+    if m.layout_conflict(layout) is .Some(message) { return .Some(message) }
+    m.format_conflict(layout)
+}
+
+priv fn Migrate.format_conflict(m: Migrate, layout: Layout) -> Option<str> {
+    let path = m.output ?? ""
+    if m.output_format is .Some(format) {
+        if m.named_format(layout) is .Some(named) && named != format {
+            return .Some("--output-format ${format.text()} does not agree with the name $path; change one of them")
+        }
+        if m.json && m.output is .None && format != Format.Json {
+            return .Some("without --output, --json writes the model as JSON, which does not agree with --output-format ${format.text()}; remove one of them")
+        }
+    }
+    if !m.no_indent || m.format(layout) == Format.Json { return .None }
+    let solution: str = if m.output_format is .Some(_) { "remove one of them" }
+        else if m.named_format(layout) is .Some(_) { "use a name that ends with .json, or remove the option" }
+        else if m.output is .None { "add --json or --output-format json, or remove the option" }
+        else { "add --output-format json, or remove the option" }
+    .Some("--no-indent is only for JSON, and the output is YAML; $solution")
+}
+
+priv fn Migrate.layout_conflict(m: Migrate, layout: Layout) -> Option<str> {
     if layout == Layout.SingleFile {
         if m.replace { return .Some("--replace is only for a document tree; add --output-layout vfs, or remove the option") }
         if m.path_budget is .Some(_) { return .Some("--path-budget is only for a document tree; add --output-layout vfs, or remove the option") }
@@ -184,12 +216,18 @@ priv fn without_version(options: Migrate, layout: Layout, file: morphir_ir.File,
 
 /// The files of the output. One file has no path here.
 priv fn documents(options: Migrate, layout: Layout, input_budget: Option<u64>, file: morphir_ir.File) -> Vec<morphir_ir.TreeFile> fails { morphir_ir.Refusal } {
+    let format = options.format(layout)
     let files: Vec<morphir_ir.TreeFile> = match layout {
-        .SingleFile => [morphir_ir.TreeFile { path: "", text: morphir_ir.write(file)? }],
+        .SingleFile => [morphir_ir.TreeFile { path: "", text: match format { .Json => morphir_ir.write(file)?, .Yaml => morphir_ir.write_yaml(file)? } }],
         .Tree => {
             let usual = morphir_ir.TreeOptions {}
-            morphir_ir.write_tree(file, morphir_ir.TreeOptions { path_budget: options.path_budget ?? input_budget ?? usual.path_budget })?
+            morphir_ir.write_tree(file, morphir_ir.TreeOptions {
+                path_budget: options.path_budget ?? input_budget ?? usual.path_budget
+                format: match format { .Json => .Json, .Yaml => .Yaml }
+            })?
         }
     }
+    // The library writes JSON without line breaks, and YAML in its final form.
+    if format == Format.Yaml { return files }
     files.map { f => morphir_ir.TreeFile { path: f.path.clone(), text: if options.no_indent { "${f.text}\n" } else { "${indented(f.text)}\n" } } }
 }

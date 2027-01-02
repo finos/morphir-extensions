@@ -7,9 +7,11 @@ priv struct Reading {
     options: morphir_ir.ReadOptions
     version: morphir_ir.FormatVersion
     path_budget: u64
-    /// The logical paths of the JSON files, sorted.
+    format: Format
+    /// The logical paths of the documents, sorted.
     documents: Vec<str>
-    known: Set<str>
+    /// The path of each document, by its logical path.
+    paths: Map<str, str>
     /// The files that a module or the manifest names.
     used: Set<str>
     /// The directories of modules with a problem. Their types and values are not known.
@@ -41,45 +43,71 @@ pub struct Content {
     pub version: morphir_ir.FormatVersion
     pub distribution: morphir_ir.Distribution
     pub path_budget: u64
+    pub format: Format
     pub warnings: Vec<morphir_ir.Warning>
+}
+
+/// The files that can belong to the tree.
+priv struct Found {
+    format: Format
+    /// The path of each document that has the format of the manifest, by its logical path.
+    paths: Map<str, str>
+    /// The paths of the files in the other format.
+    others: Vec<str>
+}
+
+/// Finds the format and the files. Fails when it is not clear which file is a document.
+priv fn find_files(paths: Vec<str>) -> Found fails { morphir_ir.TreeRefusal } {
+    let sorted = paths.clone()
+    sorted.sort()
+    let all: Vec<str> = []
+    let manifests: Vec<str> = []
+    let problems: Vec<morphir_ir.Refusal> = []
+    for path in sorted {
+        let .Some(d) = document(path) else { continue }
+        let at = place(d.logical)
+        if at == Place.Outside { continue }
+        if all.len() > 0 && all[all.len() - 1] == path {
+            problems.push(shape(d.logical, "the source gives the file ${path} two times"))
+            continue
+        }
+        if at == Place.Manifest { manifests.push(path.clone()) }
+        all.push(path.clone())
+    }
+    if problems.len() > 0 { fail morphir_ir.TreeRefusal { problems } }
+    if manifests.is_empty() {
+        fail morphir_ir.TreeRefusal { problems: [missing(MANIFEST, "the tree has no file manifest.json, manifest.yaml or manifest.yml")] }
+    }
+    if manifests.len() > 1 {
+        fail morphir_ir.TreeRefusal { problems: [shape(MANIFEST, "a tree has one manifest, but this tree has ${std.text.join(manifests, " and ")}")] }
+    }
+    let format: Format = if manifests[0].ends_with(".json") { .Json } else { .Yaml }
+    let found = Found { format, paths: Map.new(), others: [] }
+    for path in all {
+        let .Some(d) = document(path) else { continue }
+        if d.format != format {
+            found.others.push(path.clone())
+            continue
+        }
+        if found.paths.get_view(d.logical) is .Some(first) {
+            problems.push(shape(d.logical, "the tree has the files ${first} and ${path} for one document"))
+        } else {
+            found.paths.insert(d.logical, path.clone())
+        }
+    }
+    if problems.len() > 0 { fail morphir_ir.TreeRefusal { problems } }
+    found
 }
 
 /// Reads the tree. `morphir_ir.read_tree` is the function for programs.
 pub fn read_all(options: morphir_ir.ReadOptions) -> Content needs { morphir_ir.TreeSource } fails { morphir_ir.TreeRefusal, morphir_ir.SourceError } {
+    let found = find_files(morphir_ir.TreeSource.paths()?)?
     let documents: Vec<str> = []
-    let yaml: Vec<str> = []
-    let twice: Vec<morphir_ir.Refusal> = []
-    let known: Set<str> = Set.new()
-    let paths = morphir_ir.TreeSource.paths()?
-    paths.sort()
-    let last: Option<str> = .None
-    for path in paths {
-        let .Some(d) = document(path) else { continue }
-        let at = place(d.logical)
-        if at == Place.Outside { continue }
-        if last is .Some(l) && l == path {
-            twice.push(shape(d.logical, "the source gives the file ${path} two times"))
-            continue
-        }
-        last = .Some(path.clone())
-        match d.format {
-            .Json => {
-                known.insert(d.logical.clone())
-                documents.push(d.logical)
-            }
-            .Yaml => {
-                if at == Place.Manifest {
-                    fail morphir_ir.TreeRefusal { problems: [shape(MANIFEST, "the tree has the file ${path}, but this library reads JSON trees, with only the file manifest.json")] }
-                }
-                yaml.push(path.clone())
-            }
-        }
-    }
-    if twice.len() > 0 { fail morphir_ir.TreeRefusal { problems: twice } }
+    for logical in found.paths.keys() { documents.push(logical.clone()) }
     documents.sort()
 
     let t = Reading {
-        options: options.clone(), version: CLASSIC, path_budget: MIN_PATH_BUDGET, documents, known
+        options: options.clone(), version: CLASSIC, path_budget: MIN_PATH_BUDGET, format: found.format, documents, paths: found.paths.clone()
         used: Set.new(), hidden: Set.new(), problems: [], warnings: []
     }
     let manifest = open_manifest(mut t)?
@@ -88,19 +116,16 @@ pub fn read_all(options: morphir_ir.ReadOptions) -> Content needs { morphir_ir.T
     // A Library needs nothing of version 3.1, so its file has version 3.
     let version = if manifest.version.major == 3 && manifest.kind == Kind.Library { morphir_ir.FormatVersion { major: 3 } } else { manifest.version }
     let distribution: morphir_ir.Distribution = if manifest.version.major == 3 { .Classic { body: classic_body(mut t, manifest)? } } else { .V4 { body: v4_body(mut t, manifest)? } }
-    find_unused(mut t, manifest, yaml)
+    find_unused(mut t, manifest, found.others)
     if t.problems.len() > 0 { fail morphir_ir.TreeRefusal { problems: t.problems.clone() } }
-    Content { version, distribution, path_budget: manifest.path_budget, warnings: t.warnings.clone() }
+    Content { version, distribution, path_budget: manifest.path_budget, format: found.format, warnings: t.warnings.clone() }
 }
 
 priv fn open_manifest(mut t: Reading) -> Manifest needs { morphir_ir.TreeSource } fails { morphir_ir.TreeRefusal, morphir_ir.SourceError } {
-    if !t.known.contains(MANIFEST) {
-        fail morphir_ir.TreeRefusal { problems: [missing(MANIFEST, "the tree has no file manifest.json")] }
-    }
     t.used.insert(MANIFEST.clone())
-    let text = morphir_ir.TreeSource.read("${MANIFEST}${JSON}")?
+    let bytes = morphir_ir.TreeSource.read(t.path(MANIFEST))?
     let r = morphir_ir.codec.Reader.for_file(MANIFEST)
-    let manifest = manifest_of(mut r, text, t.options) catch { e => { fail morphir_ir.TreeRefusal { problems: [e] } } }
+    let manifest = try { manifest_of(mut r, t.json(MANIFEST, bytes)?, t.options)? } catch { e => { fail morphir_ir.TreeRefusal { problems: [e] } } }
     keep_warnings(mut t, r)
     manifest
 }
@@ -259,8 +284,8 @@ priv fn read_listed<T: Entry>(mut t: Reading, dir: str, kind: EntryKind, move li
             let out: Vec<T> = []
             for name in names {
                 let logical = entry_path(dir, stems.get_cloned(name.text()) ?? escape(name), kind)
-                if !t.known.contains(logical) {
-                    t.problems.push(missing(logical, "the file of the module has the name ${name.text()}, but there is no file ${logical}${JSON}"))
+                if !t.paths.contains(logical) {
+                    t.problems.push(missing(logical, "the file of the module has the name ${name.text()}, but there is no file ${logical}${t.format.extension()}"))
                     continue
                 }
                 let .Some(text) = use_file(mut t, logical)? else { continue }
@@ -288,23 +313,39 @@ priv fn keep_warnings(mut t: Reading, r: morphir_ir.codec.Reader) {
     for w in r.warnings { t.warnings.push(w.clone()) }
 }
 
-/// Gets the text of a file that the tree names. `.None` when its path is too long, which is then
-/// the problem of this file.
+/// The path of a document that the tree has.
+priv fn Reading.path(t: Reading, logical: str) -> str { t.paths.get_cloned(logical) ?? "${logical}${t.format.extension()}" }
+
+/// The content of a file as JSON text. A problem has the path of the file.
+priv fn Reading.json(t: Reading, logical: str, move bytes: Vec<u8>) -> Vec<u8> fails { morphir_ir.Refusal } {
+    match t.format {
+        .Json => bytes,
+        .Yaml => std.bytes.of_str(morphir_ir.codec.yaml_to_json(bytes, t.options.max_depth) catch { r => { fail in_file(logical, r) } }),
+    }
+}
+
+/// Gets the content of a file that the tree names, as JSON text. `.None` when its path is too long or
+/// its YAML is wrong, which is then the problem of this file.
 priv fn use_file(mut t: Reading, logical: str) -> Option<Vec<u8>> needs { morphir_ir.TreeSource } fails { morphir_ir.SourceError } {
     t.used.insert(logical.clone())
-    let length = logical.len() + JSON.len()
+    let path = t.path(logical)
+    let length = path.len()
     if length > t.path_budget {
         t.problems.push(shape(logical, "the path with its extension has ${length} characters, but the path budget of the manifest is ${t.path_budget}"))
         return .None
     }
-    .Some(morphir_ir.TreeSource.read("${logical}${JSON}")?)
+    let bytes = morphir_ir.TreeSource.read(path)?
+    .Some(t.json(logical, bytes) catch { e => {
+        t.problems.push(e)
+        return .None
+    } })
 }
 
 // Files that belong to nothing ----------------------------------------------------------------
 
-/// Reports each file of `pkg/` and `deps/` that no file of the tree names. `yaml` has the paths of
-/// the YAML files.
-priv fn find_unused(mut t: Reading, m: Manifest, yaml: Vec<str>) {
+/// Reports each file of `pkg/` and `deps/` that no file of the tree names. `others` has the paths of
+/// the files in the other format.
+priv fn find_unused(mut t: Reading, m: Manifest, others: Vec<str>) {
     let packages: Vec<str> = [package_dir(.Package, m.package)]
     for name in m.dependencies { packages.push(package_dir(.Dependencies, name)) }
     let unused: Vec<morphir_ir.Refusal> = []
@@ -315,21 +356,21 @@ priv fn find_unused(mut t: Reading, m: Manifest, yaml: Vec<str>) {
         if is_package_file(logical, packages) {
             t.warnings.push(morphir_ir.Warning {
                 code: .TreeFileIgnored, path: "${logical}#"
-                message: "${logical}${JSON} describes the package and is not a part of the IR"
+                message: "${t.path(logical)} describes the package and is not a part of the IR"
             })
             continue
         }
         unused.push(shape(logical, why_unused(t, at, packages)))
     }
-    for path in yaml {
+    for path in others {
         let .Some(d) = document(path) else { continue }
-        unused.push(shape(d.logical, "the tree has the file ${path}, but all files of a tree must have the format of its manifest, which is JSON"))
+        unused.push(shape(d.logical, "the tree has the file ${path}, but all files of a tree must have the format of its manifest, which is ${format_name(t.format)}"))
     }
     unused.sort_by { (a: morphir_ir.Refusal, b: morphir_ir.Refusal) -> Ordering => a.path.cmp(b.path) }
     for problem in unused { t.problems.push(problem.clone()) }
 }
 
-/// True for `package.json` directly in the directory of a package.
+/// True for the document `package` directly in the directory of a package.
 priv fn is_package_file(logical: str, packages: Vec<str>) -> bool {
     for dir in packages {
         if logical == "${dir}/package" { return true }
@@ -341,8 +382,8 @@ priv fn why_unused(t: Reading, at: Place, packages: Vec<str>) -> str {
     match at {
         .Entry { dir, .. } => {
             if !in_package(dir, packages) { return no_package(dir) }
-            if !t.known.contains(module_path(dir)) { return "the directory has no file module.json" }
-            "the file module.json of this directory does not have this name"
+            if !t.paths.contains(module_path(dir)) { return "the directory has no file module${t.format.extension()}" }
+            "the file module${t.format.extension()} of this directory does not have this name"
         }
         .Module { dir, .. } => if in_package(dir, packages) { "the file is not in the directory of a module" } else { no_package(dir) },
         _ => "the file is not a part of a tree",

@@ -85,29 +85,6 @@ test "a directory gives the same result as memory" {
     }
 }
 
-test "the tree cases of the compatibility kit, from a directory and from memory" {
-    provide { std.sys.Host } {
-        let text = std.sys.Fs.read_text("morphir_ir/fixtures/trees/kit-cases.json")?
-        provide { std.sys.MemFs } {
-            let doc = std.json.Doc.parse(text)?
-            let count: u64 = 0
-            let cases = doc.root().elems()
-            while cases.next(doc.root()) is .Some(c) {
-                let list = c.get("files").get()?
-                let files: Vec<morphir_ir.TreeFile> = []
-                let it = list.fields()
-                while it.next(list) is .Some(f) { files.push(morphir_ir.TreeFile { path: f.key_str(), text: morphir_ir.Json.from_node(f.value).text() }) }
-                write_directory("/case$count", files)?
-                let found = provide { Directory("/case$count") } { outcome() }
-                std.r#test.assert_eq("case $count", found, "ok: ${morphir_ir.Json.from_node(c.get("file").get()?).text()}")
-                assert found == from_memory(files)
-                count += 1
-            }
-            assert count == 11
-        }
-    }
-}
-
 test "the published trees, from a real directory" {
     provide { std.sys.Host } {
         for version in ["v3.1", "v4"] {
@@ -210,11 +187,29 @@ test "a replacement gives exactly the files of the new tree" {
     }
 }
 
+priv fn in_format(files: Vec<morphir_ir.TreeFile>, format: morphir_ir.tree.Format) -> Vec<morphir_ir.TreeFile> fails { morphir_ir.TreeRefusal, morphir_ir.Refusal } {
+    let result = morphir_ir.read_tree_files(files, morphir_ir.ReadOptions {})?
+    morphir_ir.write_tree(result.file, morphir_ir.TreeOptions { format })?
+}
+
+test "a replacement with a tree of another format" {
+    provide { std.sys.MemFs } {
+        for (old, new) in [(morphir_ir.tree.Format.Json, morphir_ir.tree.Format.Yaml), (.Yaml, .Json), (.Yaml, .Yaml)] {
+            assert replace_problem("/w/t", in_format(tree(), old)?) == "ok"
+            assert provide { Directory("/w/t") } { outcome() } == from_memory(tree())
+            std.sys.write_text("/w/t/pkg/p/m/old.value.yml", "a: 1")?
+            assert replace_problem("/w/t", in_format(new_tree(), new)?) == "ok"
+            assert provide { Directory("/w/t") } { outcome() } == from_memory(new_tree())
+            assert names("/w/t")? == "manifest${new.extension()} pkg" && names("/w/t/pkg/p")? == "n" && names("/w/t/pkg/p/n")? == "module${new.extension()}"
+        }
+    }
+}
+
 test "a replacement refuses a directory with other files" {
-    let other = "this is not a part of a JSON document tree"
+    let other = "this is not a part of a document tree"
     provide { std.sys.MemFs } {
         for file in [
-            "notes.txt", "module.json", "docs/manifest.json", "pkg/p/README.md", "pkg/p/m/x.json", "pkg/p/m/t.type.yaml",
+            "notes.txt", "module.json", "docs/manifest.json", "pkg/p/README.md", "pkg/p/m/x.json", "pkg/p/m/t.type.toml", "pkg/p/m/x.yaml",
             "pkg/manifest.json", "deps/a/@/b/.type.json", ".git/config",
         ] {
             write_directory("/w/t", tree())?

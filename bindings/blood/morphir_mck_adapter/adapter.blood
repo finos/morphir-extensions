@@ -45,11 +45,11 @@ pub fn answer(line: [u8]) -> Answer {
         "capabilities" => .Text { json: capabilities(id) },
         "decode" => {
             let result = decode(root) catch { p => { return .Text { json: problem_text(id, p) } } }
-            .Text { json: decoded_text(id, result) }
+            .Text { json: decoded_text(id, member(root, "profile"), result) }
         }
         "readTree" => {
             let result = read_tree(root) catch { p => { return .Text { json: problem_text(id, p) } } }
-            .Text { json: decoded_text(id, result) }
+            .Text { json: decoded_text(id, member(root, "profile"), result) }
         }
         "writeTree" => {
             let files = write_tree(root) catch { p => { return .Text { json: problem_text(id, p) } } }
@@ -90,7 +90,7 @@ priv fn capabilities(id: str) -> str {
     o.key("versions")
     o.raw("[3,4]")
     o.key("profiles")
-    o.raw("[\"json\"]")
+    o.raw("[\"json\",\"yaml\"]")
     o.key("layouts")
     o.raw("[\"single\",\"tree\"]")
     o.key("paths")
@@ -125,7 +125,8 @@ priv fn problem_text(id: str, p: Problem) -> str {
     o.finish()
 }
 
-priv fn decoded_text(id: str, d: Decoded) -> str {
+/// The answer for a node, with its canonical text in the profile of the request.
+priv fn decoded_text(id: str, profile: str, d: Decoded) -> str {
     let o = morphir_ir.codec.Out.new()
     o.open_object()
     o.key("id")
@@ -136,8 +137,9 @@ priv fn decoded_text(id: str, d: Decoded) -> str {
     o.str(d.kind)
     o.key("canonical")
     o.open_object()
-    o.key("json")
-    o.str(spaced(d.json))
+    o.key(profile)
+    // Each text comes from a writer of the library, so it is correct JSON.
+    o.str(if profile == "yaml" { morphir_ir.codec.json_to_yaml(d.json) ?? "" } else { spaced(d.json) })
     o.close_object()
     o.key("warnings")
     o.open_array()
@@ -157,10 +159,11 @@ priv fn decoded_text(id: str, d: Decoded) -> str {
 }
 
 priv fn problem_of(r: morphir_ir.Refusal) -> Problem {
-    let stage: str = match r.code {
+    // The library gives a position only for a text that the profile does not permit.
+    let stage: str = if r.position is .Some(_) { "syntax" } else { match r.code {
         .InvalidJson | .NestingTooDeep | .DuplicateMember | .DuplicateFormatVersion => "syntax",
         _ => "normalization",
-    }
+    } }
     Problem { code: r.code.text(), stage, path: r.path.clone(), message: r.message.clone() }
 }
 
@@ -181,11 +184,20 @@ priv fn other_version(wanted: str) -> Problem {
     Problem { code: "version_mismatch", stage: "semantic", path: "/formatVersion", message: "the file does not have version ${wanted}" }
 }
 
+/// The input of a request as JSON text.
+priv fn json_input(request: std.json.DocNode, profile: str) -> str fails { Problem } {
+    let input = member(request, "input")
+    match profile {
+        "json" => input,
+        "yaml" => morphir_ir.codec.yaml_to_json(input, 1000) catch { r => { fail problem_of(r) } },
+        _ => fail semantic("unsupported_profile", "this binding reads json and yaml, not ${profile}"),
+    }
+}
+
 priv fn decode(request: std.json.DocNode) -> Decoded fails { Problem } {
     let profile = member(request, "profile")
-    if profile != "json" { fail semantic("unsupported_profile", "this binding reads json, not ${profile}") }
     let node = member(request, "node")
-    let input = member(request, "input")
+    let input = json_input(request, profile)?
     let version = version_member(request)
     let strip = is_stripped(request)
     if node == "IRFile" || node == "Distribution" {

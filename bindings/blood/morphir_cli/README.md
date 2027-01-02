@@ -18,7 +18,7 @@ mise exec "github:anomalyco/blood@0.0.30" -- blood build morphir_cli.main -o mor
 The build needs Linux x86-64, macOS arm64 or Windows x86-64, and a C compiler. The first build downloads
 [Wasmtime](../morphir_extension_host/README.md#build).
 
-A model is one JSON file (IR versions 1, 2, 3.0, 3.1 and 4.0), or the directory of a JSON document
+A model is one JSON or YAML file (IR versions 1, 2, 3.0, 3.1 and 4.0), or the directory of a document
 tree (3.1 and 4.0). The path of a model must be UTF-8 text. Nobody tested the program on Windows.
 
 ## Check a model
@@ -48,9 +48,29 @@ orders.morphir-dist/deps/morphir/_sdk/@/basics/int.type.json: error[missing_memb
 2 problems in 2 files
 ```
 
+## Formats
+
+Each command reads JSON and YAML. For one file, the first of these that gives an answer decides:
+
+1. The option `--input-format`, with `json` or `yaml`
+2. The extension: `.json`, `.yaml` or `.yml`
+3. The content: a text that starts with `{` or `[` is JSON, and each other text is YAML
+
+A document tree has one format, and its manifest decides: `manifest.json`, `manifest.yaml` or `manifest.yml`. A tree does not use
+`--input-format`. The program does not read Ion.
+
+The YAML is the [YAML profile](https://github.com/finos/morphir/blob/main/docs/spec/ir/schemas/v4/yaml-profile.md) of the IR, which is a
+small part of YAML. For example, it has no anchors. A problem in the YAML has its line and column:
+
+```console
+$ morphir-blood validate anchor.yaml
+anchor.yaml:4:18: error[unsupported_yaml_feature] at /distribution/Library/packageName: anchors and aliases are not part of the profile
+1 problem in 1 file
+```
+
 ## Migrate a model
 
-`migrate` converts a model to another IR version, and writes it as one JSON file or as a document tree:
+`migrate` converts a model to another IR version, and writes it as one file or as a document tree:
 
 ```console
 $ morphir-blood migrate morphir-ir.json --output model.json
@@ -64,6 +84,22 @@ Migration complete: morphir-ir.json (3.0.0) to model.morphir-dist (4.0.0)
 
 Without `--output`, the model goes to the standard output as one file.
 
+The extension of the output file selects the format. **Without an extension or an option, the format is YAML**, also for a
+document tree and for the standard output:
+
+| Command line | Format of the output |
+| --- | --- |
+| `migrate a.json --output b.json` | JSON |
+| `migrate a.json --output b.yaml`, or `b.yml` | YAML |
+| `migrate a.json --output b` | YAML |
+| `migrate a.json --output b.morphir-dist` | YAML |
+| `migrate a.json` | YAML |
+| `migrate a.json --json` | JSON |
+| Each of these with `--output-format json` | JSON. With `b.yaml`, it is an error |
+
+For a program that reads only JSON, such as `morphir-elm`, give a name that ends with `.json`. Use JSON also for a very large version 3 model:
+the .NET CLI refuses a YAML file with too many parts.
+
 | Option | Meaning |
 | --- | --- |
 | `-o`, `--output <PATH>` | The file or directory to write. An existing file is replaced |
@@ -72,10 +108,10 @@ Without `--output`, the model goes to the standard output as one file.
 | `--path-budget <LENGTH>` | The longest path in a tree, at least 64. A longer name gets a short file name. The default is the value of the input tree, or 4000. Use 200 for a tree that must also work on Windows |
 | `--target-version <VERSION>` | `latest` (the default, version 4), `v4`, `classic` (version 3), `v3`, `v2` or `v1`, or only the number |
 | `--drop <CONTENT>` | Permits the loss of `source-locations` or `package-version`. You can give it two times |
-| `--no-indent` | Writes each JSON document on one line |
-| `--input-format json` | Reads a file with another extension, such as `model.yaml`, as JSON |
-| `--output-format json` | The only format now. Give it, or a name that ends with `.json`: the default can change when the program can write YAML |
-| `--json` | With `--output`, writes the result as JSON. Without `--output`, it changes nothing |
+| `--no-indent` | Writes each JSON document on one line. With YAML, it is an error |
+| `--input-format <FORMAT>` | The [format](#formats) of the input file: `json` or `yaml` |
+| `--output-format <FORMAT>` | `json` or `yaml`. It must agree with the extension of the output file |
+| `--json` | With `--output`, writes the [result](#json-results) as JSON. Without `--output`, writes the model as JSON |
 
 - A model that already has the major version keeps its exact version, for example 3.1.0 with `v3`.
   A version 3 tree always has version 3.1.0, and versions 1 and 2 have no trees.
@@ -94,12 +130,12 @@ located.json: error[unsupported_attributes_downgrade] at /modules/m/types/t/tpe:
 - After an error, the output has its old content, or the message says where the old tree is. A
   symbolic link as output is refused.
 
-`--replace` removes only the files of a JSON document tree. When the directory has another file, the
+`--replace` removes only the files of a document tree, in JSON or in YAML. When the directory has another file, the
 program changes nothing:
 
 ```console
 $ morphir-blood migrate morphir-ir.json --output shared.morphir-dist --replace
-shared.morphir-dist/README.md: error[cannot_write]: this is not a part of a JSON document tree
+shared.morphir-dist/README.md: error[cannot_write]: this is not a part of a document tree
 ```
 
 ## Generate Blood code
@@ -111,7 +147,7 @@ $ morphir-blood generate pricing.json
 Generated Blood code: pricing.json (4.0.0) to .morphir/out/generate/blood.dest (23 files)
 ```
 
-The model can have each version and layout that `validate` accepts.
+The model can have each version, layout and format that `validate` accepts.
 [The extension](../morphir_blood_extension/README.md) describes the code and what it supports.
 
 | Option | Meaning |
@@ -121,7 +157,7 @@ The model can have each version and layout that `validate` accepts.
 | `--target blood` | What to generate. `blood` is the default, and the only target without an extension |
 | `--config <FILE>` | The [configuration file](#configuration) of the project. Without the option, the program searches for it |
 | `--out-dir <DIRECTORY>` | The out directory. Without the option, it is the value of the environment variable `MORPHIR_OUT_DIR`, or of `workspace.out_dir` in the configuration, or `.morphir/out`. The last two start at the directory of the project or workspace |
-| `--input-format json` | Reads a file with another extension, such as `model.yaml`, as JSON |
+| `--input-format <FORMAT>` | The [format](#formats) of the input file: `json` or `yaml` |
 | `--json` | Writes the result as JSON |
 
 The files are in the
@@ -235,7 +271,7 @@ $ morphir-blood generate pricing.json --extension morphir-avro-0.4.0.wasm
 error: morphir-avro 0.4.0 has no target `blood`; it has `avro`. Select it with --target
 ```
 
-- The extension gets the model in its own version, or in the newest version that it accepts. The program gives a
+- The extension gets the model as JSON, also when your file is YAML. It gets the model in its own version, or in the newest version that it accepts. The program gives a
   warning for each thing that goes away in this conversion.
 - The extension [cannot use](../morphir_extension_host/README.md#what-an-extension-can-do) your files, the network or the
   environment. Use only extensions of authors that you trust.
@@ -352,9 +388,9 @@ The document has the profile `morphir/command-result` of the
 | --- | --- |
 | `command` | `validate`, `migrate`, `generate`, or `morphir-blood` for the help, the version and a wrong command line |
 | `state`, `exitCode` | `succeeded` with 0, or `failed` with 1 or 2 |
-| `result` | Only after success. For `validate`: `input`, `layout` (`single-file` or `vfs`), `version`, `distribution` (`Library`, `Specs` or `Application`) and `checks`, which is always `["structure"]`. For `migrate`: `input`, `output`, `inputVersion`, `outputVersion`, `inputLayout`, `outputLayout` and `fileCount`. For `generate`: `input`, `inputLayout`, `inputVersion`, `target`, `output` (the directory of the code) and `paths` (its files). With `--output`, also `installed`, with `directory`, `writtenPaths`, `unchangedPaths` and `removedPaths`. With an extension, also `extension`, with `id`, `version`, `path` and `sha256`. With configuration files, also `configuration` with their names |
+| `result` | Only after success. For `validate`: `input`, `layout` (`single-file` or `vfs`), `format` (`json` or `yaml`), `version`, `distribution` (`Library`, `Specs` or `Application`) and `checks`, which is always `["structure"]`. For `migrate`: `input`, `output`, `inputVersion`, `outputVersion`, `inputLayout`, `outputLayout`, `inputFormat`, `outputFormat` and `fileCount`. For `generate`: `input`, `inputLayout`, `inputFormat`, `inputVersion`, `target`, `output` (the directory of the code) and `paths` (its files). With `--output`, also `installed`, with `directory`, `writtenPaths`, `unchangedPaths` and `removedPaths`. With an extension, also `extension`, with `id`, `version`, `path` and `sha256`. With configuration files, also `configuration` with their names |
 | `error` | Only after a failure: a `message` and a `code`, which is `syntax`, `cannot_read`, `invalid_model`, `cannot_convert`, `cannot_generate`, `cannot_write`, `configuration_invalid` or `extension_failed`. If the extension told its name, also `extension` |
-| `diagnostics` | The problems and warnings. Each has `severity`, `code`, `message`, `file` and `path`, and also `line` and `column` when the file is not JSON, or `definition` when the problem is in a definition, such as `p:a#t` |
+| `diagnostics` | The problems and warnings. Each has `severity`, `code`, `message`, `file` and `path`, and also `line` and `column` when the text is not correct JSON or YAML, or `definition` when the problem is in a definition, such as `p:a#t` |
 
 The `severity` is `error` or `warning`, and for a message of an extension also `info` or `hint`. The codes of problems in a model are the codes of
 [`morphir_ir`](../morphir_ir/README.md). An extension has its own codes. Its message without a code gets `extension_message`.

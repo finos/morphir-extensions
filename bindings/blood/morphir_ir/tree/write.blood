@@ -6,6 +6,7 @@ namespace morphir_ir.tree
 priv struct Writing {
     version: morphir_ir.FormatVersion
     path_budget: u64
+    format: Format
     files: Vec<morphir_ir.TreeFile>
 }
 
@@ -19,12 +20,12 @@ priv fn cannot_write(code: morphir_ir.Code, path: str, message: str) -> morphir_
 }
 
 /// Writes the tree. `morphir_ir.write_tree` is the function for programs.
-pub fn write_all(version: morphir_ir.FormatVersion, distribution: morphir_ir.Distribution, path_budget: u64) -> Vec<morphir_ir.TreeFile> fails { morphir_ir.Refusal } {
-    check_path_budget(path_budget)?
+pub fn write_all(version: morphir_ir.FormatVersion, distribution: morphir_ir.Distribution, options: morphir_ir.TreeOptions) -> Vec<morphir_ir.TreeFile> fails { morphir_ir.Refusal } {
+    check_path_budget(options.path_budget)?
     if version.major < 3 {
         fail cannot_write(.UnsupportedFormatVersionMajor, "", "version ${version.major} has no document trees; convert the file to version 3 first")
     }
-    let w = Writing { version: if version.major == 3 { CLASSIC } else { version }, path_budget, files: [] }
+    let w = Writing { version: if version.major == 3 { CLASSIC } else { version }, path_budget: options.path_budget, format: options.format, files: [] }
     match distribution {
         .Classic { body } => w.classic(body)?,
         .V4 { body } => w.v4(body)?,
@@ -113,14 +114,19 @@ priv fn Writing.v4_specifications(mut w: Writing, root: Root, package: morphir_i
 
 // The files -----------------------------------------------------------------------------------
 
-priv fn Writing.add(mut w: Writing, logical: str, text: str) {
-    w.files.push(morphir_ir.TreeFile { path: "${logical}${JSON}", text: text.clone() })
+/// Adds a file. `json` is its content.
+priv fn Writing.add(mut w: Writing, logical: str, move json: str) fails { morphir_ir.Refusal } {
+    let text: str = match w.format {
+        .Json => json,
+        .Yaml => morphir_ir.codec.json_to_yaml(json)?,
+    }
+    w.files.push(morphir_ir.TreeFile { path: "${logical}${w.format.extension()}", text })
 }
 
 priv fn Writing.manifest(mut w: Writing, m: Manifest) fails { morphir_ir.Refusal } {
     let o = morphir_ir.codec.Out.new()
     write_manifest(mut o, m) catch { r => { fail in_file(MANIFEST, r) } }
-    w.add(MANIFEST, o.finish())
+    w.add(MANIFEST, o.finish())?
 }
 
 priv fn Writing.module<T: Entry, V: Entry>(mut w: Writing, dir: str, role: Role, name: morphir_ir.Path, access: morphir_ir.Access, doc: Option<str>, types: Vec<T>, values: Vec<V>) fails { morphir_ir.Refusal } {
@@ -138,7 +144,7 @@ priv fn Writing.module<T: Entry, V: Entry>(mut w: Writing, dir: str, role: Role,
     }
     let o = morphir_ir.codec.Out.new()
     write_module_file(mut o, w.version, file) catch { r => { fail in_file(logical, r) } }
-    w.add(logical, o.finish())
+    w.add(logical, o.finish())?
     for i in 0..types.len() { w.entry(entry_path(dir, stems.types[i], .Type), role, types[i])? }
     for i in 0..values.len() { w.entry(entry_path(dir, stems.values[i], .Value), role, values[i])? }
 }
@@ -146,7 +152,7 @@ priv fn Writing.module<T: Entry, V: Entry>(mut w: Writing, dir: str, role: Role,
 priv fn Writing.entry<T: Entry>(mut w: Writing, logical: str, role: Role, e: T) fails { morphir_ir.Refusal } {
     let o = morphir_ir.codec.Out.new()
     write_entry_file(mut o, w.version, role, e) catch { r => { fail in_file(logical, r) } }
-    w.add(logical, o.finish())
+    w.add(logical, o.finish())?
 }
 
 priv fn write_version(mut o: morphir_ir.codec.Out, version: morphir_ir.FormatVersion) {

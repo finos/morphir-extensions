@@ -1,0 +1,189 @@
+/// The canonical YAML of the IR specification: the section "Canonical writer" of the YAML profile.
+namespace morphir_ir.codec
+
+/// The longest key that YAML permits before `:`, in characters with the quotes.
+const MAX_YAML_KEY: u64 = 1024
+
+/// Writes JSON text as canonical YAML, with one line break at the end. Members keep their order and
+/// numbers keep their digits. Fails with `invalid_json`.
+pub fn json_to_yaml(json: str) -> str fails { morphir_ir.Refusal } {
+    // The caller made this text from a model, so its depth is not input from another person.
+    let doc = open(json, MAX_JSON_DEPTH)?
+    let root = doc.root()
+    let out = std.bytes.Bytes.new()
+    if is_block(root) { push_block(mut out, root, 0, false) } else { push_inline(mut out, root, false) ; out.push_byte('\n') }
+    out.to_str() ?? ""
+}
+
+const MAX_JSON_DEPTH: u64 = 1_000_000
+
+/// A list with a mapping at any depth.
+priv fn has_mapping(list: std.json.DocNode) -> bool {
+    let it = list.elems()
+    while it.next(list) is .Some(v) {
+        if v.is_object() || (v.is_array() && has_mapping(v)) { return true }
+    }
+    false
+}
+
+/// A value that starts on the next line, and not after its key.
+priv fn is_block(n: std.json.DocNode) -> bool {
+    if n.is_object() {
+        let it = n.fields()
+        return it.next(n) is .Some(_)
+    }
+    n.is_array() && has_mapping(n)
+}
+
+/// Writes the lines of a mapping or of a list. `started` means that the text already has the
+/// indentation of the first line.
+priv fn push_block(mut out: std.bytes.Bytes, n: std.json.DocNode, column: u64, started: bool) {
+    let first = started
+    if n.is_object() {
+        let it = n.fields()
+        while it.next(n) is .Some(f) {
+            if !first { push_spaces(mut out, column) }
+            first = false
+            push_key(mut out, f.key_str(), column)
+            out.push_byte(':')
+            if is_block(f.value) {
+                out.push_byte('\n')
+                push_block(mut out, f.value, column + 2, false)
+            } else {
+                out.push_byte(' ')
+                push_inline(mut out, f.value, false)
+                out.push_byte('\n')
+            }
+        }
+    } else {
+        let it = n.elems()
+        while it.next(n) is .Some(v) {
+            if !first { push_spaces(mut out, column) }
+            first = false
+            out.push_str("- ")
+            if is_block(v) {
+                push_block(mut out, v, column + 2, true)
+            } else {
+                push_inline(mut out, v, false)
+                out.push_byte('\n')
+            }
+        }
+    }
+}
+
+priv fn push_spaces(mut out: std.bytes.Bytes, count: u64) {
+    for _ in 0..count { out.push_byte(' ') }
+}
+
+/// Writes a key. A key that is too long gets the form `? key`, and the `:` is on the next line.
+priv fn push_key(mut out: std.bytes.Bytes, key: str, column: u64) {
+    let text = if key == "<<" { quoted(key) } else { scalar(key, false) }
+    if text.len() > MAX_YAML_KEY && text.char_count() > MAX_YAML_KEY {
+        out.push_str("? ")
+        out.push_str(text)
+        out.push_byte('\n')
+        push_spaces(mut out, column)
+    } else {
+        out.push_str(text)
+    }
+}
+
+/// Writes a value on the current line.
+priv fn push_inline(mut out: std.bytes.Bytes, n: std.json.DocNode, in_flow: bool) {
+    match n.kind() {
+        .Object => out.push_str("{}"),
+        .Array => {
+            out.push_byte('[')
+            let first = true
+            let it = n.elems()
+            while it.next(n) is .Some(v) {
+                if !first { out.push_str(", ") }
+                first = false
+                push_inline(mut out, v, true)
+            }
+            out.push_byte(']')
+        }
+        .Str => out.push_str(scalar(n.as_str() ?? "", in_flow)),
+        _ => out.push_str(number_text(n)),
+    }
+}
+
+priv fn scalar(text: str, in_flow: bool) -> str { if is_plain(text, in_flow) { text.clone() } else { quoted(text) } }
+
+/// Rule 4 of the canonical writer: a text has no quotes when it then has the same meaning.
+priv fn is_plain(text: str, in_flow: bool) -> bool {
+    let bytes: [u8] = text
+    if bytes.is_empty() { return false }
+    match bytes[0] {
+        ' ' | '-' | '?' | ':' | ',' | '[' | ']' | '{' | '}' | '#' | '&' | '*' | '!' | '|' | '>' | '\'' | '"' | '%' | '@' | '`' => return false,
+        _ => {}
+    }
+    let last = bytes[bytes.len() - 1]
+    if last == ' ' || last == ':' { return false }
+    for i in 0..bytes.len() {
+        let b = bytes[i]
+        if escape_length(bytes, i) > 0 { return false }
+        if b == ':' && bytes[i + 1] == ' ' { return false }
+        if b == '#' && bytes[i - 1] == ' ' { return false }
+        if in_flow && (b == '[' || b == ']' || b == '{' || b == '}' || b == ',' || b == ':' || b == '#') { return false }
+    }
+    // `...` is the end of a document.
+    if text == "..." || text.starts_with("... ") { return false }
+    resolve(text) is .Text
+}
+
+/// The number of bytes of the character at `i` when YAML does not permit it without an escape, and 0
+/// for all other characters: control characters, U+2028, U+2029, U+FEFF, U+FFFE and U+FFFF.
+priv fn escape_length(bytes: [u8], i: u64) -> u64 {
+    let b = bytes[i]
+    if b < 0x20 || b == 0x7f { return 1 }
+    if b == 0xc2 { return if bytes[i + 1] < 0xa0 { 2 } else { 0 } }
+    if b == 0xe2 { return if bytes[i + 1] == 0x80 && (bytes[i + 2] == 0xa8 || bytes[i + 2] == 0xa9) { 3 } else { 0 } }
+    if b == 0xef {
+        if bytes[i + 1] == 0xbb && bytes[i + 2] == 0xbf { return 3 }
+        if bytes[i + 1] == 0xbf && bytes[i + 2] >= 0xbe { return 3 }
+    }
+    0
+}
+
+/// The text in double quotes, with the escapes of JSON.
+priv fn quoted(text: str) -> str {
+    let bytes: [u8] = text
+    let out = std.bytes.Bytes.new()
+    out.push_byte('"')
+    let i: u64 = 0
+    while i < bytes.len() {
+        let b = bytes[i]
+        let length = escape_length(bytes, i)
+        if length == 0 {
+            if b == '"' || b == '\\' { out.push_byte('\\') }
+            out.push_byte(b)
+            i += 1
+            continue
+        }
+        match b {
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            0x08 => out.push_str("\\b"),
+            0x0c => out.push_str("\\f"),
+            _ => push_escape(mut out, bytes, i, length),
+        }
+        i += length
+    }
+    out.push_byte('"')
+    out.to_str() ?? ""
+}
+
+/// Writes `\uXXXX` for a character of one, two or three bytes.
+priv fn push_escape(mut out: std.bytes.Bytes, bytes: [u8], i: u64, length: u64) {
+    let b = bytes[i].to_u32()
+    let code: u32 = match length {
+        1 => b,
+        2 => ((b & 0x1f) << 6) | (bytes[i + 1].to_u32() & 0x3f),
+        _ => ((b & 0x0f) << 12) | ((bytes[i + 1].to_u32() & 0x3f) << 6) | (bytes[i + 2].to_u32() & 0x3f),
+    }
+    let digits: [u8] = "0123456789abcdef"
+    out.push_str("\\u")
+    for shift in [12u32, 8, 4, 0] { out.push_byte(digits[((code >> shift) & 0xf).to_u64()]) }
+}
