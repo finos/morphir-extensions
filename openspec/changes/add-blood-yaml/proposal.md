@@ -59,7 +59,7 @@ None.
 
 ## Tracking
 
-Bead `morphir-r4wk` (label `repo:morphir-extensions`).
+Bead `morphir-r4wk` (label `repo:morphir-projects`).
 
 ## Impact
 

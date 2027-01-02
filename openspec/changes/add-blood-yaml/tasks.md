@@ -1,6 +1,6 @@
 # Tasks
 
-Bead `morphir-r4wk` (label `repo:morphir-extensions`). The four groups can be one pull request.
+Bead `morphir-r4wk` (label `repo:morphir-projects`). The four groups can be one pull request.
 
 ## 1. YAML text in the library
 
@@ -27,11 +27,11 @@ Bead `morphir-r4wk` (label `repo:morphir-extensions`). The four groups can be on
 
 ## 4. Integration
 
-- [ ] 4.1 Extend `blood:cli`: each sample goes to YAML, to a YAML tree and back to JSON, and the generated code is the same from each of them. Extend `blood:lcr` with the same round trip; verify that both pass. There is no new CI job.
-- [ ] 4.2 Compare with the .NET CLI by hand: it reads the YAML files and trees of the samples and generates the same files as from JSON, and this program reads the YAML that `morphir compile` of the .NET CLI writes; verify that the
+- [x] 4.1 Extend `blood:cli`: each sample goes to YAML, to a YAML tree and back to JSON, and the generated code is the same from each of them. Extend `blood:lcr` with the same round trip; verify that both pass. There is no new CI job.
+- [x] 4.2 Compare with the .NET CLI by hand: it reads the YAML files and trees of the samples and generates the same files as from JSON, and this program reads the YAML that `morphir compile` of the .NET CLI writes; verify that the
   result and the CLI version are in the design.
-- [ ] 4.3 Update the Purpose of the main specs `blood-cli` and `blood-ir-binding`, `AGENTS.md` and the READMEs of the repository and of `bindings/blood`; verify that none of them says that only JSON is supported.
-- [ ] 4.4 Run `blood:check`, `blood:test`, `blood:cli`, `blood:wasm`, `blood:mck`, `blood:extension`, `blood:lcr` and `mise run openspec:verify`; verify that all pass.
+- [x] 4.3 Update the Purpose of the main specs `blood-cli` and `blood-ir-binding`, `AGENTS.md` and the READMEs of the repository and of `bindings/blood`; verify that none of them says that only JSON is supported.
+- [x] 4.4 Run `blood:check`, `blood:test`, `blood:cli`, `blood:wasm`, `blood:mck`, `blood:extension`, `blood:lcr` and `mise run openspec:verify`; verify that all pass.
 
 ## Workflow follow-up
 

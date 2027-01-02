@@ -3,7 +3,7 @@
 ## Purpose
 
 Lets a Blood program read, inspect, build and write Morphir IR files in every
-published IR version, with the version differences handled by the library.
+published IR version, as JSON or as YAML, with the version differences handled by the library.
 
 A small example. These three spellings are the same reference to a variable `x`:
 

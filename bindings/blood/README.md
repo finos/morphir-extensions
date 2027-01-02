@@ -2,14 +2,14 @@
 
 `morphir_ir` is a [Blood](https://github.com/anomalyco/blood) library that reads, builds,
 converts and writes [Morphir](https://morphir.finos.org) IR files of all versions: 1, 2, 3.0,
-3.1 and 4.0, and the document trees of versions 3.1 and 4.0. It is pure Blood: it needs no permissions and contains no C code, so it also runs
+3.1 and 4.0, and the document trees of versions 3.1 and 4.0, in JSON and YAML. It is pure Blood: it needs no permissions and contains no C code, so it also runs
 in WebAssembly.
 
 | Folder | Content |
 | --- | --- |
 | [`morphir_ir/`](morphir_ir/README.md) | The library |
 | [`morphir_ir_fs/`](morphir_ir_fs/README.md) | Document trees in directories, for the library |
-| [`morphir_cli/`](morphir_cli/README.md) | The command line program `morphir-blood` with the commands `validate`, `migrate` and `generate`. It generates Blood code, and other code with a Morphir extension from the command line or the Morphir configuration. It builds on Linux x86-64, macOS arm64 and Windows x86-64. There is no release |
+| [`morphir_cli/`](morphir_cli/README.md) | The command line program `morphir-blood` with the commands `validate`, `migrate` and `generate`. It reads JSON and YAML. It generates Blood code, and other code with a Morphir extension from the command line or the Morphir configuration. It builds on Linux x86-64, macOS arm64 and Windows x86-64. There is no release |
 | [`morphir_config/`](morphir_config/README.md) | Finds, reads and merges the Morphir configuration, `morphir.toml` or `morphir.yaml`. It is pure Blood without permissions |
 | [`morphir_extension_host/`](morphir_extension_host/README.md) | Runs Morphir extensions, for the command line program. It contains C code and Wasmtime |
 | `morphir_mck_adapter/` | The adapter for the Morphir Compatibility Kit. For tests only |

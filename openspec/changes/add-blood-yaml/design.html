@@ -217,6 +217,27 @@ usually gives a file name with <code>.json</code>, and then nothing changes. The
 </table>
 <p>The checks run in the existing CI job. If a case of the kit and the text of the profile do not agree, the kit is correct, as the profile says.</p>
 
+<h3 id="dotnet">The result with the .NET CLI</h3>
+<p>We ran the .NET CLI 0.5.0-alpha.7 (Native AOT, macOS arm64) by hand on 2027-01-02. "Equal" means the same generated files from JSON, from a YAML file and from a YAML tree:</p>
+<table>
+<thead><tr><th>Direction</th><th>Test</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td>This program reads</td><td>A model that <code>morphir compile</code> made from C#, as a JSON or YAML file and as a JSON or YAML tree, in version 4</td><td>The same model from each. When this program writes the YAML file and the YAML tree again, each byte is the same</td></tr>
+<tr><td>The .NET CLI reads</td><td>The seven samples with the extension <code>morphir-blood</code></td><td>Equal</td></tr>
+<tr><td>The .NET CLI reads</td><td>The samples "customer", "pricing" and "schema" with <code>morphir-avro</code> 0.4.0 and <code>morphir-openapi</code> 0.5.0</td><td>Equal from JSON and from a YAML file. The .NET CLI cannot give a tree to these two releases, also not a JSON tree of its own</td></tr>
+<tr><td>The .NET CLI reads</td><td>"customer" with its C# and F# generators, and "schema" with its C# generator</td><td>Equal</td></tr>
+<tr><td>The .NET CLI reads</td><td>The version 3 example project, and the Liquidity Coverage Ratio model in version 4, with <code>morphir-blood</code></td><td>Equal</td></tr>
+</tbody>
+</table>
+<p>The generators in the table refuse the other samples, and the problem is the same in JSON and in YAML. We found these limits of this .NET version:</p>
+<ul>
+<li>The record <code>.morphir-generated.json</code> of the .NET CLI has its files in another order for a tree, because a tree has its modules in the order of their names.</li>
+<li><code>model verify</code> and <code>model convert</code> read only JSON.</li>
+<li>It refuses the Liquidity Coverage Ratio model in version 3 as YAML with <code>yaml_event_limit</code>.</li>
+<li>It refuses a version 1 value with a documentation text. This program always writes this text, as morphir-elm does, so the .NET CLI refuses our version 1 output in JSON and in YAML.</li>
+<li>Its C# frontend writes only version 4, and the Native AOT program has no F# frontend. So there is no test with version 3 YAML from the .NET CLI.</li>
+</ul>
+
 <h2 id="risks">Risks and trade-offs</h2>
 <table>
 <thead><tr><th>Risk</th><th>Mitigation</th></tr></thead>
