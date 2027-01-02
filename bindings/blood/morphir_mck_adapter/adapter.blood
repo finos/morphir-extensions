@@ -49,7 +49,7 @@ pub fn answer(line: [u8]) -> Answer {
         }
         "readTree" => {
             let result = read_tree(root) catch { p => { return .Text { json: problem_text(id, p) } } }
-            .Text { json: decoded_text(id, "json", result) }
+            .Text { json: decoded_text(id, member(root, "profile"), result) }
         }
         "writeTree" => {
             let files = write_tree(root) catch { p => { return .Text { json: problem_text(id, p) } } }
@@ -90,9 +90,7 @@ priv fn capabilities(id: str) -> str {
     o.key("versions")
     o.raw("[3,4]")
     o.key("profiles")
-    // Each claimed profile is also a claim for trees. This adapter answers a request for one YAML file,
-    // but it claims `yaml` only when the library also has YAML trees.
-    o.raw("[\"json\"]")
+    o.raw("[\"json\",\"yaml\"]")
     o.key("layouts")
     o.raw("[\"single\",\"tree\"]")
     o.key("paths")
@@ -186,14 +184,20 @@ priv fn other_version(wanted: str) -> Problem {
     Problem { code: "version_mismatch", stage: "semantic", path: "/formatVersion", message: "the file does not have version ${wanted}" }
 }
 
+/// The input of a request as JSON text.
+priv fn json_input(request: std.json.DocNode, profile: str) -> str fails { Problem } {
+    let input = member(request, "input")
+    match profile {
+        "json" => input,
+        "yaml" => morphir_ir.codec.yaml_to_json(input, 1000) catch { r => { fail problem_of(r) } },
+        _ => fail semantic("unsupported_profile", "this binding reads json and yaml, not ${profile}"),
+    }
+}
+
 priv fn decode(request: std.json.DocNode) -> Decoded fails { Problem } {
     let profile = member(request, "profile")
     let node = member(request, "node")
-    let input = match profile {
-        "json" => member(request, "input"),
-        "yaml" => morphir_ir.codec.yaml_to_json(member(request, "input"), 1000) catch { r => { fail problem_of(r) } },
-        _ => fail semantic("unsupported_profile", "this binding reads json and yaml, not ${profile}"),
-    }
+    let input = json_input(request, profile)?
     let version = version_member(request)
     let strip = is_stripped(request)
     if node == "IRFile" || node == "Distribution" {

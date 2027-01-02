@@ -79,7 +79,7 @@ pub fn tree_outcome(files: Vec<morphir_ir.TreeFile>) -> str {
     let read = morphir_ir.read_tree_files(files, morphir_ir.ReadOptions {}) catch {
         morphir_ir.TreeRefusal { problems } => { return problems[0].code.text() }
     }
-    let written = morphir_ir.write_tree(read.file, morphir_ir.TreeOptions { path_budget: read.path_budget }) catch { r => { return r.code.text() } }
+    let written = morphir_ir.write_tree(read.file, morphir_ir.TreeOptions { path_budget: read.path_budget, format: read.format }) catch { r => { return r.code.text() } }
     if written == files { "ok" } else { "the files are different" }
 }
 
@@ -98,9 +98,28 @@ priv fn through(text: str) -> str fails { morphir_ir.Refusal } {
     "ok"
 }
 
+/// The same as [[outcome]] for the YAML text of a file, without a conversion.
+pub fn yaml_outcome(json: str) -> str { through_yaml(json) catch { r => r.code.text() } }
+
+priv fn through_yaml(json: str) -> str fails { morphir_ir.Refusal } {
+    let text = morphir_ir.codec.json_to_yaml(json)?
+    let read = morphir_ir.read_yaml(text, morphir_ir.ReadOptions {})?.file
+    if morphir_ir.write_yaml(read)? == text { "ok" } else { "the text is different" }
+}
+
+/// Reads the YAML tree of a JSON tree and writes it again.
+pub fn yaml_tree_outcome(files: Vec<morphir_ir.TreeFile>) -> str {
+    let in_yaml: Vec<morphir_ir.TreeFile> = []
+    for f in files {
+        let text = morphir_ir.codec.json_to_yaml(f.text) catch { r => { return r.code.text() } }
+        in_yaml.push(morphir_ir.TreeFile { path: f.path.replace(".json", ".yaml"), text })
+    }
+    tree_outcome(in_yaml)
+}
+
 /// The export for the host. `shape` is 0 for [[calls]], 1 for [[definitions]], 2 for
-/// [[definitions_4]], 3 for [[tree_calls]] and 4 for [[tree_definitions_4]]. The result is 0 for
-/// `ok`, 1 for `nesting_too_deep` and 2 for all others.
+/// [[definitions_4]], 3 for [[tree_calls]] and 4 for [[tree_definitions_4]]. 5, 6 and 7 are the YAML
+/// forms of 0, 2 and 4. The result is 0 for `ok`, 1 for `nesting_too_deep` and 2 for all others.
 @export("check_depth")
 pub fn check_depth(levels: u32, shape: u32) -> u32 {
     let n = levels.to_u64()
@@ -109,7 +128,10 @@ pub fn check_depth(levels: u32, shape: u32) -> u32 {
         1 => outcome(definitions(n)),
         2 => outcome(definitions_4(n)),
         3 => tree_outcome(tree_calls(n)),
-        _ => tree_outcome(tree_definitions_4(n)),
+        4 => tree_outcome(tree_definitions_4(n)),
+        5 => yaml_outcome(calls(n)),
+        6 => yaml_outcome(definitions_4(n)),
+        _ => yaml_tree_outcome(tree_definitions_4(n)),
     }
     match found {
         "ok" => 0,
@@ -129,4 +151,10 @@ test "the depth limit in a native program" {
     assert tree_outcome(tree_calls(1001)) == "nesting_too_deep"
     assert tree_outcome(tree_definitions_4(998)) == "ok"
     assert tree_outcome(tree_definitions_4(1002)) == "nesting_too_deep"
+    assert yaml_outcome(calls(1000)) == "ok"
+    assert yaml_outcome(calls(1001)) == "nesting_too_deep"
+    assert yaml_outcome(definitions_4(1000)) == "ok"
+    assert yaml_outcome(definitions_4(1004)) == "nesting_too_deep"
+    assert yaml_tree_outcome(tree_definitions_4(998)) == "ok"
+    assert yaml_tree_outcome(tree_definitions_4(1002)) == "nesting_too_deep"
 }

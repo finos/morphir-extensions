@@ -381,7 +381,7 @@ test "a tree is replaced only when the user asks for it" {
         let old = std.sys.Fs.read_text("t/manifest.json")?
         assert on_disk(words("migrate m.json -o t")) == told(2, "t: error[cannot_write]: the directory is not empty; use --replace to replace the document tree in it\n")
         std.sys.write_text("t/pkg/p/README.md", "mine")?
-        assert on_disk(words("migrate m.json -o t --replace")) == told(2, "t/pkg/p/README.md: error[cannot_write]: this is not a part of a JSON document tree\n")
+        assert on_disk(words("migrate m.json -o t --replace")) == told(2, "t/pkg/p/README.md: error[cannot_write]: this is not a part of a document tree\n")
         assert std.sys.Fs.read_text("t/manifest.json")? == old && names("t/pkg/p/m")? == "module.json t.type.json"
         std.sys.Fs.remove("t/pkg/p/README.md")?
         assert on_disk(words("migrate m.json -o t --replace")).code == 0

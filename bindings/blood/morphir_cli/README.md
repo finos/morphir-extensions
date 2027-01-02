@@ -99,7 +99,7 @@ program changes nothing:
 
 ```console
 $ morphir-blood migrate morphir-ir.json --output shared.morphir-dist --replace
-shared.morphir-dist/README.md: error[cannot_write]: this is not a part of a JSON document tree
+shared.morphir-dist/README.md: error[cannot_write]: this is not a part of a document tree
 ```
 
 ## Generate Blood code

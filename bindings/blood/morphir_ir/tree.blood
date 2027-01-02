@@ -39,6 +39,8 @@ pub struct TreeResult {
     pub warnings: Vec<Warning>
     /// The path budget in the manifest. A [[File]] has no place for it.
     pub path_budget: u64
+    /// The format of the manifest, and so of each file.
+    pub format: morphir_ir.tree.Format
 }
 
 /// Why a tree is refused. `problems` has the first problem of each file, and always at least one
@@ -49,7 +51,10 @@ pub struct TreeRefusal {
     pub problems: Vec<Refusal>
 }
 
-/// Reads a JSON tree of version 3.1 or 4.0. It opens one file at a time.
+/// Reads a JSON or YAML tree of version 3.1 or 4.0. It opens one file at a time.
+///
+/// The manifest decides the format: `manifest.json`, or `manifest.yaml` or `manifest.yml`. Each other
+/// file must have the same format. In a YAML tree, both extensions are permitted.
 ///
 /// The modules are in the sorted order of their directories, because a directory has no order. A
 /// Library tree of version 3.1 gives a file of version 3. `options.max_depth` applies to each file.
@@ -59,10 +64,11 @@ pub fn read_tree(options: ReadOptions) -> TreeResult needs { TreeSource } fails 
         file: File { version: content.version, distribution: content.distribution }
         warnings: content.warnings
         path_budget: content.path_budget
+        format: content.format
     }
 }
 
-/// Reads a JSON tree from memory. See [[read_tree]].
+/// Reads a tree from memory. See [[read_tree]].
 pub fn read_tree_files(files: Vec<TreeFile>, options: ReadOptions) -> TreeResult fails { TreeRefusal } {
     let index: Map<str, u64> = Map.new()
     for i in 0..files.len() { index.insert(files[i].path.clone(), i) }
@@ -94,13 +100,15 @@ pub struct TreeOptions {
     /// The maximum number of characters in a path, with its extension. A longer name gets a short
     /// file name. The IR specification gives 200 for a tree that must also work on Windows.
     pub path_budget: u64 = 4000
+    /// A YAML tree has canonical YAML in files with the extension `.yaml`.
+    pub format: morphir_ir.tree.Format = .Json
 }
 
-/// Writes a file as a JSON tree: the manifest first, then the modules in the order of the file.
+/// Writes a file as a tree: the manifest first, then the modules in the order of the file.
 ///
 /// The result is the complete tree. Write it to an empty directory: a reader refuses the files that
 /// remain from an older tree. A version 3 file gives a tree of version 3.1, and versions 1 and 2
 /// have no trees. A refusal has the path of a file when the problem is in one file.
 pub fn write_tree(file: File, options: TreeOptions) -> Vec<TreeFile> fails { Refusal } {
-    morphir_ir.tree.write_all(file.version, file.distribution, options.path_budget)?
+    morphir_ir.tree.write_all(file.version, file.distribution, options)?
 }
