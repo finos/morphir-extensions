@@ -13,7 +13,7 @@ the files.
 
 ## Build and test
 
-From the root of finos/morphir-extensions:
+From the root of finos/morphir-projects:
 
 ```console
 MISE_ENV=rust mise run rust:test
@@ -56,7 +56,7 @@ constant value.
 
 ## Releases
 
-From `0.3.0`, this extension is released from finos/morphir-extensions by the tag
+From `0.3.0`, this extension is released from finos/morphir-projects by the tag
 `extension/avro/v<crate-version>`. Each release holds `morphir-avro-<version>.wasm`,
 `morphir-avro-<version>.release.json`, a `.sha256` file for each, and build
 provenance attestations. The repository README describes the release steps and

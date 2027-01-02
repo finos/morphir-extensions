@@ -44,7 +44,7 @@
   "extension": {
     "author": "FINOS",
     "description": "Generates Blood source code from a Morphir Library",
-    "homepage": "https://github.com/finos/morphir-extensions",
+    "homepage": "https://github.com/finos/morphir-projects",
     "id": "morphir-blood",
     "license": "Apache-2.0",
     "name": "Morphir Blood",

@@ -21,7 +21,7 @@ download() {
 model="$out/lcr.json"
 download "https://raw.githubusercontent.com/finos/morphir/367eb194fe5782c897327019a0c84a73aecbf06b/website/static/ir/examples/v3/lcr-morphir-ir.json" \
     e874f932c794ed68e01fab7da8e91e70b377fcaffd3bf4a1cf48997d845320d8 "$model"
-releases="https://github.com/finos/morphir-extensions/releases/download"
+releases="https://github.com/finos/morphir-projects/releases/download"
 download "$releases/extension/avro/v0.4.0/morphir-avro-0.4.0.wasm" \
     7f86a1983028d1e7d6b03de4d553417b05f8fc8eb47e20ab922830b0daecdd5f "$out/morphir-avro.wasm"
 download "$releases/extension/openapi/v0.5.0/morphir-openapi-0.5.0.wasm" \

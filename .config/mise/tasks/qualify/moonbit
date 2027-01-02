@@ -56,7 +56,7 @@ writeFileSync(
       artifact: { path: wasm, sha256: sha256(wasm) },
       runtime: { kind: "wasm", abi: "extism-kernel-v1" },
       descriptor: { path: descriptorPath, sha256: sha256(descriptorPath) },
-      origin: `finos/morphir-extensions ${descriptor.shortId} ${descriptor.version} at ${descriptor.gitCommit}`,
+      origin: `finos/morphir-projects ${descriptor.shortId} ${descriptor.version} at ${descriptor.gitCommit}`,
     },
     null,
     2,
