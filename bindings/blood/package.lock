@@ -12,9 +12,9 @@ Lock {
     LockedDep {
       name: "extism"
       url: "https://github.com/Eleven19/extism-blood-sdk.git"
-      version: "0.7.0"
-      commit: "3d211236c73b9eb453b004ec425120e981a1aa42"
-      hash: "blake3:c5db287e56f205fb7bb1fba070a905b4c0d2ea03c1f7b2ade30fa8fd23dd4fe8"
+      version: "0.13.0"
+      commit: "fca8639eb65957cfaee426c435e991dc479e7586"
+      hash: "blake3:ac507e4ca74bfa85858ec9fcda3b67cf35b8dcc83ff0f6ef1484bbce2633ab9e"
       path: "core"
       caps: [.Fs]
       allow_ffi: true
