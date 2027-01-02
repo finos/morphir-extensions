@@ -107,7 +107,15 @@ names the file that has it.</p>
 <pre><code class="language-rust">/// Reads the Morphir configuration. It has no operation that changes something.
 pub service Configuration {
     /// The merged settings for the current directory. `selected` is the value of --config.
-    fn load(selected: Option&lt;str&gt;) -&gt; Settings fails { ConfigurationError }
+    fn load(selected: Option&lt;str&gt;) -&gt; Loaded fails { ConfigurationError }
+}
+
+pub struct Loaded {
+    settings: Settings
+    root: str              // the directory of the workspace, for CFG-5
+    member: str            // the path of the member, or nothing
+    files: Vec&lt;str&gt;        // the used files, for the log
+    unused: Vec&lt;Unused&gt;    // what gives a warning
 }
 
 pub fn generate(options: Generate) -&gt; Outcome
@@ -174,7 +182,8 @@ the old project file of morphir-elm, and it has no settings for <code>generate</
 </tbody>
 </table>
 <p>This is the search of morphir-rust, which the out directory design describes. The place of the model has no effect: <code>generate ../other/model.json</code> uses the configuration of the current directory, as in the .NET CLI.</p>
-<p>In the search for a workspace, the program ignores a file above the project that it cannot read, so that a file of another project cannot stop it. <code>*</code> and <code>?</code> stand for characters in one name, and <code>**</code> for directories.
+<p>In the search for a workspace, the program ignores a file above the project that it cannot read, so that a file of another project cannot stop it. The user gets a warning with the problem, because the file can also be the one of the
+workspace, and then the member works without its settings. A <code>default_member</code> without a configuration file gives a warning too. Only the file of the workspace itself selects its members, as in morphir-rust: a <code>*.user.*</code> file or a variable cannot. <code>*</code> and <code>?</code> stand for characters in one name, and <code>**</code> for directories.
 The program compares only names. It does not read the directories of other members.</p>
 <p><code>workspace.root</code> with a value other than <code>.</code> gives an error. The output would be at a wrong place if the program only ignored it.</p>
 
@@ -234,7 +243,7 @@ error: the configuration is not correct; no code was generated</code></pre>
 <tr><td>A file that cannot be read, or a syntax error</td><td>Exit code 2, <code>configuration_invalid</code></td></tr>
 <tr><td>A wrong value of a setting that this run uses</td><td>Exit code 2, <code>configuration_invalid</code>, with the key and its file</td></tr>
 <tr><td>A wrong SHA-256, <code>enabled = false</code>, no <code>path</code></td><td>Exit code 2, <code>extension_failed</code></td></tr>
-<tr><td>A setting that has no effect: <code>workspace.out_dir</code> of a member, the old name <code>workspace.output_dir</code>, an option for the own generator</td><td>A warning, <code>configuration_not_used</code></td></tr>
+<tr><td>A setting that has no effect: <code>workspace.out_dir</code> of a member, the old name <code>workspace.output_dir</code>, an entry of <code>members</code> outside of the workspace, an option for the own generator. Also a wrong file above the project</td><td>A warning, <code>configuration_not_used</code></td></tr>
 <tr><td>A wrong value that this run does not use, or a key that the program does not know</td><td>Nothing</td></tr>
 </tbody>
 </table>

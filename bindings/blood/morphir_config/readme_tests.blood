@@ -7,6 +7,19 @@ priv fn representation(project: [u8], vars: [(str, str)]) -> str fails { morphir
     if found is .Some(setting) { setting.value.clone() } else { "schema" }
 }
 
+/// The second example of the README.
+priv fn extension(place: morphir_config.Place, open: |str| -> morphir_config.Content) -> str fails { morphir_config.ConfigurationError } {
+    let found = morphir_config.load(place, .None, open)?
+    if found.settings.text(["codegen", "avro", "extension"])? is .Some(setting) { setting.value.clone() } else { "avro" }
+}
+
+test "the example of the search" {
+    let place = Place { os: .Linux, current: "/shop/src", home: .None, variables: [] }
+    assert extension(place) { _ => .Missing }? == "avro"
+    let text: [u8] = "[codegen.avro]\nextension = \"other\""
+    assert extension(place) { path => if path == "/shop/morphir.toml" { .Bytes(text.to_vec()) } else { .Missing } }? == "other"
+}
+
 test "the example" {
     assert representation("", [])? == "schema"
     assert representation("[codegen.avro]\nrepresentation = \"idl\"", [])? == "idl"

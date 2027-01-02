@@ -1,0 +1,56 @@
+namespace morphir_cli
+
+priv fn write(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.path.parent_view_in(.Posix, path) is .Some(dir) { std.sys.Fs.make_dir_all("$dir")? }
+    std.sys.write_text(path, text)?
+}
+
+/// The workspace, the member and the files, or the error.
+priv fn seen(directory: str, selected: Option<str> = .None) -> str needs { std.sys.Fs, std.sys.Env } {
+    let l = load_in(.Linux, directory, selected) catch { e => { return "error ${e.origin.name()} ${e.problem}" } }
+    "${l.root} ${l.member} [${std.text.join(l.files, ", ")}]"
+}
+
+test "the configuration comes from the disk and the environment" {
+    let variables = std.sys.EnvMap.from([("HOME", "/home/ada"), ("MORPHIR_CODEGEN__AVRO__DECIMAL_SCALE", "4")])?
+    provide { std.sys.MemFs, std.sys.Env.Fixed(variables) } {
+        write("/shop/morphir.toml", "[workspace]\nmembers = [\"packages/*\"]\n[codegen.avro]\ndecimal_scale = 2")?
+        write("/shop/packages/orders/morphir.yaml", "project:\n  name: orders")?
+        write("/home/ada/.config/morphir/morphir.toml", "[extensions.avro]\npath = \"avro.wasm\"")?
+        assert seen("/shop/packages/orders") == "../.. packages/orders [/home/ada/.config/morphir/morphir.toml, ../../morphir.toml, morphir.yaml]"
+        let found = load_in(.Linux, "/shop/packages/orders", .None)?
+        assert found.settings.find(["codegen", "avro", "decimal_scale"]) is .Some(m) && m.value == morphir_config.Value.Integer(4)
+        assert seen("/shop", .Some("none.toml")) == "error none.toml there is no such file"
+    }
+}
+
+test "a file with the name of a configuration directory is not an error" {
+    provide { std.sys.MemFs, std.sys.Env.Empty } {
+        write("/shop/.morphir", "")?
+        write("/shop/morphir.toml", "")?
+        assert seen("/shop") == ".  [morphir.toml]"
+        std.sys.Fs.make_dir_all("/demo/morphir.toml")?
+        assert seen("/demo") == "error morphir.toml the file cannot be read: ${std.sys.IoKind.IsDir.message()}"
+    }
+}
+
+test "the personal file is found through a link to the home directory" {
+    let variables = std.sys.EnvMap.from([("HOME", "/home/ada")])?
+    provide { std.sys.MemFs, std.sys.Env.Fixed(variables) } {
+        write("/data/ada/.morphir/morphir.toml", "a = 1")?
+        std.sys.Fs.make_dir_all("/data/ada/work")?
+        std.sys.Fs.make_dir_all("/home")?
+        std.sys.Fs.symlink("/data/ada", "/home/ada")?
+        assert seen("/home/ada/work") == ".  [/data/ada/.morphir/morphir.toml]"
+    }
+}
+
+test "the service reads the current directory" {
+    provide { std.sys.MemFs, std.sys.Env.Empty } {
+        std.sys.write_text("morphir.toml", "a = 1")?
+        provide { DiskConfiguration } {
+            let found = Configuration.load(.None)?
+            assert found.root == "." && found.member.is_empty() && found.files == ["morphir.toml"]
+        }
+    }
+}

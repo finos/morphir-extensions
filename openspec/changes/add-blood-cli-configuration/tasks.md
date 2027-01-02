@@ -13,9 +13,9 @@ Bead `morphir-xrxu` (label `repo:morphir-extensions`). The four groups can be on
 
 ## 2. Find the files
 
-- [ ] 2.1 Add the search with a reader from the caller, and the service `Configuration` with its layer in `morphir_cli` (CFG-1, CFG-3, CFG-4); verify each scenario of "The project file is found", "One file for each place", "A member belongs to its
+- [x] 2.1 Add the search with a reader from the caller, and the service `Configuration` with its layer in `morphir_cli` (CFG-1, CFG-3, CFG-4); verify each scenario of "The project file is found", "One file for each place", "A member belongs to its
   workspace" and "Personal files cannot change the project", and each row of the table in CFG-4, with a file system in memory.
-- [ ] 2.2 Find the system and personal files of the three platforms (CFG-2); verify each cell of the table in the design with paths of that platform.
+- [x] 2.2 Find the system and personal files of the three platforms (CFG-2); verify each cell of the table in the design with paths of that platform.
 
 ## 3. `generate` with a configuration
 

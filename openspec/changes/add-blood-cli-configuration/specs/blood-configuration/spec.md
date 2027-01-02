@@ -102,6 +102,14 @@ workspace selects is a project of its own. In the directory of a workspace, `wor
 - **WHEN** `members` has `../other`
 - **THEN** the command gives a warning that names the entry, and ignores it
 
+#### Scenario: Wrong file above a project
+- **WHEN** a directory above the project has a configuration file with a syntax error
+- **THEN** the command works without this file, and gives a warning that names the file and the problem
+
+#### Scenario: Default member without a file
+- **WHEN** `workspace.default_member` names a directory that has no configuration file
+- **THEN** the command uses the workspace itself, and gives a warning that names the directory
+
 ### Requirement: Personal files cannot change the project
 The program SHALL ignore `project` and `workspace` in the system file and in the personal file. It SHALL ignore `workspace` in the files of a member, and MUST
 give a warning that names the file when `workspace.out_dir` is there.
@@ -115,8 +123,8 @@ give a warning that names the file when `workspace.out_dir` is there.
 - **THEN** the command gives a warning with the name of the file, and uses the out directory of the workspace
 
 ### Requirement: An error in the configuration stops the command
-When a configuration file cannot be read, has a syntax error, or has a wrong value for a setting that the command uses, `generate` SHALL write nothing and give exit code 2, and with `--json` the error code
-`configuration_invalid`. The message MUST have the file, and the line or the key. A wrong value that the command does not use MUST NOT stop it. The
+When a configuration file of this project, its workspace or the user cannot be read, has a syntax error, or has a wrong value for a setting that the
+command uses, `generate` SHALL write nothing and give exit code 2, and with `--json` the error code `configuration_invalid`. The message MUST have the file, and the line or the key. A wrong value that the command does not use MUST NOT stop it. The
 commands `migrate` and `validate` do not read the configuration.
 
 #### Scenario: Syntax error

@@ -14,6 +14,15 @@ fn representation(project: [u8], vars: [(str, str)]) -> str fails { morphir_conf
 This package has `caps: []`: it cannot read a file or a variable. The caller gives the texts and the variables, so a test needs no
 file system.
 
+`load` also finds the files. The caller gives the current directory and a function that reads one file:
+
+```blood
+fn extension(place: morphir_config.Place, open: |str| -> morphir_config.Content) -> str fails { morphir_config.ConfigurationError } {
+    let found = morphir_config.load(place, .None, open)?
+    if found.settings.text(["codegen", "avro", "extension"])? is .Some(setting) { setting.value.clone() } else { "avro" }
+}
+```
+
 ## Sources
 
 `merge` gets the sources in their order, and a later source wins. For a Morphir program, the order is:
@@ -30,6 +39,33 @@ file system.
 
 Tables merge key by key. Each other value, also a list, replaces the earlier value completely. Each value keeps its `Origin`: the file
 or the variable that it comes from.
+
+## The search
+
+| Source | Linux | macOS | Windows |
+| --- | --- | --- | --- |
+| System file | `/etc/morphir/morphir.toml` | The same | `%PROGRAMDATA%\morphir\morphir.toml`, or else in `C:\ProgramData` |
+| Personal file | `~/.config/morphir/morphir.toml` | `~/Library/Application Support/morphir/morphir.toml` | `%APPDATA%\morphir\morphir.toml` |
+| or | `morphir.toml` in `MORPHIR_HOME`, or else in `~/.morphir` | The same | The same |
+
+On Linux and macOS, `XDG_CONFIG_HOME` replaces `~/.config` and `~/Library/Application Support`, if it is an absolute path. The tests use paths of all
+three platforms. Nobody tried the program on a Windows computer yet.
+
+1. The project is the nearest directory with `morphir.toml`, `.morphir/morphir.toml` or `.config/morphir/config.toml`, from the current directory
+   upward. When the user selects a file, the search starts at its directory. The personal file is never a project.
+2. The workspace is the nearest directory above the project whose `workspace.members` selects the project. Without one, the project is its own
+   workspace, and `workspace.default_member` can select a member.
+3. The file of one person is next to the file of the project: `morphir.user.toml`, or `config.user.toml` next to `config.toml`.
+
+Each `.toml` can be a `.yaml`. Two files at one place are an error. `Loaded` has the settings, the directory of the workspace, the path of the
+member, the used files, and what has no effect. These things have no effect, and do not stop the search:
+
+- A file above the project that is wrong, because it can belong to another project. `Loaded.unused` has it with the problem
+- `workspace.out_dir` in the file of a member, and an entry of `members` that leads out of the workspace
+- `workspace.default_member` with the name of a directory that has no configuration file
+
+`project` and `workspace` in a system file or a personal file have no effect, and are not in `unused`. Only the file of the workspace selects its
+members: a `*.user.*` file or a variable cannot, as in morphir-rust.
 
 ## Files
 

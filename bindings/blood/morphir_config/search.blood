@@ -1,0 +1,243 @@
+namespace morphir_config
+
+/// The configuration for one current directory.
+@derive(Eq, Show)
+pub struct Loaded {
+    /// All sources together. Only the command line is not in it.
+    pub settings: Settings
+    /// The directory of the workspace, or of a project without a workspace, from the current directory. Without a project, it is
+    /// the current directory.
+    pub root: str
+    /// The path of the member from `root`, with `/` between the names. It is empty outside of a member.
+    pub member: str
+    /// The files in `settings`, in their order.
+    pub files: Vec<str>
+    /// What the user wrote but the program does not use.
+    pub unused: Vec<Unused>
+}
+
+/// A setting or a file without an effect.
+@derive(Eq, Show)
+pub struct Unused {
+    pub origin: Origin
+    /// It is empty for a complete file.
+    pub key: str
+    pub reason: str
+}
+
+/// What the caller finds for a path.
+pub enum Content {
+    /// There is no such file.
+    Missing
+    Bytes(Vec<u8>)
+    /// The file exists, but the caller cannot read it. This is the reason.
+    Unreadable(str)
+}
+
+/// A file, before its content is known to be correct.
+priv struct Found {
+    path: str
+    /// The path for messages.
+    name: str
+    bytes: Vec<u8>
+}
+
+priv fn Found.settings(f: Found) -> Settings fails { ConfigurationError } { read(f.name, f.bytes)? }
+
+/// The file of a project, a workspace or a member.
+priv struct Project {
+    directory: str
+    file: Found
+}
+
+/// Finds and merges all configuration files and the variables. `selected` is the project file that the user gave. `open` reads
+/// one file.
+pub fn load(place: Place, selected: Option<str>, open: |str| -> Content) -> Loaded fails { ConfigurationError } {
+    let sources: Vec<Settings> = []
+    let files: Vec<str> = []
+    let unused: Vec<Unused> = []
+    for paths in [place.system_files(), place.personal_files()] {
+        if one(named(paths), open)? is .Some(file) {
+            sources.push(file.settings()?.without(["project", "workspace"]))
+            files.push(file.name.clone())
+        }
+    }
+    let project: Option<Project> = if selected is .Some(path) { .Some(explicit(place, path, open)?) } else { nearest(place, open)? }
+    let root = place.current.clone()
+    let member = ""
+    if project is .Some(first) {
+        let (workspace, inner) = related(place, first, open, mut unused)?
+        root = workspace.directory.clone()
+        let hidden: Vec<str> = if inner is .Some(_) { ["project"] } else { [] }
+        let user = one(place.short_names(place.user_files(workspace.directory, workspace.file.path)), open)?
+        sources.push(workspace.file.settings()?.without(hidden))
+        files.push(workspace.file.name.clone())
+        let last: Vec<Settings> = []
+        let last_files: Vec<str> = []
+        if user is .Some(file) {
+            last.push(file.settings()?.without(hidden))
+            last_files.push(file.name.clone())
+        }
+        if inner is .Some(m) {
+            member = place.member_path(root, m.directory)
+            sources.push(member_settings(m.file, mut unused)?)
+            files.push(m.file.name.clone())
+            if one(place.short_names(place.user_files(m.directory, m.file.path)), open)? is .Some(file) {
+                last.push(member_settings(file, mut unused)?)
+                last_files.push(file.name.clone())
+            }
+        }
+        sources.append_move(move last)
+        files.append_move(move last_files)
+    }
+    sources.push(variables(place.variables))
+    let settings = merge(sources)
+    check_workspace(settings, mut unused)?
+    Loaded { settings, root: place.short(root), member, files, unused }
+}
+
+/// Settings that no program can use in this form.
+priv fn check_workspace(settings: Settings, mut unused: Vec<Unused>) fails { ConfigurationError } {
+    if settings.text(["workspace", "root"])? is .Some(root) && root.value != "." && root.value != "./" {
+        fail ConfigurationError { origin: root.origin.clone(), key: "workspace.root", problem: "must be \".\": this program does not support another directory" }
+    }
+    if settings.find(["workspace", "output_dir"]) is .Some(m) {
+        unused.push(Unused { origin: m.origin.clone(), key: "workspace.output_dir", reason: "the name of this setting is now workspace.out_dir" })
+    }
+}
+
+priv fn member_settings(file: Found, mut unused: Vec<Unused>) -> Settings fails { ConfigurationError } {
+    let settings = file.settings()?
+    for key in ["out_dir", "output_dir"] {
+        if settings.find(["workspace", key.clone()]) is .Some(m) {
+            unused.push(Unused { origin: m.origin.clone(), key: "workspace.$key", reason: "only the file of the workspace can have this setting, and this is a member" })
+        }
+    }
+    settings.without(["workspace"])
+}
+
+/// The settings without some tables.
+priv fn Settings.without(s: Settings, names: Vec<str>) -> Settings {
+    let members: Vec<Member> = []
+    for m in s.members { if !names.contains(m.name) { members.push(m.clone()) } }
+    Settings { members }
+}
+
+/// The workspace and its member. A project that no workspace selects is its own workspace, and can select a member.
+priv fn related(place: Place, project: Project, open: |str| -> Content, mut unused: Vec<Unused>) -> (Project, Option<Project>) fails { ConfigurationError } {
+    if enclosing(place, project.directory, open, mut unused)? is .Some(workspace) {
+        note_outside(workspace.file, mut unused)?
+        return (workspace, .Some(project.clone()))
+    }
+    note_outside(project.file, mut unused)?
+    let settings = project.file.settings()?
+    let .Some(path) = settings.workspace()?.selected() else { return (project.clone(), .None) }
+    let directory = place.join(project.directory, path)
+    if one(place.project_files(directory), open)? is .Some(file) { return (project.clone(), .Some(Project { directory, file })) }
+    unused.push(Unused { origin: .File(project.file.name.clone()), key: "workspace.default_member", reason: "`$path` has no configuration file" })
+    (project.clone(), .None)
+}
+
+priv fn note_outside(file: Found, mut unused: Vec<Unused>) fails { ConfigurationError } {
+    let workspace = file.settings()?.workspace()?
+    for entry in workspace.outside() {
+        let key = if workspace.members.contains(entry) { "workspace.members" } else { "workspace.default_member" }
+        unused.push(Unused { origin: .File(file.name.clone()), key, reason: "`$entry` is not a path in the workspace" })
+    }
+}
+
+/// The nearest workspace above that selects the directory. A wrong file on the way can belong to somebody else, so it does
+/// not stop the search.
+priv fn enclosing(place: Place, project: str, open: |str| -> Content, mut unused: Vec<Unused>) -> Option<Project> fails { ConfigurationError } {
+    let directory = place.above(project)
+    while directory is .Some(dir) {
+        let path = place.member_path(dir, project)
+        let names: Vec<str> = []
+        let workspace: Option<Found> = .None
+        for (file, name) in place.project_files(dir) {
+            try {
+                if opened(file, name, open)? is .Some(found) {
+                    names.push(name.clone())
+                    if found.settings()?.workspace()?.has(path) { workspace = .Some(found) }
+                }
+            } catch { e => {
+                unused.push(Unused { origin: e.origin.clone(), key: "", reason: "the program cannot see if this is the workspace of the project: ${e.text()}" })
+            } }
+        }
+        if workspace is .Some(file) {
+            check_single(names)?
+            return .Some(Project { directory: "$dir", file: file.clone() })
+        }
+        directory = place.above(dir)
+    }
+    .None
+}
+
+/// The nearest project in the current directory or above it.
+priv fn nearest(place: Place, open: |str| -> Content) -> Option<Project> fails { ConfigurationError } {
+    let directory: Option<str> = .Some(place.current.clone())
+    while directory is .Some(dir) {
+        if one(place.project_files(dir), open)? is .Some(file) { return .Some(Project { directory: "$dir", file }) }
+        directory = place.above(dir)
+    }
+    .None
+}
+
+/// The project file that the user gave. Other files next to it do not count.
+priv fn explicit(place: Place, selected: str, open: |str| -> Content) -> Project fails { ConfigurationError } {
+    let path = place.join(place.current, selected)
+    let .Some(file) = opened(path, selected, open)? else { fail ConfigurationError { origin: .File(selected.clone()), problem: "there is no such file" } }
+    Project { directory: place.project_directory(path), file }
+}
+
+/// The files that a directory can have for a project, each with its name for messages.
+priv fn Place.project_files(p: Place, dir: str) -> Vec<(str, str)> {
+    let own = p.own_files()
+    let all: Vec<str> = []
+    for name in PROJECT_FILES { for path in both(p.join(dir, name)) { if !p.has(own, path) { all.push(path.clone()) } } }
+    p.short_names(all)
+}
+
+priv fn Place.short_names(p: Place, paths: [str]) -> Vec<(str, str)> { paths.map { path => (path.clone(), p.short(path)) } }
+
+/// Files outside of the project keep their complete path.
+priv fn named(paths: [str]) -> Vec<(str, str)> { paths.map { path => (path.clone(), path.clone()) } }
+
+/// The path of a member as the configuration writes it.
+priv fn Place.member_path(p: Place, root: str, dir: str) -> str {
+    let path = std.path.relative_in(p.flavor(), root, dir)
+    if p.os is .Windows { path.replace("\\", "/") } else { path }
+}
+
+priv fn opened(path: str, name: str, open: |str| -> Content) -> Option<Found> fails { ConfigurationError } {
+    match open(path) {
+        .Missing => .None,
+        .Bytes(bytes) => .Some(Found { path: path.clone(), name: name.clone(), bytes }),
+        .Unreadable(reason) => { fail ConfigurationError { origin: .File(name.clone()), problem: "the file cannot be read: $reason" } }
+    }
+}
+
+/// The file at one place. The rules of finos/morphir do not permit two.
+priv fn one(paths: [(str, str)], open: |str| -> Content) -> Option<Found> fails { ConfigurationError } {
+    let all: Vec<Found> = []
+    for (path, name) in paths { if opened(path, name, open)? is .Some(f) { all.push(f) } }
+    check_single(all.map { f => f.name.clone() })?
+    if all.is_empty() { .None } else { .Some(all[0].clone()) }
+}
+
+priv fn check_single(names: [str]) fails { ConfigurationError } {
+    let count = names.len()
+    if count < 2 { return }
+    let number: str = if count == 2 { "two" } else { "$count" }
+    fail ConfigurationError {
+        origin: .File(names[0].clone())
+        problem: "there are $number configuration files at one place: ${std.text.join(names[..count - 1].to_vec(), ", ")} and ${names[count - 1]}. Keep one of them"
+    }
+}
+
+/// The problem with its place in the file, without the name of the file.
+priv fn ConfigurationError.text(e: ConfigurationError) -> str {
+    let place: str = if e.position is .Some(p) { "line ${p.line}: " } else { "" }
+    let key: str = if e.key.is_empty() { "" } else { "${e.key} " }
+    "$place$key${e.problem}"
+}
