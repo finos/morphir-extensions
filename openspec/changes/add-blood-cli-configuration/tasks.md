@@ -28,11 +28,11 @@ Bead `morphir-xrxu` (label `repo:morphir-extensions`). The four groups can be on
 
 ## 4. Integration
 
-- [ ] 4.1 Extend `blood:cli` with the workspace of the design and the module `morphir-blood` of the same source; verify the same files as without a configuration, a wrong SHA-256, and that the
+- [x] 4.1 Extend `blood:cli` with the workspace of the design and the module `morphir-blood` of the same source; verify the same files as without a configuration, a wrong SHA-256, and that the
   personal files of the developer have no effect. There is no new CI job.
-- [ ] 4.2 Compare with the .NET CLI by hand: one `morphir.toml` with Avro and OpenAPI for the sample "pricing"; verify that the result and the CLI version are in the design.
-- [ ] 4.3 Update the Purpose of the main spec `blood-cli`, `AGENTS.md` and the READMEs of the repository and of `bindings/blood`; verify that they name the new package.
-- [ ] 4.4 Run `blood:check`, `blood:test`, `blood:cli`, `blood:wasm`, `blood:mck`, `blood:extension`, `blood:lcr` and `mise run openspec:verify`; verify that all pass.
+- [x] 4.2 Compare with the .NET CLI by hand: one `morphir.toml` with Avro and OpenAPI for the sample "pricing"; verify that the result and the CLI version are in the design.
+- [x] 4.3 Update the Purpose of the main spec `blood-cli`, `AGENTS.md` and the READMEs of the repository and of `bindings/blood`; verify that they name the new package.
+- [x] 4.4 Run `blood:check`, `blood:test`, `blood:cli`, `blood:wasm`, `blood:mck`, `blood:extension`, `blood:lcr` and `mise run openspec:verify`; verify that all pass.
 
 ## Workflow follow-up
 

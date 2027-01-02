@@ -43,6 +43,7 @@ svg { max-width: 100%; height: auto; }
 <li><a href="#goals">Goals and non-goals</a></li>
 <li><a href="#decisions">Decisions</a></li>
 <li><a href="#risks">Risks and trade-offs</a></li>
+<li><a href="#comparison">Comparison with the .NET CLI</a></li>
 <li><a href="#migration">Migration plan</a></li>
 </ul>
 </nav>
@@ -264,6 +265,21 @@ error: the configuration is not correct; no code was generated</code></pre>
 <tr><td>Windows and the directories of its users are not tested on a real computer</td><td>The unit tests use paths of Windows. The README says what is tested</td></tr>
 </tbody>
 </table>
+
+<h2 id="comparison">Comparison with the .NET CLI</h2>
+<p>We ran the .NET CLI <code>0.5.0-alpha.7+81cb1d8a</code> and this program by hand on 2027-01-02, with one <code>morphir.toml</code> for the sample "pricing". It has <code>[extensions.avro]</code> with <code>morphir-avro</code> 0.4.0,
+<code>[extensions.openapi]</code> with <code>morphir-openapi</code> 0.5.0, both with <code>sha256</code>, and <code>extension = "openapi"</code> in <code>[codegen.json-schema]</code>.</p>
+<table>
+<thead><tr><th>Run</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td>Target <code>avro</code></td><td>The same 2 files</td></tr>
+<tr><td>Target <code>openapi</code></td><td>The same file</td></tr>
+<tr><td>Target <code>json-schema</code></td><td>The same 2 files, also with the configuration as <code>morphir.yaml</code></td></tr>
+<tr><td><code>representation = "idl"</code> in <code>[codegen.avro]</code></td><td>Different: the .NET CLI ignores the option (<a href="https://github.com/finos/morphir-dotnet/issues/730">finos/morphir-dotnet#730</a>). With <code>--option representation=idl</code> in the .NET CLI, the 2 files are the same</td></tr>
+<tr><td>A wrong <code>sha256</code></td><td>Both refuse the module with exit code 2 and show both values</td></tr>
+</tbody>
+</table>
+<p>The .NET CLI also writes <code>.morphir-generated.json</code> into the directory of the code. This program has its record in the out directory.</p>
 
 <h2 id="migration">Migration plan</h2>
 <p>There is no release of the program. A user of the source who works below a project directory finds the output at another place after this change, and can remove the old <code>.morphir/out</code>. A command line with <code>--extension</code> and a file works as before. To

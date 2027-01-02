@@ -36,7 +36,7 @@ IR `3.0.0`.
 
 | Binding | Folder | Content |
 | --- | --- | --- |
-| [Blood](https://github.com/anomalyco/blood) | [`bindings/blood/`](bindings/blood/README.md) | A library that reads, writes and converts Morphir IR versions 1, 2, 3.0, 3.1 and 4.0, and the [command line program](bindings/blood/morphir_cli/README.md) `morphir-blood` with the commands `generate`, `migrate` and `validate`. `generate` can run the extensions of this repository. The program is for Linux x86-64, macOS arm64 and Windows x86-64 and has no release yet |
+| [Blood](https://github.com/anomalyco/blood) | [`bindings/blood/`](bindings/blood/README.md) | A library that reads, writes and converts Morphir IR versions 1, 2, 3.0, 3.1 and 4.0, and the [command line program](bindings/blood/morphir_cli/README.md) `morphir-blood` with the commands `generate`, `migrate` and `validate`. `generate` can run the extensions of this repository and reads `morphir.toml`. The program is for Linux x86-64, macOS arm64 and Windows x86-64 and has no release yet |
 
 ## Releases
 

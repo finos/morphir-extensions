@@ -88,13 +88,14 @@ A guest may import only `extism:host/env`. `rust:wasm` fails on any other import
 
 `bindings/blood/` is one [Blood](https://github.com/anomalyco/blood) workspace
 (OpenSpec changes `add-blood-ir-binding`, `add-blood-extension`, `add-blood-document-trees`,
-`add-blood-cli`, `add-blood-cli-generate` and `add-blood-cli-extensions`):
+`add-blood-cli`, `add-blood-cli-generate`, `add-blood-cli-extensions` and `add-blood-cli-configuration`):
 
 | Package | Purpose |
 | --- | --- |
 | `morphir_ir` | The library: reads, writes and converts IR versions 1 to 4 |
 | `morphir_ir_fs` | Document trees in directories, for `morphir_ir` |
-| `morphir_cli` | The command line program `morphir-blood`: `generate`, `migrate` and `validate`. `generate` calls `morphir_blood_gen` directly, and with `--extension` it runs a Morphir extension |
+| `morphir_cli` | The command line program `morphir-blood`: `generate`, `migrate` and `validate`. `generate` calls `morphir_blood_gen` directly, and with `--extension` or a configuration it runs a Morphir extension |
+| `morphir_config` | Finds, reads and merges `morphir.toml` and `morphir.yaml`, for `morphir_cli`. Pure: the caller gives the variables and a function that reads a file |
 | `morphir_extension_host` | Runs Morphir extensions in Wasmtime, for `morphir_cli`. Only on Linux x86-64, macOS arm64 and Windows x86-64 |
 | `morphir_mck_adapter` | Adapter for the Morphir Compatibility Kit |
 | `morphir_wasm_check` | WebAssembly self-test at the depth limit |

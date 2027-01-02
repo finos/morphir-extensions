@@ -4,7 +4,7 @@
 
 Gives people and scripts a command line program, written in Blood, that changes the IR version or the layout of a
 Morphir model, tells them if a model has the correct structure, and generates code from a model: Blood code with its own generator, and
-other code with a Morphir extension. The program is for Linux x86-64, macOS arm64 and Windows x86-64.
+other code with a Morphir extension. The Morphir configuration can select the extension, its options and the out directory. The program is for Linux x86-64, macOS arm64 and Windows x86-64.
 
 A model is one JSON file or the directory of a JSON document tree. `migrate` writes a model, `validate` only reads
 one, and `generate` writes code to the out directory of Morphir and, if the user wants it, to a directory of the project.
