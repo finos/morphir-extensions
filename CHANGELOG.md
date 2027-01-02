@@ -60,6 +60,9 @@ Each extension has its own version and release tag `extension/<short-id>/v<versi
 
 ### Changed
 
+- The repository has the new name `finos/morphir-projects`, because it also has language bindings and tools. GitHub redirects the old
+  name `finos/morphir-extensions`. The homepage of each extension is the new URL from its next release. To verify an earlier release, use
+  the old name in `gh attestation verify`.
 - The Blood binding uses Blood 0.0.30 and extism-blood-pdk 0.4.0. On an ARM computer, this Blood version
   needs Apple Clang 17 or Clang 18, or newer. The generated workspace is for Blood 0.0.30.
 - The notes of a new release no longer say that an extension is for MEP 0.1 only; they

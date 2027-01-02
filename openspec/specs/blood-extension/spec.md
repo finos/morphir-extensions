@@ -10,7 +10,7 @@ code from a Morphir Library.
 ### Requirement: Blood extension identity
 The module SHALL describe itself with id `morphir-blood`, name `Morphir Blood`, the
 version of its package, the single type `backend`, the single target `blood`, license
-`Apache-2.0` and homepage `https://github.com/finos/morphir-extensions`.
+`Apache-2.0` and homepage `https://github.com/finos/morphir-projects`.
 
 #### Scenario: Describe the module
 - **WHEN** a host sends `morphir.extension.describe` to the module of version 0.1.0

@@ -1,11 +1,13 @@
 [![FINOS - Incubating](https://cdn.jsdelivr.net/gh/finos/contrib-toolbox@master/images/badge-incubating.svg)](https://community.finos.org/docs/governance/lifecycle-stages/incubating)
 
-# Morphir Extensions
+# Morphir Projects
 
-General-purpose extensions for [Morphir](https://morphir.finos.org). An extension
-here does not belong to one language repository: it projects a Morphir model into a
+Extensions, language bindings and tools for [Morphir](https://morphir.finos.org) that do not
+belong to one language repository. An extension projects a Morphir model into a
 schema or interface format, for example. Each extension is released from this
 repository as an attested bundle that a Morphir CLI can verify and install.
+
+The name of this repository was `finos/morphir-extensions` until 2027-01-02. Old links redirect here.
 
 The main Morphir CLI is the MoonBit CLI,
 [finos/morphir-moonbit](https://github.com/finos/morphir-moonbit). It runs any
@@ -53,14 +55,19 @@ The module and `release.json` have build provenance attestations. To verify a
 download:
 
 ```sh
-gh release download extension/avro/v0.3.0 --repo finos/morphir-extensions --dir avro
+repository=finos/morphir-extensions   # the name of the repository at the time of the release
+gh release download extension/avro/v0.3.0 --repo "$repository" --dir avro
 cd avro
 sha256sum --check ./*.sha256
 for file in morphir-avro-0.3.0.wasm morphir-avro-0.3.0.release.json; do
-  gh attestation verify "$file" --repo finos/morphir-extensions \
-    --signer-workflow finos/morphir-extensions/.github/workflows/extension-release.yml
+  gh attestation verify "$file" --repo "$repository" \
+    --signer-workflow "$repository/.github/workflows/extension-release.yml"
 done
 ```
+
+An attestation keeps the repository name of its release. Use `finos/morphir-extensions` for these releases:
+morphir-avro 0.3.0 and 0.4.0, morphir-openapi 0.3.0 to 0.5.0, and morphir-blood 0.1.0. Use
+`finos/morphir-projects` for each later release.
 
 To release an extension (maintainers only):
 
@@ -113,11 +120,11 @@ contribution rules.
 ## Contributing
 
 For questions, bugs or feature requests, open an
-[issue](https://github.com/finos/morphir-extensions/issues).
+[issue](https://github.com/finos/morphir-projects/issues).
 
 To submit a contribution:
 
-1. Fork it (<https://github.com/finos/morphir-extensions/fork>)
+1. Fork it (<https://github.com/finos/morphir-projects/fork>)
 2. Create your feature branch (`git checkout -b feature/fooBar`)
 3. Read our [contribution guidelines](CONTRIBUTING.md) and [Community Code of Conduct](https://www.finos.org/code-of-conduct)
 4. Commit your changes (`git commit -am 'Add some fooBar'`)

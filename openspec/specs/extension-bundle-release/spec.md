@@ -63,12 +63,16 @@ differ.
 ### Requirement: Artifact attestations
 Each released `.wasm` and `release.json` SHALL have a build provenance
 attestation from the workflow `.github/workflows/extension-release.yml` of
-finos/morphir-extensions. The workflow SHALL verify each attestation before it
+finos/morphir-projects. The workflow SHALL verify each attestation before it
 creates the GitHub release.
 
 #### Scenario: Verify a downloaded module
-- **WHEN** a user runs `gh attestation verify morphir-avro-0.3.0.wasm --repo finos/morphir-extensions --signer-workflow finos/morphir-extensions/.github/workflows/extension-release.yml`
+- **WHEN** a user runs `gh attestation verify <file> --repo finos/morphir-projects --signer-workflow finos/morphir-projects/.github/workflows/extension-release.yml` for a release with the current repository name
 - **THEN** the verification passes
+
+#### Scenario: Verify a module from before the new repository name
+- **WHEN** a user runs `gh attestation verify morphir-avro-0.4.0.wasm --repo finos/morphir-extensions --signer-workflow finos/morphir-extensions/.github/workflows/extension-release.yml`
+- **THEN** the verification passes, because the attestation has the repository name of its release
 
 ### Requirement: Releases are not replaced
 The workflow SHALL NOT replace or add files to an existing GitHub release. A

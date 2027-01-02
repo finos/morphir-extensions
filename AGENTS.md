@@ -1,13 +1,13 @@
 # AGENTS.md
 
 AI coding assistants (Claude, Copilot, Cursor and others) follow this guidance in
-the finos/morphir-extensions repository.
+the finos/morphir-projects repository.
 
 ## Project overview
 
-**finos/morphir-extensions** holds general-purpose
-[Morphir](https://morphir.finos.org) extensions: extensions that do not belong to
-one language repository, such as schema and interface backends. Each extension is
+**finos/morphir-projects** (until 2027-01-02: `finos/morphir-extensions`) holds
+[Morphir](https://morphir.finos.org) extensions, language bindings and tools that do not
+belong to one language repository, such as schema and interface backends. Each extension is
 released from here as an attested bundle that a Morphir CLI can verify and install.
 
 - The main Morphir CLI is the MoonBit CLI,
@@ -25,7 +25,7 @@ released from here as an attested bundle that a Morphir CLI can verify and insta
 ## Repository structure
 
 ```
-morphir-extensions/
+morphir-projects/
 ├── openspec/            # OpenSpec changes and specs (shared html-design schema)
 ├── .config/mise/        # Tool pins and file-based tasks
 │   ├── config.toml      # Repository tools (OpenSpec, mission-control tools CLI, bun, actionlint)
@@ -222,11 +222,11 @@ Run `bd bootstrap` in the main checkout before you open a worktree or start an
 agent session. An empty local database hides the shared one; use `bd count` to
 check before you move one aside.
 
-Issues whose work happens here carry the label `repo:morphir-extensions`:
+Issues whose work happens here carry the label `repo:morphir-projects`:
 
 ```sh
-bd ready --label repo:morphir-extensions        # unblocked work
-bd list --label repo:morphir-extensions --all   # everything, including closed
+bd ready --label repo:morphir-projects        # unblocked work
+bd list --label repo:morphir-projects --all   # everything, including closed
 bd show <id> --long                             # description, design, notes and comments
 ```
 

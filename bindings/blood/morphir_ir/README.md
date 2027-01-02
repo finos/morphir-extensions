@@ -19,7 +19,7 @@ yet.
 Dep {
     name: "morphir_ir"
     source: .Git {
-        url: "https://github.com/finos/morphir-extensions.git"
+        url: "https://github.com/finos/morphir-projects.git"
         rev: "<full commit>"
         path: "bindings/blood/morphir_ir"
     }

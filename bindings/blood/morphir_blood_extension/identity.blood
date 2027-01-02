@@ -20,7 +20,7 @@ fn extension_info() -> str {
     text_member(mut out, "version", VERSION)
     text_member(mut out, "description", "Generates Blood source code from a Morphir Library")
     text_member(mut out, "author", "FINOS")
-    text_member(mut out, "homepage", "https://github.com/finos/morphir-extensions")
+    text_member(mut out, "homepage", "https://github.com/finos/morphir-projects")
     text_member(mut out, "license", "Apache-2.0")
     text_list(mut out, "types", ["backend"])
     out.close_object()
